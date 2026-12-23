@@ -117,11 +117,12 @@ extension AppController: SPUUpdaterDelegate {
             }
         case .skip:
             // A held update dropped for a newer build is about to be checked again.
-            let replacing = MainActor.assumeIsolated { stagedUpdateRefresh?.isReplacing ?? false }
-            updateState = replacing ? .checking : .updateAvailable(item.displayVersionString)
+            // The user skipping the newer build afterwards is an ordinary skip.
+            let dropping = MainActor.assumeIsolated { stagedUpdateRefresh?.isDroppingHeldUpdate ?? false }
+            updateState = dropping ? .checking : .updateAvailable(item.displayVersionString)
             // After the user's click the update button stays, showing progress,
             // until the check for the newest build starts.
-            if !(replacing && state.userInitiated) {
+            if !(dropping && state.userInitiated) {
                 NotificationCenter.default.post(name: .sparkleDidSkipUpdate, object: self)
             }
         case .install:
@@ -136,7 +137,14 @@ extension AppController: SPUUpdaterDelegate {
             $0.domain == SUSparkleErrorDomain && $0.code == Int(SUError.resumeAppcastError.rawValue)
         } ?? false
         MainActor.assumeIsolated {
-            guard let step = stagedUpdateRefresh?.cycleEnded(resumeFailed: resumeFailed) else { return }
+            guard let step = stagedUpdateRefresh?.cycleEnded(resumeFailed: resumeFailed) else {
+                // No check is running any more. A check the user cancelled ends
+                // without an error, so nothing else resets the state.
+                if updateState.isChecking {
+                    updateState = .idle
+                }
+                return
+            }
             // The probes report through the same delegate calls as real checks.
             updateState = .checking
             scheduleReplacementStep(step, attemptsLeft: Self.replacementStepAttempts)
@@ -186,8 +194,9 @@ extension AppController {
     @MainActor
     fileprivate func scheduleReplacementStep(_ step: StagedUpdateRefresh.Step, attemptsLeft: Int) {
         DispatchQueue.main.asyncAfter(deadline: .now() + StagedUpdateRefresh.stepDelay) { [weak self] in
+            // Offering the held update again comes after the replacement ended.
             guard let self, let updater = self.updater,
-                  self.stagedUpdateRefresh?.isReplacing == true else { return }
+                  step == .offerHeld || self.stagedUpdateRefresh?.isReplacing == true else { return }
             guard !updater.sessionInProgress else {
                 // Past the last attempt another check owns the session; when it
                 // ends, `cycleEnded` continues from there.
@@ -205,6 +214,9 @@ extension AppController {
                 updater.checkForUpdates()
             case .check(userInitiated: false):
                 updater.checkForUpdatesInBackground()
+            case .offerHeld:
+                // The update button stays: the held update is still there.
+                updater.checkForUpdates()
             }
         }
     }

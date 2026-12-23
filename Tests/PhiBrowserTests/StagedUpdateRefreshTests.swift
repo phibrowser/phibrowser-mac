@@ -157,15 +157,49 @@ final class StagedUpdateRefreshTests: XCTestCase {
         XCTAssertEqual(refresh.cycleEnded(resumeFailed: false), .check(userInitiated: true))
     }
 
-    func testGivesUpWhenTheDroppedInstallerNeverGoesAway() async {
-        let refresh = await droppedRefresh()
-        for _ in 0..<StagedUpdateRefresh.maximumProbes {
+    /// Ends probe cycles that still resume build 1128 until the replacement is
+    /// abandoned, and returns the step of the last one.
+    private func exhaustProbes(_ refresh: StagedUpdateRefresh) -> StagedUpdateRefresh.Step? {
+        // `droppedRefresh` has started the first probe.
+        for _ in 1..<StagedUpdateRefresh.maximumProbes {
             refresh.cycleFound(version: "1128")
             XCTAssertEqual(refresh.cycleEnded(resumeFailed: false), .probe)
         }
         refresh.cycleFound(version: "1128")
-        XCTAssertNil(refresh.cycleEnded(resumeFailed: false))
+        return refresh.cycleEnded(resumeFailed: false)
+    }
+
+    func testOffersTheHeldUpdateWhenTheDroppedInstallerNeverGoesAway() async {
+        let refresh = await droppedRefresh()
+        XCTAssertEqual(exhaustProbes(refresh), .offerHeld)
         XCTAssertFalse(refresh.isReplacing)
+
+        // The feed still lists the newer build, but the held one stays installable.
+        let again = await refresh.decide(version: "1128", userInitiated: true)
+        XCTAssertEqual(again, .present)
+        XCTAssertFalse(refresh.isReplacing)
+    }
+
+    func testKeepsQuietWhenAReminderCouldNotBeReplaced() async {
+        let refresh = await droppedRefresh(userInitiated: false)
+        XCTAssertNil(exhaustProbes(refresh))
+        let again = await refresh.decide(version: "1128", userInitiated: false)
+        XCTAssertEqual(again, .present)
+    }
+
+    func testOnlyTheDroppingReplyCountsAsDroppingTheHeldUpdate() async {
+        let refresh = refresh(feed: "1135")
+        _ = await refresh.decide(version: "1128", userInitiated: true)
+        XCTAssertTrue(refresh.isDroppingHeldUpdate)
+
+        // From the first probe on, a skip is the user's own.
+        refresh.cycleFound(version: "1128")
+        XCTAssertEqual(refresh.cycleEnded(resumeFailed: false), .probe)
+        XCTAssertFalse(refresh.isDroppingHeldUpdate)
+        refresh.cycleFound(version: "1135")
+        XCTAssertEqual(refresh.cycleEnded(resumeFailed: false), .check(userInitiated: true))
+        XCTAssertTrue(refresh.isReplacing)
+        XCTAssertFalse(refresh.isDroppingHeldUpdate)
     }
 
     func testDoesNotStartAReplacementWhenTheOfferEndedWhileTheFeedWasRead() async {

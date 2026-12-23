@@ -56,8 +56,9 @@ it validates nothing: Sparkle's feed handling and signature checks are unchanged
 ### Limits
 
 - If the cancelled installer is still resumed after `StagedUpdateRefresh.maximumProbes`
-  probes, the replacement is abandoned; the held update is then offered again on
-  the next click or reminder.
+  probes, the replacement is abandoned and that build is offered as it is for
+  the rest of the run, so it stays installable: at once after the user's click,
+  on the next reminder otherwise.
 - Between the cancel and the new download the client holds no update. If the
   network fails in that window, the user sees Sparkle's usual error and the next
   scheduled check fetches the newest build.

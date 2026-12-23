@@ -34,6 +34,8 @@ final class StagedUpdateRefresh {
         case probe
         /// The held update is gone: run the check that fetches the newest build.
         case check(userInitiated: Bool)
+        /// The held update could not be dropped: offer it as it is.
+        case offerHeld
     }
 
     /// The dropped installer removes its copy of the app before it exits, and
@@ -59,6 +61,9 @@ final class StagedUpdateRefresh {
     }
 
     private var replacement: Replacement?
+    /// A held update whose installer did not go away when dropped. For the rest
+    /// of this run it is offered as it is, so the user can always install it.
+    private var keptVersion: String?
     private var foundVersion: String?
     private var endedCycles = 0
     private let newestVersion: @MainActor () async -> String?
@@ -73,11 +78,18 @@ final class StagedUpdateRefresh {
     /// replaces it has ended.
     var isReplacing: Bool { replacement != nil }
 
+    /// True only while the reply that drops the held update is being handled,
+    /// which tells that reply apart from the user skipping the build offered next.
+    var isDroppingHeldUpdate: Bool { replacement?.phase == .dropping }
+
     /// Call before Sparkle offers an update it fetched earlier.
     /// - Parameters:
     ///   - version: Build number of the held update.
     ///   - userInitiated: Whether the user asked for the check that offers it.
     func decide(version: String, userInitiated: Bool) async -> Decision {
+        if version == keptVersion {
+            return .present
+        }
         if let dropped = replacement, dropped.version == version {
             return .wait
         }
@@ -113,14 +125,17 @@ final class StagedUpdateRefresh {
         switch dropped.phase {
         case .dropping:
             dropped.phase = .probing
+            dropped.probesLeft -= 1
             replacement = dropped
             return .probe
         case .probing:
             if resumeFailed || found == dropped.version {
                 guard dropped.probesLeft > 0 else {
-                    // The installer never went away; the next offer decides afresh.
+                    // The installer never went away. Keep its update, and show
+                    // it now to the user who is waiting on a click.
                     replacement = nil
-                    return nil
+                    keptVersion = dropped.version
+                    return dropped.userInitiated ? .offerHeld : nil
                 }
                 dropped.probesLeft -= 1
                 replacement = dropped

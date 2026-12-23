@@ -52,6 +52,7 @@ contracts, failure modes and verification entry points. Start with the repositor
 - [Data core import check](data-core-import-check.md): whether the legacy store would import into the Phi data core, checked in the background and reported, never imported
 - [Crash feedback](crash-feedback.md) and [feedback attachments](feedback-attachments.md)
 - [Time Machine](time-machine.md) and [uninstall](phi-uninstall.md)
+- [App updates](app-updates.md): replacing a held update when the feed has a newer build
 
 ## Applicability and maintenance
 

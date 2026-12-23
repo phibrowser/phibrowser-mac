@@ -33,6 +33,14 @@ extension AppController: SPUUpdaterDelegate {
         userDriver.onUserInitiatedUpdateCheck = { [weak self] in
             self?.updateState = .checking
         }
+        let refresh = StagedUpdateRefresh { [weak updater] in
+            guard let feedURL = updater?.feedURL else { return nil }
+            return await UpdateFeedProbe().newestVersion(at: feedURL)
+        }
+        userDriver.stagedUpdateDecision = { [weak self] item, state in
+            await self?.decideStagedUpdate(item, state: state) ?? .present
+        }
+        stagedUpdateRefresh = refresh
         sparkleUserDriver = userDriver
         self.updater = updater
 
@@ -80,6 +88,7 @@ extension AppController: SPUUpdaterDelegate {
     }
     
     func updater(_ updater: SPUUpdater, didFindValidUpdate item: SUAppcastItem) {
+        MainActor.assumeIsolated { stagedUpdateRefresh?.cycleFound(version: item.versionString) }
         updateState = .updateAvailable(item.displayVersionString)
         AppLogInfo("Sparkle: did find new update: \(item.displayVersionString) - \(item.versionString)")
     }
@@ -99,7 +108,9 @@ extension AppController: SPUUpdaterDelegate {
                 updateState = .downloaded(item.displayVersionString)
             }
         case .skip:
-            updateState = .updateAvailable(item.displayVersionString)
+            // A held update dropped for a newer build is about to be checked again.
+            let replacing = MainActor.assumeIsolated { stagedUpdateRefresh?.isReplacing ?? false }
+            updateState = replacing ? .checking : .updateAvailable(item.displayVersionString)
             NotificationCenter.default.post(name: .sparkleDidSkipUpdate, object: self)
         case .install:
             break
@@ -108,6 +119,18 @@ extension AppController: SPUUpdaterDelegate {
         }
     }
     
+    func updater(_ updater: SPUUpdater, didFinishUpdateCycleFor updateCheck: SPUUpdateCheck, error: (any Error)?) {
+        let resumeFailed = (error as NSError?).map {
+            $0.domain == SUSparkleErrorDomain && $0.code == Int(SUError.resumeAppcastError.rawValue)
+        } ?? false
+        MainActor.assumeIsolated {
+            guard let step = stagedUpdateRefresh?.cycleEnded(resumeFailed: resumeFailed) else { return }
+            // The probes report through the same delegate calls as real checks.
+            updateState = .checking
+            scheduleReplacementStep(step, attemptsLeft: Self.replacementStepAttempts)
+        }
+    }
+
     func updater(_ updater: SPUUpdater, willInstallUpdateOnQuit item: SUAppcastItem, immediateInstallationBlock immediateInstallHandler: @escaping () -> Void) -> Bool {
         updateState = .downloaded(item.displayVersionString)
         NotificationCenter.default.post(
@@ -119,6 +142,57 @@ extension AppController: SPUUpdaterDelegate {
             ]
         )
         return false
+    }
+}
+
+// MARK: - Replacing a held update with the newest build
+
+extension AppController {
+    /// Sparkle briefly marks a session in progress while it schedules its next
+    /// check, and ignores a check requested during it.
+    fileprivate static let replacementStepAttempts = 20
+
+    /// Called before Sparkle offers an update it fetched earlier.
+    @MainActor
+    fileprivate func decideStagedUpdate(_ item: SUAppcastItem,
+                                        state: SPUUserUpdateState) async -> StagedUpdateRefresh.Decision {
+        guard let stagedUpdateRefresh else { return .present }
+        updateState = .checking
+        let decision = await stagedUpdateRefresh.decide(version: item.versionString,
+                                                        userInitiated: state.userInitiated)
+        switch decision {
+        case .present:
+            updateState = .downloaded(item.displayVersionString)
+        case .replace:
+            AppLogInfo("Sparkle: replacing held update \(item.versionString) with a newer build from the feed")
+        case .wait:
+            break
+        }
+        return decision
+    }
+
+    @MainActor
+    fileprivate func scheduleReplacementStep(_ step: StagedUpdateRefresh.Step, attemptsLeft: Int) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + StagedUpdateRefresh.stepDelay) { [weak self] in
+            guard let self, let updater = self.updater,
+                  self.stagedUpdateRefresh?.isReplacing == true else { return }
+            guard !updater.sessionInProgress else {
+                // Past the last attempt another check owns the session; when it
+                // ends, `cycleEnded` continues from there.
+                if attemptsLeft > 0 {
+                    self.scheduleReplacementStep(step, attemptsLeft: attemptsLeft - 1)
+                }
+                return
+            }
+            switch step {
+            case .probe:
+                updater.checkForUpdateInformation()
+            case .check(userInitiated: true):
+                updater.checkForUpdates()
+            case .check(userInitiated: false):
+                updater.checkForUpdatesInBackground()
+            }
+        }
     }
 }
 

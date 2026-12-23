@@ -38,6 +38,8 @@ import PostHog
     #if !PHI_OSS_BUILD
     var updater: SPUUpdater?
     var sparkleUserDriver: PhiSparkleUserDriver?
+    /// Replaces an update Sparkle fetched earlier once the feed has a newer build.
+    var stagedUpdateRefresh: StagedUpdateRefresh?
     /// Sparkle update state
     var updateState: UpdateState = .idle {
         didSet {

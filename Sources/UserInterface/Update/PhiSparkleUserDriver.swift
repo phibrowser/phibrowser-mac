@@ -22,8 +22,16 @@ final class PhiSparkleUserDriver: SPUStandardUserDriver {
 
     weak var updater: SPUUpdater?
     var onUserInitiatedUpdateCheck: (() -> Void)?
+    /// Consulted before an update Sparkle fetched earlier is offered, so a newer
+    /// build can take its place. Presentation only follows the decision.
+    var stagedUpdateDecision: ((SUAppcastItem, SPUUserUpdateState) async -> StagedUpdateRefresh.Decision)?
 
     private var updateWindowController: PhiSparkleUpdateWindowController?
+    /// Release notes can arrive while `stagedUpdateDecision` is still pending,
+    /// before there is a window to show them in.
+    private var isDecidingStagedUpdate = false
+    private var stagedDecisionToken = 0
+    private var deferredReleaseNotes: Result<SPUDownloadData, Error>?
 
     init(hostBundle: Bundle = .main) {
         super.init(hostBundle: hostBundle, delegate: nil)
@@ -37,6 +45,48 @@ final class PhiSparkleUserDriver: SPUStandardUserDriver {
     override func showUpdateFound(with appcastItem: SUAppcastItem,
                                   state: SPUUserUpdateState,
                                   reply: @escaping (SPUUserUpdateChoice) -> Void) {
+        guard let stagedUpdateDecision, state.stage != .notDownloaded else {
+            presentUpdateFound(with: appcastItem, state: state, reply: reply)
+            return
+        }
+
+        isDecidingStagedUpdate = true
+        deferredReleaseNotes = nil
+        stagedDecisionToken += 1
+        let token = stagedDecisionToken
+        // The driver lives as long as the app; a strong capture keeps `reply` answered.
+        Task { @MainActor in
+            let decision = await stagedUpdateDecision(appcastItem, state)
+            // Sparkle ended the offer while it was being decided.
+            guard token == self.stagedDecisionToken else { return }
+            self.isDecidingStagedUpdate = false
+            let releaseNotes = self.deferredReleaseNotes
+            self.deferredReleaseNotes = nil
+
+            switch decision {
+            case .present:
+                self.presentUpdateFound(with: appcastItem, state: state, reply: reply)
+                switch releaseNotes {
+                case .success(let downloadData):
+                    self.showUpdateReleaseNotes(with: downloadData)
+                case .failure(let error):
+                    self.showUpdateReleaseNotesFailedToDownloadWithError(error)
+                case nil:
+                    break
+                }
+            case .replace:
+                // For an update already fetched, skip is how Sparkle drops it.
+                reply(.skip)
+            case .wait:
+                // Keeps the update for Sparkle; the replacement under way drops it.
+                reply(.dismiss)
+            }
+        }
+    }
+
+    private func presentUpdateFound(with appcastItem: SUAppcastItem,
+                                    state: SPUUserUpdateState,
+                                    reply: @escaping (SPUUserUpdateChoice) -> Void) {
         if !shouldUseCustomUpdateWindow(for: appcastItem, state: state) {
             super.showUpdateFound(with: appcastItem, state: state, reply: reply)
             return
@@ -84,6 +134,8 @@ final class PhiSparkleUserDriver: SPUStandardUserDriver {
     override func showUpdateReleaseNotes(with downloadData: SPUDownloadData) {
         if let updateWindowController {
             updateWindowController.showReleaseNotes(downloadData)
+        } else if isDecidingStagedUpdate {
+            deferredReleaseNotes = .success(downloadData)
         } else {
             super.showUpdateReleaseNotes(with: downloadData)
         }
@@ -92,12 +144,17 @@ final class PhiSparkleUserDriver: SPUStandardUserDriver {
     override func showUpdateReleaseNotesFailedToDownloadWithError(_ error: Error) {
         if let updateWindowController {
             updateWindowController.showReleaseNotesError(error)
+        } else if isDecidingStagedUpdate {
+            deferredReleaseNotes = .failure(error)
         } else {
             super.showUpdateReleaseNotesFailedToDownloadWithError(error)
         }
     }
 
     override func dismissUpdateInstallation() {
+        stagedDecisionToken += 1
+        isDecidingStagedUpdate = false
+        deferredReleaseNotes = nil
         closeUpdateWindow()
         super.dismissUpdateInstallation()
     }

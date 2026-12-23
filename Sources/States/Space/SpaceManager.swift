@@ -14290,8 +14290,8 @@ final class SpaceWindowSlot: ObservableObject {
     /// slot otherwise has no remembered width until the shell lays out.
     fileprivate func snapshotSidebarWidth() -> CGFloat? {
         if let split = shell?.split,
-           split.sidebarWidth > 0 || split.isSidebarCollapsed {
-            lastKnownSidebarWidth = split.sidebarWidth
+           split.userSidebarWidth > 0 || split.isSidebarCollapsed {
+            lastKnownSidebarWidth = split.userSidebarWidth
         }
         return lastKnownSidebarWidth
     }
@@ -14497,7 +14497,7 @@ final class SpaceWindowSlot: ObservableObject {
         _ = snapshotSidebarWidth()
         visibleSidebarWidthObserver = split.sidebarWidthPublisher
             .dropFirst()
-            .sink { [weak self, weak split] width in
+            .sink { [weak self, weak split] _ in
                 guard let self, let split,
                       self.shell?.split === split,
                       // The two refusals the frame path makes, for the same
@@ -14506,6 +14506,8 @@ final class SpaceWindowSlot: ObservableObject {
                       // Space-switch slide can produce transient layout.
                       !self.isCascadingSlotClose,
                       !self.isAnimatingWindowSlide,
+                      // Library's widening is not the user's width.
+                      case let width = split.userSidebarWidth,
                       // Same "is this zero real" test as the snapshot read.
                       width > 0 || split.isSidebarCollapsed,
                       self.lastKnownSidebarWidth != width else { return }

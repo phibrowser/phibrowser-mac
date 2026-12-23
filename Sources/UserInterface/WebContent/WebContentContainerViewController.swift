@@ -526,6 +526,16 @@ class WebContentContainerViewController: NSViewController {
     private(set) var transcriptDockView: AgentTranscriptDockView?
     private var transcriptDockEdge: AgentTranscriptDockEdge?
 
+    /// Library where there is no sidebar for it to cover: at the page area's leading edge, below the tab strip.
+    private struct LibraryDock {
+        let pane: LibraryPaneView
+        var width: CGFloat
+        var isClosing = false
+    }
+    private var libraryDock: LibraryDock?
+    private let librarySlide = LibrarySlide()
+    private static let pageMinWidthBesideLibrary: CGFloat = 200
+
     /// Window-level chrome for the extension side panel NSView adopted from
     /// Chromium: one per window, beside the per-tab content stack, so the
     /// panel survives tab switches without joining per-tab view churn.
@@ -878,11 +888,12 @@ class WebContentContainerViewController: NSViewController {
     }
 
     /// Single owner of `contentContainer`'s outer constraints: below the tab
-    /// strip (once created), beside the extension side panel (when attached)
-    /// and beside/above the transcript dock (when attached). Every path that
-    /// changes any of those edges funnels here so no remake can drop
-    /// another's constraint. Right-edge order: [content | extension side
-    /// panel | right transcript dock].
+    /// strip (once created), beside the Library dock and the extension side
+    /// panel (when attached) and beside/above the transcript dock (when
+    /// attached). Every path that changes any of those edges funnels here so
+    /// no remake can drop another's constraint. Left-edge order: [Library
+    /// dock | content]. Right-edge order: [content | extension side panel |
+    /// right transcript dock].
     private func remakeContentLayout() {
         let panelView = extensionSidePanelView?.superview === view
             ? extensionSidePanelView : nil
@@ -892,7 +903,12 @@ class WebContentContainerViewController: NSViewController {
             } else {
                 make.top.equalToSuperview()
             }
-            make.leading.equalToSuperview()
+            // A slide has the page under Library, masked to the card's edge.
+            if let libraryDock, !librarySlide.isRunning {
+                make.leading.equalTo(libraryDock.pane.snp.trailing)
+            } else {
+                make.leading.equalToSuperview()
+            }
             if let panelView {
                 // A docked panel separates the page card (4pt inset inside
                 // splitViewContainer, see updateLeftContainerStyle) exactly
@@ -924,6 +940,14 @@ class WebContentContainerViewController: NSViewController {
                     make.trailing.equalToSuperview()
                 }
                 make.bottom.equalToSuperview()
+            }
+        }
+        if let libraryDock {
+            libraryDock.pane.snp.remakeConstraints { make in
+                make.leading.equalToSuperview()
+                make.top.bottom.equalTo(contentContainer)
+                make.width.equalTo(libraryDock.width).priority(.high)
+                make.trailing.lessThanOrEqualToSuperview().inset(Self.pageMinWidthBesideLibrary)
             }
         }
         if let dock = transcriptDockView, let edge = transcriptDockEdge {
@@ -2829,5 +2853,92 @@ class WebContentContainerViewController: NSViewController {
             statusURLTrailingConstraint?.deactivate()
             statusURLLeadingConstraint?.activate()
         }
+    }
+}
+
+extension WebContentContainerViewController: LibraryHost {
+    func showLibrary(_ pane: LibraryPaneView, width: CGFloat, animated: Bool) {
+        let start = libraryDock?.pane === pane ? librarySlide.position : nil
+        if libraryDock?.pane !== pane {
+            pane.removeFromSuperview()
+            pane.translatesAutoresizingMaskIntoConstraints = false
+            // The page area's own backdrop shows through.
+            pane.paintsBackdrop = false
+            view.addSubview(pane, positioned: .below, relativeTo: windowDragNotch)
+        }
+        libraryDock = LibraryDock(pane: pane, width: width)
+        slideLibrary(from: start ?? .init(pageEdge: contentLayout.edgeSpacing, paneOffset: effectiveLibraryWidth(width)),
+                     animated: animated)
+    }
+
+    func setLibraryWidth(_ width: CGFloat, animated: Bool) {
+        guard let libraryDock, !libraryDock.isClosing, libraryDock.width != width else { return }
+        landLibrarySlide()
+        let oldWidth = effectiveLibraryWidth(libraryDock.width)
+        self.libraryDock?.width = width
+        let offset = max(0, effectiveLibraryWidth(width) - oldWidth)
+        slideLibrary(from: .init(pageEdge: contentLayout.edgeSpacing + oldWidth, paneOffset: offset, contentOffset: offset),
+                     animated: animated)
+    }
+
+    func hideLibrary(animated: Bool) {
+        guard let libraryDock else { return }
+        guard !libraryDock.isClosing else {
+            if !animated { landLibrarySlide() }
+            return
+        }
+        let width = effectiveLibraryWidth(libraryDock.width)
+        let start = librarySlide.position ?? .init(pageEdge: contentLayout.edgeSpacing + width, paneOffset: 0)
+        self.libraryDock?.isClosing = true
+        slideLibrary(from: start, animated: animated)
+    }
+
+    private func effectiveLibraryWidth(_ width: CGFloat) -> CGFloat {
+        guard view.bounds.width > 0 else { return width }
+        return min(width, max(0, view.bounds.width - Self.pageMinWidthBesideLibrary))
+    }
+
+    private func slideLibrary(from start: LibrarySlide.Position, animated: Bool) {
+        guard let libraryDock else { return }
+        // The page's in-flight inset is on the sidebar's side, which is not this one with the sidebar on the right.
+        guard animated, !contentLayout.sidebarOnRight, LibrarySlide.shouldAnimate(in: view) else {
+            landLibrarySlide(force: true)
+            return
+        }
+        let width = effectiveLibraryWidth(libraryDock.width)
+        let margin = contentLayout.edgeSpacing
+        let end: LibrarySlide.Position = libraryDock.isClosing
+            ? .init(pageEdge: margin, paneOffset: width)
+            : .init(pageEdge: margin + width, paneOffset: 0)
+        let outline = pageCardOutline(in: contentContainer)
+        setBackdropPaintsPageBackground(true)
+        librarySlide.run(.init(container: view, onRight: false, pane: libraryDock.pane,
+                               card: .init(view: contentContainer, frame: outline.frame,
+                                           cornerRadius: outline.cornerRadius, margin: margin),
+                               layOutPage: { [weak self] in self?.setSidebarInsetInFlight($0) }),
+                         from: start, to: end) { [weak self] in self?.landLibrarySlide() }
+        // The outline is not under the mask and would run ahead of the card.
+        setOuterBorderHidden(true)
+        remakeContentLayout()
+    }
+
+    private func landLibrarySlide(force: Bool = false) {
+        guard librarySlide.isRunning || force else { return }
+        librarySlide.end()
+        setBackdropPaintsPageBackground(false)
+        setOuterBorderHidden(false)
+        if let libraryDock, libraryDock.isClosing {
+            libraryDock.pane.snp.removeConstraints()
+            libraryDock.pane.removeFromSuperview()
+            self.libraryDock = nil
+        }
+        remakeContentLayout()
+    }
+
+    private func setOuterBorderHidden(_ hidden: Bool) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        outerBorderLayer.isHidden = hidden
+        CATransaction.commit()
     }
 }

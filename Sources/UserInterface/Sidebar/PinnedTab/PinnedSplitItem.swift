@@ -271,9 +271,9 @@ class PinnedSplitItem: NSCollectionViewItem, NSMenuDelegate {
 
         // Drive the context menu off the first pane so the user gets the
         // split-aware items (Unpin Split, Remove from Split, etc.).
-        if let menu = view.menu {
-            if let populateContextMenu { populateContextMenu(menu) }
-            else { shownPanes.first?.makeContextMenu(on: menu) }
+        // Library's menu reads the store for every Space, so it waits for `menuNeedsUpdate`.
+        if let menu = view.menu, populateContextMenu == nil {
+            shownPanes.first?.makeContextMenu(on: menu)
         }
 
         shownPanes.forEach { subscribeFaviconUpdates(for: $0) }

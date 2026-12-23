@@ -31,30 +31,36 @@ struct LibraryMediaView: View {
     let store: ScreenshotMediaStore
     @Binding var query: String
     let isPreviewing: Bool
+    /// Beside the page in the Library sidebar: narrow margins and tiles.
+    let compact: Bool
     let open: (UUID) -> Void
     let openPage: (String) -> Void
     let preview: (UUID) -> Void
 
     @State private var pendingDeletion: UUID?
+    @Environment(\.phiTheme) private var theme
+    @Environment(\.phiAppearance) private var appearance
 
     private var sources: LibraryMediaSources { store.sources }
+    private var margin: CGFloat { compact ? 10 : 20 }
 
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 10) {
-                DownloadsSearchField(text: $query, placeholder: NSLocalizedString("library.media.search", value: "Search Media", comment: "Library Media - Search by file name, page title or URL"))
+                DownloadsSearchField(text: $query, placeholder: NSLocalizedString("library.media.search", value: "Search Media", comment: "Library Media - Search by file name, page title or URL"),
+                                     isSubtle: compact)
                     .frame(height: 32)
                 sourceMenu
             }
             .frame(maxWidth: 600)
-            .padding(.horizontal, 20)
-            .padding(.vertical, 16)
+            .padding(.horizontal, margin)
+            .padding(.vertical, compact ? 10 : 16)
             .disabled(isPreviewing)
 
             if sources.needsSetup {
                 sourceSetup
                     .frame(maxWidth: 600)
-                    .padding(.horizontal, 20)
+                    .padding(.horizontal, margin)
                     .padding(.bottom, 16)
                     .disabled(isPreviewing)
             }
@@ -63,7 +69,7 @@ struct LibraryMediaView: View {
                 Text(String(format: NSLocalizedString("library.media.unavailable", value: "Couldn’t access %@. Check Files and Folders in System Settings.", comment: "Library Media - %@ lists inaccessible folders"), names.formatted()))
                     .font(.callout)
                     .themedForeground(.textSecondary)
-                    .padding(.horizontal, 20)
+                    .padding(.horizontal, margin)
                     .padding(.bottom, 12)
             }
             grid(store.libraryItems(matching: query))
@@ -99,12 +105,14 @@ struct LibraryMediaView: View {
     }
 
     private var sourceSetup: some View {
-        HStack(spacing: 16) {
+        let layout = compact ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12)) : AnyLayout(HStackLayout(spacing: 16))
+        let toggles = compact ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(spacing: 16))
+        return layout {
             VStack(alignment: .leading, spacing: 8) {
                 Text(NSLocalizedString("library.media.sources.setupDescription", value: "Web page screenshots you take in Phi appear here.", comment: "Library Media - First line of the first-use prompt, above the choice of folders to show as well"))
                 Text(NSLocalizedString("library.media.sources.setupTitle", value: "Also show images and videos from:", comment: "Library Media - First-use prompt above checkboxes for the Downloads, Desktop and Documents folders"))
                     .themedForeground(.textSecondary)
-                HStack(spacing: 16) {
+                toggles {
                     ForEach([LibraryMediaSource.downloads, .desktop, .documents], id: \.self) { source in
                         sourceToggle(source)
                             .accessibilityIdentifier("library.media.setup.\(source.rawValue)")
@@ -112,7 +120,7 @@ struct LibraryMediaView: View {
                 }
                 .toggleStyle(.checkbox)
             }
-            Spacer(minLength: 0)
+            if !compact { Spacer(minLength: 0) }
             Button(NSLocalizedString("library.media.sources.setupDone", value: "Done", comment: "Library Media - Closes the first-use prompt for choosing folders")) {
                 sources.finishSetup()
             }
@@ -133,11 +141,18 @@ struct LibraryMediaView: View {
                 sourceToggle(source)
             }
         } label: {
-            Label(NSLocalizedString("library.media.sources.title", value: "Media Sources", comment: "Library Media - Menu for choosing which local media to show"),
-                  systemImage: "line.3.horizontal.decrease.circle")
+            let title = NSLocalizedString("library.media.sources.title", value: "Media Sources", comment: "Library Media - Menu for choosing which local media to show")
+            if compact {
+                Image(systemName: "line.3.horizontal.decrease.circle")
+                    .accessibilityLabel(title)
+            } else {
+                Label(title, systemImage: "line.3.horizontal.decrease.circle")
+            }
         }
         .fixedSize()
-        .controlSize(.large)
+        .controlSize(compact ? .regular : .large)
+        // Matches the profile filter in the Downloads section.
+        .tint(compact ? ThemedColor.themeColor.swiftUIColor(theme: theme, appearance: appearance) : nil)
         .accessibilityIdentifier("library.media.sources")
     }
 
@@ -164,7 +179,8 @@ struct LibraryMediaView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             ScrollView {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 180, maximum: 260), spacing: 12)], spacing: 12) {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: compact ? 110 : 180, maximum: 260), spacing: compact ? 8 : 12)],
+                          spacing: compact ? 8 : 12) {
                     ForEach(items) { item in
                         Group {
                             switch item {
@@ -181,8 +197,8 @@ struct LibraryMediaView: View {
                         .onTapGesture { preview(item.id) }
                     }
                 }
-                .padding(.horizontal, 20)
-                .padding(.bottom, 20)
+                .padding(.horizontal, margin)
+                .padding(.bottom, margin)
             }
         }
     }
@@ -262,6 +278,10 @@ struct LibraryMediaFile: Transferable {
         FileRepresentation(exportedContentType: .png) { file in
             SentTransferredFile(try await file.write())
         }
+        // Web pages take dragged files only by URL, not as the file promise above.
+        DataRepresentation(exportedContentType: .fileURL) { file in
+            try await file.write().dataRepresentation
+        }
     }
 
     /// The share sheet asks for the file several times, blocking the main thread for up to
@@ -301,6 +321,7 @@ struct LibraryMediaPreview: View {
     let items: [LibraryMediaItem]
     let id: UUID
     let topInset: CGFloat
+    let inset: CGFloat
     let close: () -> Void
     let step: (Int) -> Void
     let edit: (UUID) -> Void
@@ -334,6 +355,8 @@ struct LibraryMediaPreview: View {
     static let scrollingWidth: CGFloat = 900
     /// The editor takes the panel's place, so it shares the panel's geometry.
     static let panelInset: CGFloat = 16
+    /// Over a whole browser window: clear of the window controls.
+    static let windowInset: CGFloat = 36
     static let cornerRadius: CGFloat = 14
 
     private func color(_ value: ThemedColor) -> Color {
@@ -350,7 +373,7 @@ struct LibraryMediaPreview: View {
             if let selected {
                 panel(selected)
                     .padding(.top, topInset)
-                    .padding(Self.panelInset)
+                    .padding(inset)
             }
         }
         .onChange(of: selected == nil, initial: true) { _, missing in

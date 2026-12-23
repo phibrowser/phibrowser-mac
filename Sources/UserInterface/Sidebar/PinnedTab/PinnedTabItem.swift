@@ -436,9 +436,9 @@ class PinnedTabItem: NSCollectionViewItem, NSMenuDelegate {
 
         // Selection state is driven by the view controller.
         self.isSelected = tab.isActive
-        if let menu = view.menu {
-            if let populateContextMenu { populateContextMenu(menu) }
-            else { tab.makeContextMenu(on: menu) }
+        // Library's menu reads the store for every Space, so it waits for `menuNeedsUpdate`.
+        if let menu = view.menu, populateContextMenu == nil {
+            tab.makeContextMenu(on: menu)
         }
         
         // The pin whose icon picker is open stays highlighted while the

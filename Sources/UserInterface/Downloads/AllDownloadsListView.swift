@@ -8,6 +8,8 @@ import SwiftUI
 
 struct AllDownloadsListView: View {
     @ObservedObject var downloadsManager: DownloadsManager
+    /// Beside the page in the Library sidebar: narrow margins.
+    var compact = false
     @ObservedObject private var profileManager = ProfileManager.shared
     @State private var selectedProfileId: String?
     @State private var searchText = ""
@@ -24,7 +26,7 @@ struct AllDownloadsListView: View {
                         .controlSize(.small)
                 }
             }
-            .padding(16)
+            .padding(compact ? 10 : 16)
 
             if !downloadsManager.failedProfileIds.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
@@ -55,6 +57,7 @@ struct AllDownloadsListView: View {
                                         item: item,
                                         isLast: true,
                                         usesHoverAppearance: true,
+                                        compact: compact,
                                         onCopyLink: downloadsManager.copyLink,
                                         onOpen: downloadsManager.openDownload,
                                         onShowInFinder: downloadsManager.showInFinder,
@@ -82,13 +85,13 @@ struct AllDownloadsListView: View {
                             }
                         }
                     }
-                    .padding(.horizontal, 20)
+                    .padding(.horizontal, compact ? 4 : 20)
                     .padding(.bottom, 16)
                 }
             }
         }
         .frame(maxWidth: 800)
-        .padding(.horizontal, 80)
+        .padding(.horizontal, compact ? 0 : 80)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onAppear(perform: refresh)
         .onChange(of: profileManager.userAssignableProfiles) { _, _ in
@@ -103,7 +106,7 @@ struct AllDownloadsListView: View {
     }
 
     private var searchBar: some View {
-        DownloadsSearchField(text: $searchText)
+        DownloadsSearchField(text: $searchText, isSubtle: compact)
             .frame(maxWidth: .infinity)
             .frame(height: 32)
     }
@@ -157,10 +160,16 @@ struct AllDownloadsListView: View {
             .pickerStyle(.inline)
             .labelsHidden()
         } label: {
-            Label {
-                Text(verbatim: selectedProfileId.map(profileName) ?? allProfilesTitle)
-            } icon: {
+            let title = selectedProfileId.map(profileName) ?? allProfilesTitle
+            if compact {
                 Image(systemName: "person.crop.circle")
+                    .accessibilityLabel(title)
+            } else {
+                Label {
+                    Text(verbatim: title)
+                } icon: {
+                    Image(systemName: "person.crop.circle")
+                }
             }
         }
         .fixedSize()
@@ -189,12 +198,30 @@ struct AllDownloadsListView: View {
     }
 }
 
+/// A light gray fill instead of the bezel. The cell stays bezeled, because the text overlaps the search icon otherwise.
+private final class SubtleSearchField: NSSearchField {
+    private final class Cell: NSSearchFieldCell {
+        override func draw(withFrame cellFrame: NSRect, in controlView: NSView) {
+            NSColor.labelColor.withAlphaComponent(0.06).setFill()
+            NSBezierPath(roundedRect: cellFrame, xRadius: cellFrame.height / 2, yRadius: cellFrame.height / 2).fill()
+            drawInterior(withFrame: cellFrame, in: controlView)
+        }
+    }
+
+    override class var cellClass: AnyClass? {
+        get { Cell.self }
+        set {}
+    }
+}
+
 struct DownloadsSearchField: NSViewRepresentable {
     @Binding var text: String
     var placeholder = NSLocalizedString("downloads.all.search", value: "Search Downloads", comment: "All downloads window - Placeholder for searching by file name or source URL")
+    /// In the Library sidebar, whose backdrop shows through the field.
+    var isSubtle = false
 
     func makeNSView(context: Context) -> NSSearchField {
-        let field = NSSearchField()
+        let field = isSubtle ? SubtleSearchField() : NSSearchField()
         field.controlSize = .large
         field.placeholderString = placeholder
         field.setAccessibilityLabel(field.placeholderString)
@@ -258,7 +285,8 @@ struct DownloadsSearchField: NSViewRepresentable {
                 guard let field, let window = field.window,
                       event.window === window,
                       event.modifierFlags.contains(.command),
-                      event.charactersIgnoringModifiers?.lowercased() == "f" else { return event }
+                      event.charactersIgnoringModifiers?.lowercased() == "f",
+                      field.ownsLibraryShortcuts else { return event }
                 if field.isEnabled { window.makeFirstResponder(field) }
                 return nil
             }

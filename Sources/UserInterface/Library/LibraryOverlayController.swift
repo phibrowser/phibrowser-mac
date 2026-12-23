@@ -7,7 +7,8 @@ import AppKit
 import Combine
 import QuartzCore
 
-/// Presents Library over the browser in an attached panel, with a flight from the avatar.
+/// Presents Library over the browser in an attached panel, with a flight from its button. Comfortable, which has
+/// no sidebar for Library to take the place of, shows it this way.
 final class LibraryOverlayController {
     private final class OverlayPanel: NSPanel {
         var dismiss: (() -> Void)?
@@ -42,6 +43,7 @@ final class LibraryOverlayController {
     }
 
     private weak var parent: NSWindow?
+    private let windowId: Int
     private weak var source: NSView?
     private weak var previousResponder: NSResponder?
     private let module: LibraryViewModule
@@ -53,6 +55,7 @@ final class LibraryOverlayController {
     private var eventMonitor: Any?
     private var themeSubscription: AnyCancellable?
     private var focusedTabSubscription: AnyCancellable?
+    private var layoutSubscription: AnyCancellable?
     private var generation = 0
     static let cardInset: CGFloat = 36
     private var isClosing = false
@@ -60,7 +63,8 @@ final class LibraryOverlayController {
 
     init(parent: NSWindow, browserState: BrowserState) {
         self.parent = parent
-        module = LibraryViewModule(browserState: browserState)
+        windowId = browserState.windowId
+        module = LibraryViewModule(browserState: browserState, presentation: .overlay)
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = false
@@ -104,6 +108,10 @@ final class LibraryOverlayController {
                 // Let the tab switch own focus instead of restoring the previous tab's responder.
                 self?.dismiss(animated: false, restoreFocus: false)
             }
+        layoutSubscription = browserState.$layoutMode
+            .removeDuplicates()
+            .dropFirst()
+            .sink { [weak self] _ in self?.dismiss(animated: false) }
         for name in [NSWindow.willCloseNotification, NSWindow.willMiniaturizeNotification] {
             observers.append(NotificationCenter.default.addObserver(forName: name, object: parent, queue: .main) { [weak self] _ in
                 self?.dismiss(animated: false, restoreFocus: false)
@@ -311,6 +319,6 @@ final class LibraryOverlayController {
     private func announceVisibility(_ visible: Bool) {
         guard let parent else { return }
         NotificationCenter.default.post(name: .phiInWindowOverlayVisibilityChanged, object: parent,
-                                        userInfo: ["surface": "library", "visible": visible])
+                                        userInfo: ["surface": "library", "visible": visible, "windowId": windowId])
     }
 }

@@ -18,7 +18,9 @@ struct LibrarySpacesView: View {
     @State private var isCreating = false
     @State private var themeRevision = 0
     @State private var pendingCreatedID: String?
-    private static let cardWidth: CGFloat = 240
+    private static let maximumCardWidth: CGFloat = 240
+    /// Narrower than a full card, as in the Library sidebar, one card fills the visible width.
+    @State private var cardWidth = Self.maximumCardWidth
     private static let creationID = "library.create-space"
 
     private var spaces: [Space] {
@@ -35,7 +37,8 @@ struct LibrarySpacesView: View {
         ScrollViewReader { proxy in
             GeometryReader { geometry in
                 ScrollView(.horizontal) {
-                    HStack(spacing: 22) {
+                    // Lazy: each card holds a native pin grid and bookmark outline.
+                    LazyHStack(spacing: 22) {
                         ForEach(orderedSpaces) { space in
                             if let store = AccountController.shared.localDataAccount?.localStorage,
                                store.identifier == space.storeIdentifier {
@@ -64,6 +67,9 @@ struct LibrarySpacesView: View {
                     }
                     .padding(12)
                     .frame(height: max(0, geometry.size.height - 14))
+                }
+                .onChange(of: geometry.size.width, initial: true) { _, width in
+                    cardWidth = min(Self.maximumCardWidth, max(160, width - 24))
                 }
 
             }
@@ -119,7 +125,7 @@ struct LibrarySpacesView: View {
         }, onDragMove: { delta in
             guard draggingID == space.spaceId else { return }
             dragTranslation = delta
-            let target = min(max(0, Int((CGFloat(dragOriginIndex) + delta / (Self.cardWidth + 22)).rounded())), orderedIDs.count - 1)
+            let target = min(max(0, Int((CGFloat(dragOriginIndex) + delta / (cardWidth + 22)).rounded())), orderedIDs.count - 1)
             guard let current = orderedIDs.firstIndex(of: space.spaceId), target != current else { return }
             AppLogInfo("[LibrarySpaces] drag.target space=\(space.spaceId) from=\(current) to=\(target) deltaX=\(delta)")
             withAnimation(reduceMotion ? nil : .easeOut(duration: 0.15)) {
@@ -144,21 +150,21 @@ struct LibrarySpacesView: View {
         })
         // Recreate subscriptions when a Space is reassigned or an account changes.
         .id("\(store.identifier)/\(space.profileId)/\(space.spaceId)")
-        .frame(width: Self.cardWidth)
+        .frame(width: cardWidth)
         .frame(maxHeight: .infinity)
         .background(LibrarySpaceBackdrop(theme: theme, appearance: appearance))
         .clipShape(.rect(cornerRadius: 18))
         .shadow(color: .black.opacity(appearance.isDark ? 0.28 : 0.14), radius: 8, y: 4)
         .environment(\.phiTheme, theme)
         .offset(x: draggingID == space.spaceId
-                ? dragTranslation + CGFloat(dragOriginIndex - (orderedIDs.firstIndex(of: space.spaceId) ?? dragOriginIndex)) * (Self.cardWidth + 22)
+                ? dragTranslation + CGFloat(dragOriginIndex - (orderedIDs.firstIndex(of: space.spaceId) ?? dragOriginIndex)) * (cardWidth + 22)
                 : 0)
         .zIndex(draggingID == space.spaceId ? 1 : 0)
 
     }
 
     private var creationCard: some View {
-        LibrarySpaceCreationCard(browserState: browserState, manager: manager, width: Self.cardWidth, onClose: { restorePreview in
+        LibrarySpaceCreationCard(browserState: browserState, manager: manager, width: cardWidth, onClose: { restorePreview in
             AppLogInfo("[LibrarySpaces] create.close restorePreview=\(restorePreview)")
             // End editing and take focus off the form before SwiftUI removes it,
             // so the window's responder chain never keeps a focus proxy of the

@@ -72,7 +72,7 @@ final class LibraryMediaSourcesTests: XCTestCase {
         try await waitFor { self.sources.files.count == 1 }
         let movie = try XCTUnwrap(sources.files.first)
         func preview(topInset: CGFloat) -> LibraryMediaPreview {
-            LibraryMediaPreview(store: store, items: [.file(movie)], id: movie.id, topInset: topInset,
+            LibraryMediaPreview(store: store, items: [.file(movie)], id: movie.id, topInset: topInset, inset: 16,
                                 close: {}, step: { _ in }, edit: { _ in }, openPage: { _ in })
         }
         let host = NSHostingView(rootView: preview(topInset: 0))
@@ -105,7 +105,7 @@ final class LibraryMediaSourcesTests: XCTestCase {
         let image = try XCTUnwrap(ScreenshotSceneRenderer.bitmapContext(width: 160, height: 120)?.makeImage())
         let data = try ScreenshotImageExport.encode(ScreenshotSnapshot(source: image, annotations: []), format: .png)
         try data.write(to: folders[.downloads]!.appendingPathComponent("garden.png"))
-        let view = LibraryMediaView(store: store, query: .constant(""), isPreviewing: false,
+        let view = LibraryMediaView(store: store, query: .constant(""), isPreviewing: false, compact: false,
                                     open: { _ in }, openPage: { _ in }, preview: { _ in })
         let host = NSHostingView(rootView: view)
         host.sizingOptions = []

@@ -25,6 +25,9 @@ struct ShellSplitGeometry: Equatable {
     /// the column is collapsed and while a toggle is in flight: the page
     /// area then spans the container, under the column.
     var columnTakesPageSpace = true
+    /// The width Library asks for while it covers the column. It takes the
+    /// column's place beside the page and leaves the column's widths alone.
+    var libraryWidth: CGFloat?
 
     static func clampedToLimits(_ width: CGFloat) -> CGFloat {
         min(max(width, sidebarMinWidth), sidebarMaxWidth)
@@ -45,6 +48,21 @@ struct ShellSplitGeometry: Equatable {
         Self.effectiveWidth(preferred: preferredWidth, inContainerOfWidth: containerWidth)
     }
 
+    /// Library's width in a container `containerWidth` wide; nil without Library.
+    func effectiveLibraryWidth(inContainerOfWidth containerWidth: CGFloat) -> CGFloat? {
+        libraryWidth.map { Self.effectiveLibraryWidth($0, inContainerOfWidth: containerWidth) }
+    }
+
+    static func effectiveLibraryWidth(_ width: CGFloat, inContainerOfWidth containerWidth: CGFloat) -> CGFloat {
+        guard containerWidth > 0 else { return width }
+        return min(width, max(sidebarMinWidth, containerWidth - pageMinWidth)).rounded()
+    }
+
+    func libraryFrame(in size: CGSize) -> CGRect {
+        let width = effectiveLibraryWidth(inContainerOfWidth: size.width) ?? 0
+        return CGRect(x: sidebarOnRight ? size.width - width : 0, y: 0, width: width, height: size.height)
+    }
+
     /// The column's place when shown: flush with its edge of the container.
     /// A collapsed column keeps it, hidden.
     func columnFrame(in size: CGSize) -> CGRect {
@@ -54,7 +72,7 @@ struct ShellSplitGeometry: Equatable {
 
     func pageFrame(in size: CGSize) -> CGRect {
         guard columnTakesPageSpace else { return CGRect(origin: .zero, size: size) }
-        let width = effectiveWidth(inContainerOfWidth: size.width)
+        let width = effectiveLibraryWidth(inContainerOfWidth: size.width) ?? effectiveWidth(inContainerOfWidth: size.width)
         return CGRect(x: sidebarOnRight ? 0 : width, y: 0, width: size.width - width, height: size.height)
     }
 

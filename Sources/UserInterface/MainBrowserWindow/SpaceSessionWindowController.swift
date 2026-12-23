@@ -84,31 +84,43 @@ class SpaceSessionWindowController: BrowserWindowController {
         ImagePreviewOverlayViewController(state: browserState.imagePreviewState)
     }()
 
-    /// Window-scoped Library view, created on first use.
+    /// Library beside this Space's page, created on first use.
+    private var librarySidebarController: LibrarySidebarController?
+    /// Library over the window in Comfortable, which has no sidebar, created on first use.
     private var libraryOverlayController: LibraryOverlayController?
     var isLibraryOverlayVisible: Bool { libraryOverlayController?.isVisible == true }
+    var isLibraryVisible: Bool { librarySidebarController?.isVisible == true || isLibraryOverlayVisible }
     private var libraryWindowController: LibraryWindowController?
 
     func openLibraryInNewWindow(section: LibraryViewModule.Section? = nil) {
         guard let window else { return }
-        libraryOverlayController?.dismiss(animated: false)
+        dismissLibraryImmediately()
         if libraryWindowController == nil {
             libraryWindowController = LibraryWindowController(parent: window, browserState: browserState)
         }
         libraryWindowController?.present(section: section)
     }
 
+    /// Opens Library at `section`, beside the page or over the window by layout; with no section, as the
+    /// Library button does, toggles it.
     func showLibrary(from source: NSView, section: LibraryViewModule.Section? = nil) {
         guard let window, source.window === window else { return }
-        if libraryOverlayController == nil {
-            libraryOverlayController = LibraryOverlayController(parent: window, browserState: browserState)
+        if section == nil, dismissLibraryIfVisible() { return }
+        if browserState.layoutMode.isTraditional {
+            let controller = libraryOverlayController ?? LibraryOverlayController(parent: window, browserState: browserState)
+            libraryOverlayController = controller
+            controller.show(from: source, section: section)
+            return
         }
-        libraryOverlayController?.show(from: source, section: section)
+        let controller = librarySidebarController ?? LibrarySidebarController(session: self)
+        librarySidebarController = controller
+        controller.show(section: section)
     }
 
     func showLibraryCapture(_ thumbnail: CGImage) {
+        // An open Library hides the button the capture flies into, and shows the capture in Media itself.
         guard isPresentedOrLegacy, window?.isVisible == true, window?.isMiniaturized == false,
-              !browserState.layoutMode.isTraditional else { return }
+              !browserState.layoutMode.isTraditional, librarySidebarController?.isVisible != true else { return }
         let split = mainSplitViewController
         let bar = split.isSidebarCollapsed
             ? split.webContentContainerViewController.floatingSidebarViewController?.bottomBarSwiftUI
@@ -118,9 +130,21 @@ class SpaceSessionWindowController: BrowserWindowController {
 
     @discardableResult
     func dismissLibraryIfVisible() -> Bool {
-        guard libraryOverlayController?.isVisible == true else { return false }
+        guard isLibraryVisible else { return false }
+        librarySidebarController?.dismiss()
         libraryOverlayController?.dismiss()
         return true
+    }
+
+    /// Library leaves with the Space it is on.
+    private func dismissLibraryImmediately() {
+        librarySidebarController?.dismiss(restoresFocus: false, animated: false)
+        libraryOverlayController?.dismiss(animated: false, restoreFocus: false)
+    }
+
+    /// ⌘W while Library is open; see `LibrarySidebarController.handleCloseTab`.
+    func closeLibraryForCloseTab() -> Bool {
+        librarySidebarController?.handleCloseTab() == true || dismissLibraryIfVisible()
     }
 
     /// Peek popup panel, created on first present. Exposed to the
@@ -1063,6 +1087,8 @@ class SpaceSessionWindowController: BrowserWindowController {
         shellSplit?.floatingSidebarHost.floatingSidebarViewController?.bottomBarSwiftUI.clearLibraryCapture()
         browserState.omniboxNativeSearchAdapter?.beginContextTransition(reason: "surface_hidden")
         presentedInShell = false
+        // Library covers the window's one sidebar, which the next Space takes over.
+        dismissLibraryImmediately()
         if removingView {
             removeSessionViewFromShell(evictingSidebar: true)
         }
@@ -1210,8 +1236,9 @@ class SpaceSessionWindowController: BrowserWindowController {
         // Right-sidebar full screen keeps the lights in the sidebar header
         // (`SidebarHeaderView.updateTrafficLights`), so the bar that slides
         // down with the menu bar would only repeat them on the wrong side.
-        // A page in full screen covers the header, so the bar keeps them.
+        // A page in full screen or Library covers the header, so the bar keeps them.
         window.setTitlebarContainerHidden(fullScreen && SidebarPosition.isOnRight
+            && librarySidebarController?.isVisible != true
             && window.styleMask.contains(.fullScreen)
             && browserState.focusingTab?.isInContentFullscreen != true)
 
@@ -1224,7 +1251,8 @@ class SpaceSessionWindowController: BrowserWindowController {
     /// Reconciles the native buttons with the current sidebar.
     override func refreshTrafficLightVisibility() {
         guard isPresentedOrLegacy else { return }
-        applyTrafficLightVisibility(collapsed: browserState.sidebarCollapsed,
+        // Library in a collapsed sidebar's place has the lights over it, as the sidebar would.
+        applyTrafficLightVisibility(collapsed: browserState.sidebarCollapsed && shellSplit?.isLibraryOpen != true,
                                     fullScreen: browserState.isInFullScreenMode)
     }
 
@@ -1295,12 +1323,10 @@ class SpaceSessionWindowController: BrowserWindowController {
     }
 
     override func tearDownForWindowClose() {
-        // Before the Library leaves: its Folio pane closes the pane tab when
-        // it leaves its window, and the tab is torn down with the strip.
         browserState.teardownLibraryPaneForWindowClose()
         libraryWindowController?.close()
         libraryWindowController = nil
-        libraryOverlayController?.dismiss(animated: false, restoreFocus: false)
+        dismissLibraryImmediately()
         // Drop peek bookkeeping and the panel; the peek tab itself is torn
         // down by Chromium together with the window's tab strip.
         browserState.teardownPeekForWindowClose()

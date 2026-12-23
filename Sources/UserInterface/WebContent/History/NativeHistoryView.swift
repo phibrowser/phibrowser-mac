@@ -719,7 +719,7 @@ struct HistoryContextView: View {
     /// The anchor is selected when the popover opens and stays semibold after the selection moves.
     private func row(_ visit: HistoryVisit, anchor: Bool) -> some View {
         HStack(spacing: 8) {
-            HistoryFaviconImage(loader: model.faviconLoader, visit: visit)
+            HistoryFaviconImage(loader: model.faviconLoader, profileID: visit.profileID, url: visit.url)
             Text(verbatim: visit.displayTitle).font(.system(size: 12, weight: anchor ? .semibold : .regular)).lineLimit(1)
             Spacer(minLength: 6)
             Text(verbatim: visit.date.formatted(Date.FormatStyle(date: .omitted, time: .shortened,
@@ -755,9 +755,10 @@ private struct DelayedProgressView: View {
 }
 
 /// Favicon from the page's Profile, with a globe until it loads.
-private struct HistoryFaviconImage: View {
+struct HistoryFaviconImage: View {
     let loader: HistoryFaviconLoader?
-    let visit: HistoryVisit
+    let profileID: String
+    let url: String
     @State private var image: NSImage?
     @State private var cancel: (() -> Void)?
 
@@ -771,7 +772,7 @@ private struct HistoryFaviconImage: View {
         }
         .frame(width: 16, height: 16)
         .accessibilityHidden(true)
-        .onAppear { cancel = loader?(visit.profileID, visit.url) { image = $0 } }
+        .onAppear { cancel = loader?(profileID, url) { image = $0 } }
         .onDisappear { cancel?(); cancel = nil }
     }
 }

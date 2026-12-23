@@ -338,6 +338,26 @@ frame changes. Everything else keeps reading the collapsed flag.
 - Window widening (D2) happens, and is laid out, before the flight starts, so
   it does not settle the flight it belongs to.
 
+### Library
+
+Library covers the column in `ShellSplitView.libraryPane`, a pane with the
+column's backdrop and a width of its own (`ShellSplitGeometry.libraryWidth`).
+The column is hidden meanwhile, its width and collapsed state untouched and
+nothing stored, and there is no divider to drag. `sidebarWidth` reports
+Library's width, `userSidebarWidth` the column's.
+
+`LibrarySlide` moves it like a toggle: the page area spans the container, the
+pane's layer slides, and the page's mask draws the card's near edge, all on
+one critically damped spring (response 0.205 s) from one commit. Opening and
+closing move the pane over the tabs, which fade; changing width moves only the
+card's edge. A reversal starts from what is on screen. A resize, a sidebar
+toggle, a side switch, a Space switch or full screen lands it first.
+
+A standalone window, whose split is an `NSSplitView`, moves its divider frame
+by frame, or docks Library in the page area (`WebContentContainerViewController`,
+same slide) while its sidebar is collapsed. Comfortable has no sidebar and
+shows Library over the window instead (`LibraryOverlayController`).
+
 ### Content surface
 
 `ContentSurfaceHosting` keeps reporting model rects. The surface's view is

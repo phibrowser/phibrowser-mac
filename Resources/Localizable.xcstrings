@@ -59064,6 +59064,30 @@
         }
       }
     },
+    "library.history.deleteArchiveTitle" : {
+      "comment" : "Library History - Confirmation title before deleting one archived tab",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Delete this archived tab?"
+          }
+        }
+      }
+    },
+    "library.history.deleteTitle" : {
+      "comment" : "Library History - Confirmation title before deleting a page's visits on one day",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Delete this page from History?"
+          }
+        }
+      }
+    },
     "library.media.closePreview" : {
       "comment" : "Library Media - Closes the media preview and returns to the Media grid",
       "extractionState" : "manual",
@@ -60984,62 +61008,26 @@
         }
       }
     },
-    "library.navigation.close" : {
-      "comment" : "Library - Close button label",
+    "library.navigation.backToTabs" : {
+      "comment" : "Library sidebar - Closes Library and shows the tabs it covers",
       "extractionState" : "manual",
       "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Zurück zum Surfen"
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Back to browsing"
+            "value" : "Back to Tabs"
           }
-        },
-        "es" : {
+        }
+      }
+    },
+    "library.navigation.closeLibrary" : {
+      "comment" : "Library sidebar - Closes Library beside the page",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Volver a navegar"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Retour à la navigation"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ブラウジングに戻る"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "브라우징으로 돌아가기"
-          }
-        },
-        "nl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Terug naar surfen"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "返回浏览"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "繼續瀏覽"
+            "value" : "Close Library"
           }
         }
       }
@@ -61100,66 +61088,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "下載項目"
-          }
-        }
-      }
-    },
-    "library.navigation.folio" : {
-      "comment" : "Library - Saved content category",
-      "extractionState" : "manual",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Folio"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Folio"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Folio"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Folio"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Folio"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Folio"
-          }
-        },
-        "nl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Folio"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Folio"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Folio"
           }
         }
       }

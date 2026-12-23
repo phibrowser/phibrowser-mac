@@ -116,6 +116,9 @@ struct ChatButton: View {
             .overlay(alignment: .topTrailing) {
                 if attention.count > 0 {
                     Circle()
+                        // Red, not the blue of the conversation list's unread dots:
+                        // blue was tried on 2026-12-23 and was hard to tell from a
+                        // blue theme color under it.
                         .fill(Color(nsColor: .systemRed))
                         .overlay(Circle().strokeBorder(Color.white, lineWidth: Constants.attentionRingWidth))
                         .frame(width: Constants.attentionSize, height: Constants.attentionSize)

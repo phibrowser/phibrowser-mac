@@ -103,6 +103,9 @@ class HoverableButtonState: ObservableObject {
     @Published var isEnabled: Bool
     /// Replaces `HoverableButtonConfig.image` when set.
     @Published var image: NSImage?
+    /// Shows a spinner in place of the content and ignores clicks, without
+    /// changing the button's size or dimming it as `isEnabled` does.
+    @Published var isLoading = false
     
     init(isEnabled: Bool = true) {
         self.isEnabled = isEnabled
@@ -164,7 +167,7 @@ struct HoverableButton: View {
     
     var body: some View {
         Button(action: {
-            if state.isEnabled {
+            if state.isEnabled && !state.isLoading {
                 action()
                 if config.triggeredImage != nil || config.triggeredSystemName != nil {
                     isTriggered = true
@@ -177,10 +180,16 @@ struct HoverableButton: View {
             }
         }) {
             contentView
+                .opacity(state.isLoading ? 0 : 1)
+                .overlay {
+                    if state.isLoading {
+                        HoverableButtonSpinner(color: resolvedTitleColor)
+                    }
+                }
                 .padding(config.edgeInsets)
-                .background(isHovering && state.isEnabled ? resolvedHoverBackgroundColor : resolvedBackgroundColor)
+                .background(showsHover ? resolvedHoverBackgroundColor : resolvedBackgroundColor)
                 .cornerRadius(config.cornerRadius)
-                .scaleEffect(isHovering && state.isEnabled && config.enableHoverScale ? config.hoverScale : 1.0)
+                .scaleEffect(showsHover && config.enableHoverScale ? config.hoverScale : 1.0)
                 .animation(.easeInOut(duration: 0.1), value: isHovering)
                 .opacity(state.isEnabled ? 1.0 : 0.5)
         }
@@ -192,6 +201,10 @@ struct HoverableButton: View {
         .allowsHitTesting(state.isEnabled)
     }
     
+    private var showsHover: Bool {
+        isHovering && state.isEnabled && !state.isLoading
+    }
+
     @ViewBuilder
     private var contentView: some View {
         switch config.displayMode {
@@ -418,6 +431,23 @@ final class SecondaryClickContainerNSView: NSView {
     }
 }
 
+/// Drawn rather than a `ProgressView`: the system spinner ignores tint on
+/// macOS and is hard to see on a colored button.
+private struct HoverableButtonSpinner: View {
+    let color: Color
+    @State private var isSpinning = false
+
+    var body: some View {
+        Circle()
+            .trim(from: 0, to: 0.7)
+            .stroke(color, style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+            .frame(width: 12, height: 12)
+            .rotationEffect(.degrees(isSpinning ? 360 : 0))
+            .animation(.linear(duration: 0.8).repeatForever(autoreverses: false), value: isSpinning)
+            .onAppear { isSpinning = true }
+    }
+}
+
 class HoverableButtonNSView: NSView {
     private var hostingView: HoverableHostingView?
     private var button: HoverableButton!
@@ -441,6 +471,11 @@ class HoverableButtonNSView: NSView {
     var image: NSImage? {
         get { buttonState.image }
         set { buttonState.image = newValue }
+    }
+
+    var isLoading: Bool {
+        get { buttonState.isLoading }
+        set { buttonState.isLoading = newValue }
     }
     
     init(

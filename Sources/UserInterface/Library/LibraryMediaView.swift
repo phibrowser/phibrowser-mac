@@ -60,7 +60,7 @@ struct LibraryMediaView: View {
             if sources.needsSetup {
                 sourceSetup
                     .frame(maxWidth: 600)
-                    .padding(.horizontal, 20)
+                    .padding(.horizontal, margin)
                     .padding(.bottom, 16)
                     .disabled(isPreviewing)
             }
@@ -105,12 +105,14 @@ struct LibraryMediaView: View {
     }
 
     private var sourceSetup: some View {
-        HStack(spacing: 16) {
+        let layout = compact ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12)) : AnyLayout(HStackLayout(spacing: 16))
+        let toggles = compact ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(spacing: 16))
+        return layout {
             VStack(alignment: .leading, spacing: 8) {
                 Text(NSLocalizedString("library.media.sources.setupDescription", value: "Web page screenshots you take in Phi appear here.", comment: "Library Media - First line of the first-use prompt, above the choice of folders to show as well"))
                 Text(NSLocalizedString("library.media.sources.setupTitle", value: "Also show images and videos from:", comment: "Library Media - First-use prompt above checkboxes for the Downloads, Desktop and Documents folders"))
                     .themedForeground(.textSecondary)
-                HStack(spacing: 16) {
+                toggles {
                     ForEach([LibraryMediaSource.downloads, .desktop, .documents], id: \.self) { source in
                         sourceToggle(source)
                             .accessibilityIdentifier("library.media.setup.\(source.rawValue)")
@@ -118,7 +120,7 @@ struct LibraryMediaView: View {
                 }
                 .toggleStyle(.checkbox)
             }
-            Spacer(minLength: 0)
+            if !compact { Spacer(minLength: 0) }
             Button(NSLocalizedString("library.media.sources.setupDone", value: "Done", comment: "Library Media - Closes the first-use prompt for choosing folders")) {
                 sources.finishSetup()
             }

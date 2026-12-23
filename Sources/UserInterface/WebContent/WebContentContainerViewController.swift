@@ -526,7 +526,6 @@ class WebContentContainerViewController: NSViewController {
     private(set) var transcriptDockView: AgentTranscriptDockView?
     private var transcriptDockEdge: AgentTranscriptDockEdge?
 
-    /// Library beside the page where there is no tab sidebar to cover.
     /// Library where there is no sidebar for it to cover: at the page area's leading edge, below the tab strip.
     private struct LibraryDock {
         let pane: LibraryPaneView

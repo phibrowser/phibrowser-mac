@@ -300,7 +300,9 @@ final class FloatingSidebarHostViewController: NSViewController {
                 }
             }
             state.sidebarWidthPublisher.sink { [weak self] width in
-                if width >= MainSplitViewController.leftItemMinWidth {
+                // Library in the column's place has a width of its own.
+                if width >= MainSplitViewController.leftItemMinWidth,
+                   self?.browserState?.sessionWindowController?.isLibraryVisible != true {
                     self?.lastExpandedWidthOutsideShell = width
                 }
                 self?.updateFloatingSidebarWidth()

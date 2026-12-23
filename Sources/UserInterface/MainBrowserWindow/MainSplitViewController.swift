@@ -724,6 +724,8 @@ extension MainSplitViewController: LibraryHost {
         }
         sideBarSplitViewItem.minimumThickness = Self.leftItemMinWidth
         sideBarSplitViewItem.maximumThickness = Self.leftItemMaxWidth
+        // The pane is used again, and holds this constraint itself.
+        libraryCover.paneWidth.isActive = false
         libraryCover.pane.removeFromSuperview()
         self.libraryCover = nil
         standaloneSidebar.setContentCovered(false)

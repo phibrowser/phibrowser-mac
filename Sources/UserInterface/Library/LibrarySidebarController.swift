@@ -223,7 +223,8 @@ final class LibrarySidebarController {
 
     private func announcePreviewVisibility(_ visible: Bool, in window: NSWindow) {
         NotificationCenter.default.post(name: .phiInWindowOverlayVisibilityChanged, object: window,
-                                        userInfo: ["surface": "library", "visible": visible])
+                                        userInfo: ["surface": "library", "visible": visible,
+                                                   "windowId": session?.browserState.windowId as Any])
     }
 
     private func makePreviewPanel() -> PreviewPanel {

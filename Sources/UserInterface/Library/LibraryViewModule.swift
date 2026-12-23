@@ -4,7 +4,6 @@
 // found in the LICENSE file.
 
 import AppKit
-import Combine
 import PostHog
 import SnapKit
 import SwiftUI

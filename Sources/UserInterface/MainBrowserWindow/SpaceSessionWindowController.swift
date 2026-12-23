@@ -1236,8 +1236,9 @@ class SpaceSessionWindowController: BrowserWindowController {
         // Right-sidebar full screen keeps the lights in the sidebar header
         // (`SidebarHeaderView.updateTrafficLights`), so the bar that slides
         // down with the menu bar would only repeat them on the wrong side.
-        // A page in full screen covers the header, so the bar keeps them.
+        // A page in full screen or Library covers the header, so the bar keeps them.
         window.setTitlebarContainerHidden(fullScreen && SidebarPosition.isOnRight
+            && librarySidebarController?.isVisible != true
             && window.styleMask.contains(.fullScreen)
             && browserState.focusingTab?.isInContentFullscreen != true)
 

@@ -43,6 +43,7 @@ final class LibraryOverlayController {
     }
 
     private weak var parent: NSWindow?
+    private let windowId: Int
     private weak var source: NSView?
     private weak var previousResponder: NSResponder?
     private let module: LibraryViewModule
@@ -62,6 +63,7 @@ final class LibraryOverlayController {
 
     init(parent: NSWindow, browserState: BrowserState) {
         self.parent = parent
+        windowId = browserState.windowId
         module = LibraryViewModule(browserState: browserState, presentation: .overlay)
         panel.isOpaque = false
         panel.backgroundColor = .clear
@@ -317,6 +319,6 @@ final class LibraryOverlayController {
     private func announceVisibility(_ visible: Bool) {
         guard let parent else { return }
         NotificationCenter.default.post(name: .phiInWindowOverlayVisibilityChanged, object: parent,
-                                        userInfo: ["surface": "library", "visible": visible])
+                                        userInfo: ["surface": "library", "visible": visible, "windowId": windowId])
     }
 }

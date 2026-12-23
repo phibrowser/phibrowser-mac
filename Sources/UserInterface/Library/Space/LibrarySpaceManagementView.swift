@@ -723,7 +723,15 @@ final class LibrarySpaceManagementController: NSViewController,
             AppController.shared.confirmSpaceDeletion(space)
         }
         deleteItem.isEnabled = SpaceManager.shared.canDeleteSpace(spaceId: space.spaceId)
-        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.maxY), in: sender)
+        // Deferred past the SwiftUI button's action dispatch: Set Profile and
+        // Delete Space run a synchronous Phi alert from inside the menu, and
+        // SwiftUI holds back the alert's own button actions until the action
+        // that opened it returns, which would leave the alert unanswerable
+        // (FYDE-782, same as PHI-2455).
+        DispatchQueue.main.async { [weak sender] in
+            guard let sender, sender.window != nil else { return }
+            menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.maxY), in: sender)
+        }
     }
     private func addCreateActions(to menu: NSMenu, parent: Bookmark?) {
         addAction(NSLocalizedString("library.spaces.newPin", value: "New Pinned Tab…", comment: "Library Space menu - create pinned tab"), to: menu) { [weak self] in self?.editPin(nil) }

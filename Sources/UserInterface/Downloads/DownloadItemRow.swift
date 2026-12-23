@@ -544,21 +544,22 @@ struct DownloadActionButton: View {
     }
 }
 
-// MARK: - Preview
-
-#if DEBUG
 private struct DownloadFileDrag: ViewModifier {
     let url: URL?
 
     func body(content: Content) -> some View {
         if let url {
-            content.draggable(url)
+            // `.draggable` hands other apps a cached copy of the file, not the file itself.
+            content.onDrag { NSItemProvider(object: url as NSURL) }
         } else {
             content
         }
     }
 }
 
+// MARK: - Preview
+
+#if DEBUG
 struct DownloadItemRow_Previews: PreviewProvider {
     static var previews: some View {
         VStack(spacing: 0) {

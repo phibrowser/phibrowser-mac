@@ -43,6 +43,8 @@ struct AboutView: View {
         return url
     }()
 
+    /// Shared by all text below the app name.
+    private static let detailFontSize: CGFloat = 10
     private static let acknowledgementsLayoutWidth: CGFloat = 250
     private static let chromiumProjectLinkMarker = "__PHI_CHROMIUM_PROJECT_LINK__"
     private static let chromiumSourceLinkMarker = "__PHI_CHROMIUM_SOURCE_LINK__"
@@ -131,7 +133,7 @@ struct AboutView: View {
             ),
             url: Self.phiCreditsURL
         )
-        let font = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
+        let font = NSFont.systemFont(ofSize: Self.detailFontSize)
         let labelColor = NSColor.labelColor
         let fullRange = NSRange(location: 0, length: mutable.length)
         mutable.addAttributes([.font: font, .foregroundColor: labelColor], range: fullRange)
@@ -193,22 +195,24 @@ struct AboutView: View {
                 
                 VStack(spacing: 2) {
                     Text(String(format: NSLocalizedString("about.versionLabel", value: "Version %@ (%@)", comment: "About window - App version and build number label"), appVersion, buildNumber))
-                        .font(.system(size: 10))
+                        .font(.system(size: Self.detailFontSize))
                         .foregroundColor(Color(NSColor.labelColor))
 
                     Text(String(format: NSLocalizedString("about.chromiumVersionLabel", value: "Chromium Engine Version %@", comment: "About window - Chromium engine version label"), chromiumVersion))
-                        .font(.system(size: 10))
+                        .font(.system(size: Self.detailFontSize))
                         .foregroundColor(Color(NSColor.labelColor))
                 }
 
                 VStack(spacing: 8) {
+                    // The hidden copy keeps the layout still while the visible line grows.
                     copyrightNotice
-                        .font(.caption)
                         .fixedSize()
-                        .visualEffect { [emphasizesYear, maxWidth = Self.contentSize.width - 12] content, proxy in
-                            // Longer translations grow less, to stay inside the window.
-                            let fittingScale = maxWidth / max(proxy.size.width, 1)
-                            return content.scaleEffect(emphasizesYear ? min(1.3, fittingScale) : 1)
+                        .modifier(AboutCopyrightFont(size: Self.detailFontSize))
+                        .hidden()
+                        .overlay {
+                            copyrightNotice
+                                .fixedSize()
+                                .modifier(AboutCopyrightFont(size: emphasizesYear ? emphasizedCopyrightFontSize : Self.detailFontSize))
                         }
                         .foregroundColor(Color(NSColor.labelColor))
                         .padding(.top, 5)
@@ -243,12 +247,22 @@ struct AboutView: View {
         .onReceive(NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange).receive(on: DispatchQueue.main)) { _ in currentDate = now() }
     }
 
+    private var copyrightText: String {
+        String(format: NSLocalizedString("about.copyrightNotice", value: "© %d Phinomenon. All rights reserved.", comment: "About window - Copyright notice at bottom"), currentYear)
+    }
+
+    /// Longer translations grow less, to stay inside the window.
+    private var emphasizedCopyrightFontSize: CGFloat {
+        let font = NSFont.systemFont(ofSize: Self.detailFontSize)
+        let width = (copyrightText as NSString).size(withAttributes: [.font: font]).width
+        return Self.detailFontSize * min(1.3, (Self.contentSize.width - 12) / max(width, 1))
+    }
+
     @ViewBuilder private var copyrightNotice: some View {
-        let notice = String(format: NSLocalizedString("about.copyrightNotice", value: "© %d Phinomenon. All rights reserved.", comment: "About window - Copyright notice at bottom"), currentYear)
         if let yearBeforeRoll {
-            AboutRollingYearText(text: notice, oldYear: yearBeforeRoll, newYear: currentYear, progress: yearRoll)
+            AboutRollingYearText(text: copyrightText, oldYear: yearBeforeRoll, newYear: currentYear, progress: yearRoll)
         } else {
-            Text(notice)
+            Text(copyrightText)
         }
     }
 
@@ -296,6 +310,20 @@ struct AboutView: View {
 
     private var selectedMapping: AboutConchMapping {
         colorScheme == .dark ? .dark : .light
+    }
+}
+
+/// Animates the point size itself: `scaleEffect` would stretch text drawn at the small size and blur it.
+private struct AboutCopyrightFont: ViewModifier, Animatable {
+    var size: CGFloat
+
+    var animatableData: CGFloat {
+        get { size }
+        set { size = newValue }
+    }
+
+    func body(content: Content) -> some View {
+        content.font(.system(size: size))
     }
 }
 

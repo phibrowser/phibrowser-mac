@@ -10,6 +10,9 @@ import Sparkle
 extension Notification.Name {
     static let sparkleDidDownloadUpdate = Notification.Name("SparkleDidDownloadUpdate")
     static let sparkleDidSkipUpdate = Notification.Name("SparkleDidSkipUpdate")
+    /// Posted when an update check starts or stops; `isChecking` in `userInfo`.
+    /// The update buttons show progress while it is true.
+    static let sparkleUpdateCheckingDidChange = Notification.Name("SparkleUpdateCheckingDidChange")
 }
 
 extension AppController: SPUUpdaterDelegate {
@@ -17,6 +20,11 @@ extension AppController: SPUUpdaterDelegate {
     
     @MainActor @objc func checkForUpdate(_ sender: Any?) {
         guard let updater, updater.canCheckForUpdates else { return }
+        // A held update is looked up in the feed before it is offered, which
+        // shows nothing for a moment. Sparkle reports no start for that check.
+        if case .downloaded = updateState, !updater.sessionInProgress {
+            updateState = .checking
+        }
         updater.checkForUpdates()
     }
     
@@ -111,7 +119,11 @@ extension AppController: SPUUpdaterDelegate {
             // A held update dropped for a newer build is about to be checked again.
             let replacing = MainActor.assumeIsolated { stagedUpdateRefresh?.isReplacing ?? false }
             updateState = replacing ? .checking : .updateAvailable(item.displayVersionString)
-            NotificationCenter.default.post(name: .sparkleDidSkipUpdate, object: self)
+            // After the user's click the update button stays, showing progress,
+            // until the check for the newest build starts.
+            if !(replacing && state.userInitiated) {
+                NotificationCenter.default.post(name: .sparkleDidSkipUpdate, object: self)
+            }
         case .install:
             break
         @unknown default:
@@ -188,6 +200,8 @@ extension AppController {
             case .probe:
                 updater.checkForUpdateInformation()
             case .check(userInitiated: true):
+                // The held update is gone; Sparkle's own progress takes over.
+                NotificationCenter.default.post(name: .sparkleDidSkipUpdate, object: self)
                 updater.checkForUpdates()
             case .check(userInitiated: false):
                 updater.checkForUpdatesInBackground()
@@ -206,6 +220,16 @@ extension AppController {
     }
     
     static let checkForUpdateItemTag = 50001
+}
+
+extension AppController.UpdateState {
+    var isChecking: Bool {
+        if case .checking = self { return true }
+        return false
+    }
+}
+
+extension AppController {
     
     func updateCheckForUpdateMenuItem() {
         guard let mainMenu = NSApp.mainMenu,

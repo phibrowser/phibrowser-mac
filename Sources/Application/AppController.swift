@@ -46,6 +46,13 @@ import PostHog
             DispatchQueue.main.async {
                 self.updateCheckForUpdateMenuItem()
             }
+            if oldValue.isChecking != updateState.isChecking {
+                NotificationCenter.default.post(
+                    name: .sparkleUpdateCheckingDidChange,
+                    object: self,
+                    userInfo: ["isChecking": updateState.isChecking]
+                )
+            }
         }
     }
     #endif

@@ -43,6 +43,13 @@ item, or Sparkle's own reminder), the client reads the feed itself:
    Sparkle's reminder it is a background check, so the newest build is fetched
    silently and the update button reappears for it.
 
+Nothing is on screen while steps 1 to 4 run, so the sidebar and tab strip update
+buttons show a spinner and ignore clicks from the click until the update window
+appears. They follow `AppController.updateState`: the state is `.checking` for
+that span and `.sparkleUpdateCheckingDidChange` carries each change. When the
+user's click leads to a replacement, the button stays, spinning, until step 5
+starts and Sparkle's own progress window takes over.
+
 The probe only decides whether to cancel. It never chooses what is installed and
 it validates nothing: Sparkle's feed handling and signature checks are unchanged.
 

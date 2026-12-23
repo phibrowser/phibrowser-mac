@@ -960,6 +960,13 @@ class SidebarHeaderView: NSView, TitlebarAwareHitTestable {
                 self?.hideUpgradeButton()
             }
             .store(in: &cancellables)
+
+        NotificationCenter.default.publisher(for: .sparkleUpdateCheckingDidChange)
+            .receive(on: RunLoop.main)
+            .sink { [weak self] notification in
+                self?.upgradeButton.isLoading = notification.userInfo?["isChecking"] as? Bool ?? false
+            }
+            .store(in: &cancellables)
         #endif
 
         #if DEBUG

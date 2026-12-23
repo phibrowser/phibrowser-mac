@@ -787,6 +787,12 @@ typedef NS_ENUM(NSInteger, PhiGhostMaterializeOutcome) {
                               message:(NSString *)message
                                keycap:(NSString *)keycap;
 
+/// Page fullscreen only. Chromium owns the timeout and calls the returned
+/// block on hide. Return nil for the Chromium bubble, a no-op for opt-out.
+- (void (^ _Nullable)(void))showContentFullscreenExitHint:(int64_t)windowId
+                                                  message:(NSString *)message
+                                                   keycap:(NSString *)keycap;
+
 /// Presents a native toast synchronously on the browser UI (main) thread.
 /// `message` is already localized and formatted. `tabId` identifies the source
 /// tab (0 for window-scoped notices); `shareURL` is empty unless sharing a link.

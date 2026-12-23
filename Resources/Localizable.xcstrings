@@ -28533,7 +28533,7 @@
       }
     },
     "browser.fullscreenHint.dontShowAgain" : {
-      "comment" : "Button that permanently hides the browser window's full screen exit tip on this Mac",
+      "comment" : "Button that hides future exit tips on this Mac for the current full screen mode (browser window or web page).",
       "extractionState" : "extracted_with_value",
       "localizations" : {
         "de" : {

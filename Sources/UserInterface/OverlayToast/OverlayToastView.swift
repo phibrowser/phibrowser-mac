@@ -9,6 +9,7 @@ import SwiftUI
 struct OverlayToastView: View {
     let toast: OverlayToastItem
     var toastCenter: OverlayToastCenter = .shared
+    var usesWindowShadow = false
 
     private let cornerRadius: CGFloat = 10
     // Keep the shortcut beside its instruction when the action also needs space.
@@ -42,8 +43,9 @@ struct OverlayToastView: View {
         }
     }
 
+    @ViewBuilder
     private var toastSurface: some View {
-        ZStack(alignment: .leading) {
+        let surface = ZStack(alignment: .leading) {
             naturalWidthProbe
             toastContent
                 .frame(width: preferredContentWidth, alignment: .leading)
@@ -54,9 +56,15 @@ struct OverlayToastView: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 11)
         .overlayToastBackground(cornerRadius: cornerRadius, colorScheme: toast.colorScheme)
-        .shadow(color: Color.black.opacity(0.15), radius: 20, x: 0, y: 10)
-        .shadow(color: Color.black.opacity(0.1), radius: 1, x: 0, y: 0)
         .contentShape(Rectangle())
+
+        if usesWindowShadow {
+            surface
+        } else {
+            surface
+                .shadow(color: Color.black.opacity(0.15), radius: 20, x: 0, y: 10)
+                .shadow(color: Color.black.opacity(0.1), radius: 1, x: 0, y: 0)
+        }
     }
 
     private var toastContent: some View {
@@ -108,7 +116,7 @@ struct OverlayToastView: View {
                     styledMessage(messageText)
                         .font(.system(size: 13, weight: .regular))
                         .overlayToastPrimaryStyle()
-                        .lineLimit(3)
+                        .lineLimit(toast.messageKeycap != nil && toast.action != nil ? nil : 3)
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier("overlayToast.message")
                 } else {
@@ -126,7 +134,7 @@ struct OverlayToastView: View {
     @ViewBuilder
     private func styledMessage(_ message: String) -> some View {
         if let keycap = toast.messageKeycap, !keycap.isEmpty,
-           let range = message.range(of: keycap) {
+           let range = message.range(of: keycap, options: toast.action == nil ? [] : .backwards) {
             let instruction = HStack(alignment: .firstTextBaseline, spacing: 0) {
                 Text(String(message[..<range.lowerBound]))
                 Text(keycap)
@@ -194,6 +202,65 @@ struct OverlayToastView: View {
 
     private var contentSpacing: CGFloat {
         titleText == nil || messageText == nil ? 0 : 4
+    }
+}
+
+/// HTML fullscreen lifts the page above the window's toast container. Keep
+/// its origin and exit instruction at Chromium's security-surface level.
+final class ContentFullscreenHintPanel: NSPanel {
+    override var canBecomeKey: Bool { false }
+    override var canBecomeMain: Bool { false }
+
+    static func present(over window: NSWindow, message: String, keycap: String,
+                        defaults: UserDefaults = .standard) -> (() -> Void)? {
+        let preference = PhiPreferences.GeneralSettings.suppressContentFullscreenExitHint
+        guard !preference.loadValue(from: defaults) else { return {} }
+        guard window.isVisible, !window.isMiniaturized else { return nil }
+
+        let panel = ContentFullscreenHintPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
+                                               backing: .buffered, defer: false)
+        panel.isReleasedWhenClosed = false
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.collectionBehavior = [.fullScreenAuxiliary, .transient, .ignoresCycle]
+        panel.isMovable = false
+        panel.appearance = window.effectiveAppearance
+        let action = OverlayToastAction(title: OverlayToastCenter.fullscreenHintOptOutTitle,
+                                        isBordered: true) { [weak panel] in
+            defaults.set(true, forKey: preference.rawValue)
+            panel?.dismissHint()
+        }
+        let toast = OverlayToastItem(id: UUID(), title: "", message: message, duration: .infinity,
+                                     placement: .topCenter, action: action, messageKeycap: keycap)
+        // The panel fits the toast exactly, so only AppKit can draw outside its bounds.
+        panel.hasShadow = true
+        let host = NSHostingView(rootView: OverlayToastView(toast: toast, usesWindowShadow: true))
+        panel.contentView = host
+        panel.setContentSize(host.fittingSize)
+        window.addChildWindow(panel, ordered: .above)
+        // Attaching a child adopts the parent's level.
+        panel.level = NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue - 1)
+        panel.reposition()
+        for name in [NSWindow.didResizeNotification, NSWindow.didEnterFullScreenNotification] {
+            NotificationCenter.default.addObserver(panel, selector: #selector(reposition(_:)),
+                                                   name: name, object: window)
+        }
+        panel.orderFront(nil)
+        NSAccessibility.post(element: host, notification: .announcementRequested,
+                             userInfo: [.announcement: message, .priority: NSAccessibilityPriorityLevel.high.rawValue])
+        return { panel.dismissHint() }
+    }
+
+    @objc private func reposition(_ notification: Notification? = nil) {
+        guard let parent else { return }
+        setFrameTopLeftPoint(NSPoint(x: round(parent.frame.midX - frame.width / 2),
+                                     y: parent.frame.maxY - 45))
+    }
+
+    private func dismissHint() {
+        NotificationCenter.default.removeObserver(self)
+        parent?.removeChildWindow(self)
+        orderOut(nil)
     }
 }
 

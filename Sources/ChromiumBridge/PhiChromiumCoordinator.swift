@@ -4113,6 +4113,15 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
             message: message, keycap: keycap, id: id, windowId: controller.windowId)
     }
 
+    @objc(showContentFullscreenExitHint:message:keycap:)
+    func showContentFullscreenExitHint(_ windowId: Int64, message: String, keycap: String) -> (() -> Void)? {
+        guard Thread.isMainThread, !message.isEmpty, !keycap.isEmpty,
+              let controller = BrowserWindowControllersManager.shared.controller(for: Int(windowId)),
+              let window = controller.window else { return nil }
+        guard controller.isPresentedOrLegacy else { return {} }
+        return ContentFullscreenHintPanel.present(over: window, message: message, keycap: keycap)
+    }
+
     @objc(showToast:windowId:toastId:message:shareURL:duration:)
     func showToast(_ tabId: Int64, windowId: Int64, toastId: String,
                    message: String, shareURL: String, duration: TimeInterval) -> Bool {

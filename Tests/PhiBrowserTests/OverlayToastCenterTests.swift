@@ -309,7 +309,8 @@ final class OverlayToastCenterTests: XCTestCase {
             return view.subviews.lazy.compactMap { actionButton(in: $0) }.first
         }
         let button = try XCTUnwrap(actionButton(in: host))
-        XCTAssertEqual(button.title, "Don't show again")
+        XCTAssertEqual(button.title, Bundle.main.localizedString(forKey: "browser.fullscreenHint.dontShowAgain",
+                                                                value: "Don't show again", table: nil))
         let rect = button.convert(button.bounds, to: host)
         XCTAssertTrue(host.bounds.contains(rect), "Button \(rect) outside host \(host.bounds)")
         button.performClick(nil)
@@ -365,7 +366,68 @@ final class OverlayToastCenterTests: XCTestCase {
         XCTAssertLessThanOrEqual(host.fittingSize.height, 50)
     }
 
+    @MainActor
+    func testContentFullscreenHintStaysAboveVideoAndOptsOutIndependently() throws {
+        let suite = "ContentFullscreenHint.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(true, forKey: PhiPreferences.GeneralSettings.suppressBrowserFullscreenExitHint.rawValue)
+        let window = NSWindow(contentRect: NSRect(x: 20, y: 40, width: 1000, height: 600),
+                              styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let page = NSTextView(frame: window.contentView!.bounds)
+        window.contentView?.addSubview(page)
+        window.makeKeyAndOrderFront(nil)
+        XCTAssertTrue(window.makeFirstResponder(page))
+        let message = "escape.example - To exit full screen, press esc"
+        func present() throws -> () -> Void {
+            try XCTUnwrap(ContentFullscreenHintPanel.present(
+                over: window, message: message, keycap: "esc", defaults: defaults))
+        }
+        let hide = try present()
+        let panel = try XCTUnwrap(window.childWindows?.compactMap { $0 as? ContentFullscreenHintPanel }.first)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.15))
+        XCTAssertTrue(panel.isVisible)
+        XCTAssertGreaterThan(panel.level.rawValue, NSWindow.Level.popUpMenu.rawValue)
+        XCTAssertFalse(panel.canBecomeKey)
+        XCTAssertTrue(window.firstResponder === page)
+        XCTAssertEqual(panel.frame.midX, window.frame.midX, accuracy: 1)
+        XCTAssertTrue(window.frame.contains(panel.frame))
+        let host = try XCTUnwrap(panel.contentView as? NSHostingView<OverlayToastView>)
+        XCTAssertEqual(host.rootView.toast.message, message)
+        XCTAssertEqual(host.rootView.toast.messageKeycap, "esc")
+        hide()
+        XCTAssertFalse(panel.isVisible)
+        XCTAssertNil(panel.parent)
+
+        let hideAgain = try present()
+        let next = try XCTUnwrap(window.childWindows?.compactMap { $0 as? ContentFullscreenHintPanel }.first)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.15))
+        let content = try XCTUnwrap(next.contentView)
+        func visibleButton(_ view: NSView) -> NSButton? {
+            if let button = view as? NSButton {
+                let center = NSPoint(x: button.bounds.midX, y: button.bounds.midY)
+                if content.hitTest(button.convert(center, to: content.superview)) === button { return button }
+            }
+            return view.subviews.lazy.compactMap { visibleButton($0) }.first
+        }
+        try XCTUnwrap(visibleButton(content)).performClick(nil)
+        XCTAssertFalse(next.isVisible)
+        XCTAssertTrue(window.firstResponder === page)
+        hideAgain()
+        defaults.set(false, forKey: PhiPreferences.GeneralSettings.suppressBrowserFullscreenExitHint.rawValue)
+        let dismissSuppressed = try present()
+        XCTAssertFalse(window.childWindows?.contains { $0 is ContentFullscreenHintPanel } == true)
+        dismissSuppressed()
+        XCTAssertTrue(defaults.bool(forKey: PhiPreferences.GeneralSettings.suppressContentFullscreenExitHint.rawValue))
+    }
+
     func testBrowserFullscreenHintBridgeDeclinesMissingWindow() {
+        XCTAssertTrue(PhiChromiumCoordinator.shared.responds(
+            to: NSSelectorFromString("showContentFullscreenExitHint:message:keycap:")))
+        XCTAssertNil(PhiChromiumCoordinator.shared.showContentFullscreenExitHint(
+            -987654321, message: "example.com - Press esc", keycap: "esc"))
         XCTAssertTrue(PhiChromiumCoordinator.shared.responds(
             to: NSSelectorFromString("showBrowserFullscreenExitHint:toastId:message:keycap:")))
         XCTAssertFalse(PhiChromiumCoordinator.shared.showBrowserFullscreenExitHint(

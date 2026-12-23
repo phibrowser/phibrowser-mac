@@ -34063,6 +34063,42 @@
         }
       }
     },
+    "browser.webContentAddressBar.memoryStatus.collecting" : {
+      "comment" : "Address bar - Memory button tooltip when memories are collected for the current website",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Collecting Site Memories"
+          }
+        }
+      }
+    },
+    "browser.webContentAddressBar.memoryStatus.profileOff" : {
+      "comment" : "Address bar - Memory button tooltip when memory collection is off for every website in this browser profile",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Memories Disabled for Current Profile"
+          }
+        }
+      }
+    },
+    "browser.webContentAddressBar.memoryStatus.siteOff" : {
+      "comment" : "Address bar - Memory button tooltip when memory collection is off for the current website",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Not Collecting Site Memories"
+          }
+        }
+      }
+    },
     "browser.webContentAddressBar.readerViewTooltip" : {
       "comment" : "Reader View shortcut tooltip title in the address bar",
       "extractionState" : "extracted_with_value",

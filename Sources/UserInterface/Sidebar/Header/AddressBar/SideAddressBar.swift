@@ -449,10 +449,10 @@ class SideAddressBar: NSView {
                 ) != nil
                 self.memoryMenuButton.isHidden = !visible
                 guard visible else { return }
-                let isCollecting = SiteMemoryMenuActions.current(
-                    browserState: browserState, urlString: url ?? "")?.isCollecting ?? true
-                self.memoryMenuButton.image = NSImage(
-                    named: SiteMemoryMenuActions.buttonImageName(isCollecting: isCollecting))
+                let status = SiteMemoryMenuActions.current(
+                    browserState: browserState, urlString: url ?? "")?.collectionStatus ?? .collecting
+                self.memoryMenuButton.image = NSImage(named: status.imageName)
+                self.memoryMenuButton.setCustomTooltip(status.tooltip)
             }
             .store(in: &cancellables)
 

@@ -14,6 +14,31 @@ struct SiteMemoryMenuActions {
         case removeMemories
     }
 
+    enum CollectionStatus {
+        case collecting
+        case siteOff
+        case profileOff
+
+        var imageName: String {
+            switch self {
+            case .collecting: "memory-manage-icon"
+            case .siteOff: "memory-icon-off"
+            case .profileOff: "memory-manage-icon-profile-close"
+            }
+        }
+
+        var tooltip: String {
+            switch self {
+            case .collecting:
+                NSLocalizedString("browser.webContentAddressBar.memoryStatus.collecting", value: "Collecting Site Memories", comment: "Address bar - Memory button tooltip when memories are collected for the current website")
+            case .siteOff:
+                NSLocalizedString("browser.webContentAddressBar.memoryStatus.siteOff", value: "Not Collecting Site Memories", comment: "Address bar - Memory button tooltip when memory collection is off for the current website")
+            case .profileOff:
+                NSLocalizedString("browser.webContentAddressBar.memoryStatus.profileOff", value: "Memories Disabled for Current Profile", comment: "Address bar - Memory button tooltip when memory collection is off for every website in this browser profile")
+            }
+        }
+    }
+
     let host: String
     let profileID: String
     let collectionEnabled: Bool?
@@ -32,8 +57,10 @@ struct SiteMemoryMenuActions {
     var isCollecting: Bool {
         collectionEnabled == true && profileCollectionEnabled == true
     }
-    static func buttonImageName(isCollecting: Bool) -> String {
-        isCollecting ? "memory-manage-icon" : "memory-icon-off"
+    /// A disabled profile takes precedence over the site switch.
+    var collectionStatus: CollectionStatus {
+        if profileCollectionEnabled == false { return .profileOff }
+        return isCollecting ? .collecting : .siteOff
     }
     var profileCollectionDisabledState: NSControl.StateValue {
         profileCollectionEnabled.map { $0 ? .off : .on } ?? .mixed

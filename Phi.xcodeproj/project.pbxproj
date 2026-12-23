@@ -654,6 +654,7 @@
 		CC6335F92E4DF65700A176DA /* PhiLogFormatter.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC6335F82E4DF65700A176DA /* PhiLogFormatter.swift */; };
 		CC6336032E4EE43200A176DA /* PhiLogging.m in Sources */ = {isa = PBXBuildFile; fileRef = CC6336022E4EE43200A176DA /* PhiLogging.m */; };
 		CC6336052E4EE55300A176DA /* FileSystemUtils.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC6336042E4EE55300A176DA /* FileSystemUtils.swift */; };
+		CC6B00A12F0A10000D4F1330 /* AboutNewYearConfetti.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC6B00A02F0A10000D4F1330 /* AboutNewYearConfetti.swift */; };
 		CC6B000F2E77E04800D4F133 /* AboutView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC6B000E2E77E04800D4F133 /* AboutView.swift */; };
 		CC6B001B2E793EAC00D4F133 /* PinnedTabViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC6B001A2E793EAC00D4F133 /* PinnedTabViewController.swift */; };
 		CC6B00322E7941C300D4F133 /* PinnedTabItem.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC6B00312E7941C300D4F133 /* PinnedTabItem.swift */; };
@@ -1611,6 +1612,7 @@
 		CC6336012E4EE43200A176DA /* PhiLogging.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = PhiLogging.h; sourceTree = "<group>"; };
 		CC6336022E4EE43200A176DA /* PhiLogging.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = PhiLogging.m; sourceTree = "<group>"; };
 		CC6336042E4EE55300A176DA /* FileSystemUtils.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileSystemUtils.swift; sourceTree = "<group>"; };
+		CC6B00A02F0A10000D4F1330 /* AboutNewYearConfetti.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AboutNewYearConfetti.swift; sourceTree = "<group>"; };
 		CC6B000E2E77E04800D4F133 /* AboutView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AboutView.swift; sourceTree = "<group>"; };
 		CC6B001A2E793EAC00D4F133 /* PinnedTabViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PinnedTabViewController.swift; sourceTree = "<group>"; };
 		CC6B00312E7941C300D4F133 /* PinnedTabItem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PinnedTabItem.swift; sourceTree = "<group>"; };
@@ -3281,6 +3283,7 @@
 		CC6B000D2E77E03000D4F133 /* AboutWindow */ = {
 			isa = PBXGroup;
 			children = (
+				CC6B00A02F0A10000D4F1330 /* AboutNewYearConfetti.swift */,
 				CC6B000E2E77E04800D4F133 /* AboutView.swift */,
 			);
 			path = AboutWindow;
@@ -4238,6 +4241,7 @@
 				CCBF8F392E653A8C00B9A99E /* HoverableView.swift in Sources */,
 				7C0C4A012FE0000000000002 /* TouchInteraction.swift in Sources */,
 				CC98F89F2E8BC79B00DAD237 /* AccountSettingViewController.swift in Sources */,
+				CC6B00A12F0A10000D4F1330 /* AboutNewYearConfetti.swift in Sources */,
 				CC6B000F2E77E04800D4F133 /* AboutView.swift in Sources */,
 				8E4C94962F10AEED00B09A80 /* TabBackgroundLayer.swift in Sources */,
 				8E8008F82FA1A73A00EB24C5 /* TabGroupSidebarItem.swift in Sources */,

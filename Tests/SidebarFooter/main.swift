@@ -32,26 +32,27 @@ struct FooterTests {
         let libraryKey = PhiPreferences.GeneralSettings.sidebarBottomBarShowsLibrary.rawValue
         let root = SidebarBottomBarSwiftUI(state: state, downloadViewModel: DownloadButtonViewModel(),
             cardManager: cards, onFeedbackTap: {}, onBookmarkTap: {},
-            onChatTap: {}, onCardEntryTap: {}, onMemoryTap: {}, onDownloadTap: {}, onLibraryTap: { _ in })
+            onChatTap: {}, onCardEntryTap: {}, onMemoryTap: {}, onDownloadTap: {}, onLibraryTap: { _ in }, onArchiveTap: {})
             .defaultAppStorage(defaults)
         let oldOrder = "memory,downloads,profile,cardEntry,spacer,feedback,chat"
         precondition(SidebarBottomBarItem.order(from: oldOrder) ==
-            [.memory, .downloads, .profile, .library, .cardEntry, .spacer, .feedback, .chat])
+            [.memory, .downloads, .profile, .library, .archive, .cardEntry, .spacer, .feedback, .chat])
         precondition(SidebarBottomBarItem.library.visibilitySetting?.rawValue == libraryKey)
         let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 193, height: 24),
                               styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
         window.title = "Phi Sidebar Footer Fixture"
         var cases = 0
-        let threshold = ChatButton.preferredContentWidth + 6 * 24 + 7 * 4 + 16
-        let chatIconThreshold = ChatButton.preferredContentWidth + 5 * 24 + 16
+        let threshold = ChatButton.preferredContentWidth + 7 * 24 + 8 * 4 + 16
+        let chatIconThreshold = ChatButton.preferredContentWidth + 6 * 24 + 16
         for width: CGFloat in [193, 217, 218, 260, 500, threshold - 1, threshold, threshold + 1,
                                chatIconThreshold - 1, chatIconThreshold] {
-            for mask in 0..<32 {
+            for mask in 0..<64 {
                 state.isMemoryHidden = mask & 1 != 0
                 state.isFeedbackHidden = mask & 2 != 0
                 state.isChatHidden = mask & 4 != 0
                 cards.latestCard = mask & 8 != 0 ? nil : 1
                 let showsLibrary = mask & 16 == 0
+                state.isArchiveHidden = mask & 32 != 0
                 if showsLibrary { defaults.removeObject(forKey: libraryKey) }
                 else { defaults.set(false, forKey: libraryKey) }
                 Probe.frames = [:]
@@ -62,18 +63,27 @@ struct FooterTests {
                 host.layoutSubtreeIfNeeded()
                 RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.02))
                 let frames = Probe.frames
-                let iconCount = 2 + (showsLibrary ? 1 : 0) + (state.isMemoryHidden ? 0 : 1)
-                    + (cards.latestCard == nil ? 0 : 1)
+                var iconCount = 2 + (showsLibrary ? 1 : 0) + (state.isMemoryHidden ? 0 : 1)
+                    + (cards.latestCard == nil ? 0 : 1) + (state.isArchiveHidden ? 0 : 1)
                 let chatWidth = state.isChatHidden ? 0 : ChatButton.preferredContentWidth
                 let allWidth = CGFloat(iconCount + 1) * 24 + chatWidth + 16
                     + CGFloat(iconCount + 1 + (state.isChatHidden ? 0 : 1)) * 4
                 let feedbackVisible = !state.isFeedbackHidden && width >= allWidth
                 precondition((frames["feedback"] != nil) == feedbackVisible, "Feedback must hide only when the full row does not fit: width \(width), mask \(mask), threshold \(allWidth)")
+                let minimumChatWidth = state.isChatHidden ? 0 : ChatButton.titleOnlyContentWidth
+                let archiveVisible = !state.isArchiveHidden
+                    && CGFloat(iconCount + (feedbackVisible ? 1 : 0)) * 24 + minimumChatWidth + 16 <= width
+                precondition((frames["archive"] != nil) == archiveVisible, "Archive must hide only when zero gaps do not fit: width \(width), mask \(mask)")
+                if !state.isArchiveHidden && !archiveVisible { iconCount -= 1 }
                 let expectedCount = iconCount + (feedbackVisible ? 1 : 0) + (state.isChatHidden ? 0 : 1)
                 precondition(frames.count == expectedCount, "Missing controls: \(frames)")
                 precondition((frames["library"] != nil) == showsLibrary)
                 if let library = frames["library"] {
                     precondition(library.minX >= frames["profile"]!.maxX && library.maxX <= frames["download"]!.minX)
+                }
+                if let archive = frames["archive"] {
+                    precondition(archive.minX >= (frames["library"] ?? frames["profile"]!).maxX
+                                 && archive.maxX <= frames["download"]!.minX)
                 }
                 for (name, frame) in frames {
                     if name == "chat" {
@@ -103,6 +113,7 @@ struct FooterTests {
         state.isMemoryHidden = false
         state.isFeedbackHidden = false
         state.isChatHidden = false
+        state.isArchiveHidden = false
         cards.latestCard = 1
         let liveHost = NSHostingView(rootView: root)
         liveHost.sizingOptions = []
@@ -119,8 +130,8 @@ struct FooterTests {
                          "Chat title must survive live resizing")
             precondition((Probe.frames["feedback"] != nil) == (width >= threshold), "Feedback must adapt during live resizing")
         }
-        let sixEntryWidth = threshold - 24 - 4
-        window.setContentSize(NSSize(width: sixEntryWidth, height: 24))
+        let withoutCardWidth = threshold - 24 - 4
+        window.setContentSize(NSSize(width: withoutCardWidth, height: 24))
         for hasCard in [false, true, false] {
             cards.latestCard = hasCard ? 1 : nil
             liveHost.layoutSubtreeIfNeeded()
@@ -141,8 +152,8 @@ struct FooterTests {
             state.isChatHidden = false
             cards.latestCard = 1
             window.contentView = NSHostingView(rootView: VStack(alignment: .leading, spacing: 20) {
-                Text("Sidebar footer · all seven entries").font(.headline)
-                Text("193 pt · Feedback hidden")
+                Text("Sidebar footer · all eight entries").font(.headline)
+                Text("193 pt · Feedback and Archive hidden")
                 root.frame(width: 193, height: 24).border(Color.gray.opacity(0.4))
                 Text("260 pt · full Chat title")
                 root.frame(width: 260, height: 24).border(Color.gray.opacity(0.4))

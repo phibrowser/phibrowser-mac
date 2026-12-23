@@ -40722,6 +40722,18 @@
         }
       }
     },
+    "common.tabAreaContextMenu.bottomButtons.archive" : {
+      "comment" : "Tab area context menu - Bottom Buttons submenu item that shows or hides the button opening archived tabs",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Archive"
+          }
+        }
+      }
+    },
     "common.tabAreaContextMenu.bottomButtons.chat" : {
       "comment" : "Tab area context menu - Bottom Buttons submenu item that shows or hides the AI chat button",
       "extractionState" : "extracted_with_value",
@@ -121876,6 +121888,18 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "顯示逐字稿"
+          }
+        }
+      }
+    },
+    "sidebar.archiveButton.tooltip" : {
+      "comment" : "Sidebar bottom bar - Tooltip of the button opening the Archived section of History",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Archive"
           }
         }
       }

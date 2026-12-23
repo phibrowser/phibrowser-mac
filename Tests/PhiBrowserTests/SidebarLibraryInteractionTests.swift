@@ -66,7 +66,7 @@ final class SidebarLibraryInteractionTests: XCTestCase {
         let suite = "SidebarLibraryTests.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
-        let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 280, height: 24),
+        let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 308, height: 24),
                               styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         defer { window.close() }
@@ -78,7 +78,7 @@ final class SidebarLibraryInteractionTests: XCTestCase {
             onMemoryTap: {}, onDownloadTap: {}, onLibraryTap: { [weak window] source in
                 XCTAssertTrue(source.window === window)
                 taps += 1
-            })
+            }, onArchiveTap: {})
         let host = NSHostingView(rootView: footer.defaultAppStorage(defaults))
         host.sizingOptions = []
         window.contentView = host

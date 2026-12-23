@@ -62,6 +62,9 @@ class SidebarBottomBarState: ObservableObject {
     /// Whether the AI memory button is hidden (mirrors the global Phi AI toggle).
     @Published var isMemoryHidden: Bool = false
 
+    /// Whether the archive button is hidden: Incognito cannot show History.
+    @Published var isArchiveHidden: Bool = false
+
     /// Whether the downloads popover is visible.
     @Published var isDownloadPopoverShown: Bool = false
 
@@ -110,11 +113,14 @@ struct SidebarBottomBarSwiftUI: View {
     let onMemoryTap: () -> Void
     let onDownloadTap: () -> Void
     let onLibraryTap: (NSView) -> Void
+    let onArchiveTap: () -> Void
 
     @AppStorage(PhiPreferences.GeneralSettings.sidebarBottomBarShowsProfile.rawValue)
     private var showsProfile = PhiPreferences.GeneralSettings.sidebarBottomBarShowsProfile.defaultValue
     @AppStorage(PhiPreferences.GeneralSettings.sidebarBottomBarShowsLibrary.rawValue)
     private var showsLibrary = PhiPreferences.GeneralSettings.sidebarBottomBarShowsLibrary.defaultValue
+    @AppStorage(PhiPreferences.GeneralSettings.sidebarBottomBarShowsArchive.rawValue)
+    private var showsArchive = PhiPreferences.GeneralSettings.sidebarBottomBarShowsArchive.defaultValue
     @AppStorage(PhiPreferences.GeneralSettings.sidebarBottomBarShowsDownloads.rawValue)
     private var showsDownloads = PhiPreferences.GeneralSettings.sidebarBottomBarShowsDownloads.defaultValue
     @AppStorage(PhiPreferences.GeneralSettings.sidebarBottomBarShowsMemory.rawValue)
@@ -155,8 +161,13 @@ struct SidebarBottomBarSwiftUI: View {
             items.remove(at: feedback)
             iconsWidth -= 24
         }
-        // With a notification at minimum width, even zero gaps can be too wide.
-        // Keep every remaining button and the full Chat title.
+        // At minimum width, even zero gaps can be too wide. Archive is also in
+        // the History menu, so it goes next; keep the rest and the full Chat title.
+        if let archive = items.firstIndex(of: .archive),
+           iconsWidth + (state.isChatHidden ? 0 : ChatButton.titleOnlyContentWidth) > width {
+            items.remove(at: archive)
+            iconsWidth -= 24
+        }
         let showsChatIcon = state.isChatHidden || iconsWidth + chatWidth <= width
         let controlsWidth = iconsWidth + (showsChatIcon ? chatWidth : ChatButton.titleOnlyContentWidth)
         let gapCount = max(1, items.count - 1)
@@ -173,6 +184,7 @@ struct SidebarBottomBarSwiftUI: View {
         switch item {
         case .profile: return showsProfile
         case .library: return showsLibrary
+        case .archive: return showsArchive && !state.isArchiveHidden
         case .downloads: return showsDownloads
         case .memory: return isMemoryVisible
         case .cardEntry: return showCardEntry
@@ -190,6 +202,9 @@ struct SidebarBottomBarSwiftUI: View {
             SidebarLibraryButton(action: onLibraryTap, state: state)
                 .sidebarBottomBarItem(.library, draggedItem: state.draggedItem)
                 .zIndex(1)
+        case .archive:
+            SidebarArchiveButton(action: onArchiveTap)
+                .sidebarBottomBarItem(.archive, draggedItem: state.draggedItem)
         case .downloads: downloadButton
         case .memory: memoryButton
         case .cardEntry:
@@ -429,6 +444,17 @@ struct FeedbackButtonSwiftUI: View {
                           title: NSLocalizedString("sidebar.feedbackButton.tooltip", value: "Feedback", comment: "Feedback - Tooltip text for feedback button"),
                           useCircularHoverShape: useCircularHoverShape,
                           action: action)
+    }
+}
+
+private struct SidebarArchiveButton: View {
+    let action: () -> Void
+
+    var body: some View {
+        SidebarIconButton(icon: Image(systemName: "archivebox").sidebarButtonIcon,
+                          title: NSLocalizedString("sidebar.archiveButton.tooltip", value: "Archive", comment: "Sidebar bottom bar - Tooltip of the button opening the Archived section of History"),
+                          action: action)
+            .accessibilityIdentifier("sidebar.archiveButton")
     }
 }
 
@@ -673,6 +699,7 @@ class SidebarBottomBarSwiftUIView: NSView {
     var onCardEntryTap: (() -> Void)?
     var onMemoryTap: (() -> Void)?
     var onDownloadTap: (() -> Void)?
+    var onArchiveTap: (() -> Void)?
 
     /// Shown when right-clicking the bar, including over its buttons.
     var contextMenu: NSMenu? {
@@ -711,7 +738,8 @@ class SidebarBottomBarSwiftUIView: NSView {
                           let owner = BrowserWindowControllersManager.shared.findControllerWith(window: window)
                               as? SpaceSessionWindowController else { return }
                     owner.showLibrary(from: source)
-                }
+                },
+                onArchiveTap: { [weak self] in self?.onArchiveTap?() }
             )
         )
         hosting.translatesAutoresizingMaskIntoConstraints = false
@@ -861,16 +889,20 @@ class SidebarBottomBarSwiftUIView: NSView {
             .combineLatest(Setting.sidebarBottomBarShowsLibrary.sharedValuePublisher,
                            Setting.sidebarBottomBarShowsDownloads.sharedValuePublisher)
             .map { $0 || $1 || $2 }
-        let preferences = primaryButtons.combineLatest(Setting.sidebarBottomBarShowsMemory.sharedValuePublisher,
+        let showsArchive = Setting.sidebarBottomBarShowsArchive.sharedValuePublisher
+            .combineLatest(state.$isArchiveHidden)
+            .map { $0 && !$1 }
+        let preferences = primaryButtons.combineLatest(showsArchive,
+                                                      Setting.sidebarBottomBarShowsMemory.sharedValuePublisher,
                                                       Setting.sidebarBottomBarShowsFeedback.sharedValuePublisher)
         let availability = state.$isChatSlotReserved
             .combineLatest(state.$isMemoryHidden, state.$isFeedbackHidden,
                            NotificationCardManager.shared.$latestCard.map { $0 != nil })
         preferences.combineLatest(availability)
             .map { preferences, availability in
-                let (showsPrimaryButton, showsMemory, showsFeedback) = preferences
+                let (showsPrimaryButton, showsArchive, showsMemory, showsFeedback) = preferences
                 let (isChatSlotReserved, isMemoryHidden, isFeedbackHidden, hasCardEntry) = availability
-                return showsPrimaryButton
+                return showsPrimaryButton || showsArchive
                     || (showsMemory && !isMemoryHidden)
                     || (showsFeedback && !isFeedbackHidden)
                     || isChatSlotReserved || hasCardEntry
@@ -909,6 +941,11 @@ class SidebarBottomBarSwiftUIView: NSView {
     func setMemoryHidden(_ hidden: Bool) {
         guard state.isMemoryHidden != hidden else { return }
         state.isMemoryHidden = hidden
+    }
+
+    func setArchiveHidden(_ hidden: Bool) {
+        guard state.isArchiveHidden != hidden else { return }
+        state.isArchiveHidden = hidden
     }
 
     /// Hides the hosted controls while the create-Space form covers the bottom

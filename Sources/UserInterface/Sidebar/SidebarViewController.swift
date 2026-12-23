@@ -118,6 +118,9 @@ class SidebarViewController: NSViewController, BrowserThemeContextProviding {
         view.onDownloadTap = {
             FeatureEntryAnalytics.capture(.download, surface: .sidebar)
         }
+        view.onArchiveTap = { [weak self] in
+            self?.state.createTab(HistoryRoute.archivedURL)
+        }
         return view
     }()
     
@@ -325,6 +328,7 @@ class SidebarViewController: NSViewController, BrowserThemeContextProviding {
         updateHeaderHeight()
         updateChatButtonVisibility()
         updateMemoryButtonVisibility()
+        bottomBarSwiftUI.setArchiveHidden(state.isIncognito)
         updateSidebarContentActivation()
         updateSpaceTintGradient()
         touchTapObserver = TouchTapObserver(
@@ -1377,6 +1381,7 @@ class SidebarViewController: NSViewController, BrowserThemeContextProviding {
         rebindMediaSurface()
         bindSpaceStripToSession()
         updateMemoryButtonVisibility()
+        bottomBarSwiftUI.setArchiveHidden(state.isIncognito)
         updateChatButtonVisibility()
         updateHeaderHeight()
         updatePageEdgeShadow()

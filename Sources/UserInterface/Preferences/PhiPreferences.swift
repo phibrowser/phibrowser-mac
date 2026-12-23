@@ -160,6 +160,7 @@ extension PhiPreferences {
         case sidebarHeaderShowsReload
         case sidebarBottomBarShowsProfile // Sidebar bottom bar entries the user can toggle from the sidebar context menu
         case sidebarBottomBarShowsLibrary
+        case sidebarBottomBarShowsArchive
         case sidebarBottomBarShowsDownloads
         case sidebarBottomBarShowsMemory
         case sidebarBottomBarShowsFeedback
@@ -225,6 +226,7 @@ extension PhiPreferences {
                  .sidebarHeaderShowsReload,
                  .sidebarBottomBarShowsProfile,
                  .sidebarBottomBarShowsLibrary,
+                 .sidebarBottomBarShowsArchive,
                  .sidebarBottomBarShowsDownloads,
                  .sidebarBottomBarShowsMemory,
                  .sidebarBottomBarShowsFeedback,

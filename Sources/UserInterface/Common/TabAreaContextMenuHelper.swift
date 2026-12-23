@@ -247,6 +247,10 @@ final class TabAreaContextMenuHelper: NSObject {
         ]
         if !isHorizontalLayout {
             entries.append((.sidebarBottomBarShowsLibrary, LibraryViewModule.title))
+            if browserState?.isIncognito != true {
+                entries.append((.sidebarBottomBarShowsArchive,
+                                NSLocalizedString("common.tabAreaContextMenu.bottomButtons.archive", value: "Archive", comment: "Tab area context menu - Bottom Buttons submenu item that shows or hides the button opening archived tabs")))
+            }
         }
         entries.append((isHorizontalLayout ? Setting.topBarShowsDownloads : .sidebarBottomBarShowsDownloads,
                         NSLocalizedString("common.tabAreaContextMenu.bottomButtons.downloads", value: "Downloads", comment: "Tab area context menu - Bottom Buttons submenu item that shows or hides the downloads button")))

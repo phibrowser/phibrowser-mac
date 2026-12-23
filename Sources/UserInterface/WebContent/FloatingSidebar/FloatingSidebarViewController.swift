@@ -190,6 +190,9 @@ class FloatingSidebarViewController: NSViewController, BrowserThemeContextProvid
         view.onDownloadTap = {
             FeatureEntryAnalytics.capture(.download, surface: .sidebar)
         }
+        view.onArchiveTap = { [weak self] in
+            self?.state.createTab(HistoryRoute.archivedURL)
+        }
         return view
     }()
 
@@ -261,6 +264,7 @@ class FloatingSidebarViewController: NSViewController, BrowserThemeContextProvid
         updateHeaderHeight()
         updateChatButtonVisibility()
         updateMemoryButtonVisibility()
+        bottomBarSwiftUI.setArchiveHidden(state.isIncognito)
         setContentActive(false)
     }
 
@@ -884,6 +888,7 @@ class FloatingSidebarViewController: NSViewController, BrowserThemeContextProvid
         rebindMediaSurface()
         bindSpaceStripToSession()
         updateMemoryButtonVisibility()
+        bottomBarSwiftUI.setArchiveHidden(state.isIncognito)
         updateChatButtonVisibility()
         updateHeaderHeight()
     }

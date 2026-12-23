@@ -11,6 +11,7 @@ import SwiftUI
 enum SidebarBottomBarItem: String, CaseIterable {
     case profile
     case library
+    case archive
     case downloads
     case memory
     case cardEntry
@@ -23,6 +24,7 @@ enum SidebarBottomBarItem: String, CaseIterable {
         switch self {
         case .profile: return .sidebarBottomBarShowsProfile
         case .library: return .sidebarBottomBarShowsLibrary
+        case .archive: return .sidebarBottomBarShowsArchive
         case .downloads: return .sidebarBottomBarShowsDownloads
         case .memory: return .sidebarBottomBarShowsMemory
         case .feedback: return .sidebarBottomBarShowsFeedback

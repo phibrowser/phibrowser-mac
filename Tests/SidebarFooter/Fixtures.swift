@@ -7,7 +7,7 @@ import Combine
 enum SidebarPosition { static let isOnRight = false }
 enum PhiPreferences {
     enum GeneralSettings: String {
-        case sidebarBottomBarShowsProfile, sidebarBottomBarShowsLibrary, sidebarBottomBarShowsDownloads
+        case sidebarBottomBarShowsProfile, sidebarBottomBarShowsLibrary, sidebarBottomBarShowsArchive, sidebarBottomBarShowsDownloads
         case sidebarBottomBarShowsMemory, sidebarBottomBarShowsFeedback, sidebarBottomBarShowsChat
         var defaultValue: Bool { true }
         static let sidebarBottomBarOrderKey = "sidebarBottomBarOrder"

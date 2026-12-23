@@ -317,7 +317,7 @@ struct LibraryHistoryView: View {
                 .accessibilityLabel(sourceFilterTitle)
         }
         .fixedSize()
-        .tint(ThemedColor.themeColor.swiftUIColor(theme: theme, appearance: appearance))
+        .tint(ThemedColor.bookmarkFolderStroke.swiftUIColor(theme: theme, appearance: appearance))
         .help(sourceFilterTitle)
         .accessibilityIdentifier("library.history.source")
     }

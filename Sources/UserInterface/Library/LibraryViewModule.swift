@@ -643,12 +643,12 @@ private struct LibraryRailButton: View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: isSmall ? 15 : 20, weight: isSmall ? .semibold : .regular))
-                .foregroundStyle(color(.themeColor))
+                .foregroundStyle(color(.bookmarkFolderStroke))
                 .symbolEffect(.bounce, options: .speed(1.6), value: reduceMotion ? 0 : bounces)
                 .frame(width: isSmall ? 36 : 64, height: isSmall ? 30 : 44)
                 .background {
                     RoundedRectangle(cornerRadius: isSmall ? 8 : 11)
-                        .fill(isSelected ? color(.themeColor).opacity(appearance.isDark ? 0.22 : 0.12) : Color.clear)
+                        .fill(isSelected ? color(.bookmarkFolderStroke).opacity(0.12) : Color.clear)
                         .overlay {
                             RoundedRectangle(cornerRadius: isSmall ? 8 : 11)
                                 .fill(color(.hover).opacity(isHovered ? 1 : 0))

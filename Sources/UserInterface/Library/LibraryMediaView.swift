@@ -152,7 +152,7 @@ struct LibraryMediaView: View {
         .fixedSize()
         .controlSize(compact ? .regular : .large)
         // Matches the profile filter in the Downloads section.
-        .tint(compact ? ThemedColor.themeColor.swiftUIColor(theme: theme, appearance: appearance) : nil)
+        .tint(compact ? ThemedColor.bookmarkFolderStroke.swiftUIColor(theme: theme, appearance: appearance) : nil)
         .accessibilityIdentifier("library.media.sources")
     }
 

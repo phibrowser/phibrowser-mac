@@ -173,6 +173,7 @@ struct AllDownloadsListView: View {
             }
         }
         .fixedSize()
+        .themedTint(compact ? .bookmarkFolderStroke : .themeColor)
     }
 
     private var allProfilesTitle: String {

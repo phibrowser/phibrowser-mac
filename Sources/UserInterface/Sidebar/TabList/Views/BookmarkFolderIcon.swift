@@ -85,6 +85,13 @@ enum BookmarkFolderIcon: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
+extension ThemedColor {
+    /// The folder icon's outline. Use it on the Space backdrop, where `themeColor` can blend in.
+    static let bookmarkFolderStroke = ThemedColor { theme, appearance in
+        BookmarkFolderIcon.strokeColor(theme: theme, appearance: appearance)
+    }
+}
+
 /// A folder row's icon: a Lottie folder that opens and closes with the
 /// folder, recolored for the theme.
 final class BookmarkFolderIconView: NSView {

@@ -1944,6 +1944,11 @@ typedef NS_ENUM(NSInteger, PhiGhostMaterializeOutcome) {
 - (void)setHostedFullscreen:(BOOL)fullscreen forWindowId:(int64_t)windowId;
 /// Complete an explicit-display request after the native shell has settled.
 - (void)hostedFullscreenTransitionDidCompleteForWindowId:(int64_t)windowId;
+/// Start the browser fullscreen Esc hold after native controls decline Esc.
+/// Call the returned block once on key-up or cancellation, even if the shell
+/// has since switched sessions. Nil leaves the event to AppKit.
+- (void (^ _Nullable)(void))beginHostedFullscreenEscapeForWindowId:(int64_t)windowId
+    NS_SWIFT_NAME(beginHostedFullscreenEscape(windowId:));
 
 /// Run only the presented browser's pre-responder shortcut handlers. The
 /// original event must belong to its shell. Handled includes intentionally

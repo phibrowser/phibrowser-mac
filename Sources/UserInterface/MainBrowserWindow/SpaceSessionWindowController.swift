@@ -1016,6 +1016,14 @@ class SpaceSessionWindowController: BrowserWindowController {
                                              targetDisplayId: targetDisplayId)
     }
 
+    func beginFullscreenEscape() -> (() -> Void)? {
+        guard isHosted, isPresented, hostedChromiumWindow != nil,
+              let bridge = ChromiumLauncher.sharedInstance().bridge,
+              bridge.responds(to: #selector(PhiChromiumBridgeProtocol.beginHostedFullscreenEscape(windowId:)))
+        else { return nil }
+        return bridge.beginHostedFullscreenEscape(windowId: Int64(windowId))
+    }
+
     func preHandleKeyEquivalent(_ event: NSEvent) -> PhiKeyEquivalentHandling {
         guard isHosted, isPresented, hostedChromiumWindow != nil,
               let bridge = ChromiumLauncher.sharedInstance().bridge,

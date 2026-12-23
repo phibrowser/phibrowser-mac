@@ -27,7 +27,10 @@ final class ShellWindow: NSWindow {
     /// command pipeline. Set by `SpaceSessionWindowController.presentInShell`; nil
     /// while a dormant session is presented ahead of its Browser.
     weak var commandTargetWindow: NSWindow? {
-        didSet { replayPendingCommands() }
+        didSet {
+            if oldValue !== commandTargetWindow { endFullscreenEscape() }
+            replayPendingCommands()
+        }
     }
 
     /// The controller that owns this window (sessions reach the shell's
@@ -227,6 +230,7 @@ final class ShellWindow: NSWindow {
     }
 
     override func resignKey() {
+        endFullscreenEscape()
         super.resignKey()
         Self.lastResignedKeyShell = self
     }
@@ -296,14 +300,45 @@ final class ShellWindow: NSWindow {
         return false
     }
 
-    /// Direct touches are hit-tested outside sendEvent. NSApp.currentEvent can
-    /// still refer to an earlier pointer event during that hit test.
-    private(set) var dispatchingEventType: NSEvent.EventType?
+    /// NSApp.currentEvent can still be an earlier event during nested dispatch
+    /// or a direct touch hit test outside sendEvent.
+    private var dispatchingEvent: NSEvent?
+    var dispatchingEventType: NSEvent.EventType? { dispatchingEvent?.type }
+
+    private var releaseFullscreenEscape: (() -> Void)?
+
+    func endFullscreenEscape() {
+        let release = releaseFullscreenEscape
+        releaseFullscreenEscape = nil
+        release?()
+    }
+
+    private func fullscreenEscapeSession(for event: NSEvent) -> SpaceSessionWindowController? {
+        guard event.type == .keyDown, event.keyCode == 53, event.window === self,
+              event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty,
+              let session = windowController as? SpaceSessionWindowController,
+              session.browserState.isInFullScreenMode,
+              session.browserState.focusingTab?.isInContentFullscreen != true else { return nil }
+        return session
+    }
+
+    override func cancelOperation(_ sender: Any?) {
+        // A text editor or other native control gets to cancel first. Only
+        // replace NSWindow's own single-press exit with the browser's hold.
+        if let event = dispatchingEvent, let session = fullscreenEscapeSession(for: event) {
+            if event.isARepeat || releaseFullscreenEscape != nil { return }
+            if let release = session.beginFullscreenEscape() {
+                releaseFullscreenEscape = release
+                return
+            }
+        }
+        super.cancelOperation(sender)
+    }
 
     override func sendEvent(_ event: NSEvent) {
-        let previousType = dispatchingEventType
-        dispatchingEventType = event.type
-        defer { dispatchingEventType = previousType }
+        let previousEvent = dispatchingEvent
+        dispatchingEvent = event
+        defer { dispatchingEvent = previousEvent }
         if let target = redispatchTarget(for: event) {
             // Nothing took the second pass: the Chromium window's
             // `sendEvent` marks the redispatch unhandled and stops.
@@ -312,6 +347,9 @@ final class ShellWindow: NSWindow {
         }
         if routeSideButtonToSidebar(event) { return }
         switch event.type {
+        case .keyUp where event.keyCode == 53 && releaseFullscreenEscape != nil:
+            endFullscreenEscape()
+            return
         case .scrollWheel:
             if routeShiftWheelToSpaces(event, at: event.locationInWindow) { return }
         case .keyDown:
@@ -493,6 +531,9 @@ final class ShellWindow: NSWindow {
         if super.performKeyEquivalent(with: event) {
             return true
         }
+        // The post-responder accelerator pass only sees key-down. Defer
+        // unclaimed Esc to cancelOperation so the hold also gets its key-up.
+        if fullscreenEscapeSession(for: event) != nil { return false }
         // A native responder (sidebar search, address field) declined the
         // key: the pass a Chromium window runs after its view hierarchy,
         // which executes non-menu browser commands. Web content never gets
@@ -754,6 +795,7 @@ final class ShellWindowCoordinator: NSObject, NSWindowDelegate {
     }
 
     func windowWillExitFullScreen(_ notification: Notification) {
+        window.endFullscreenEscape()
         slot?.shellFullScreenWillChange(isFullScreen: false)
     }
 

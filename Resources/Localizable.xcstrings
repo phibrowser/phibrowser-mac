@@ -100000,26 +100000,122 @@
         }
       }
     },
+    "settings.profiles.agentConversion.button" : {
+      "comment" : "Profiles settings - converts the selected profile to agent-only",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Als Agentenprofil markieren"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Mark as Agent Profile"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Marcar como perfil de agente"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Définir comme profil d'agent"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "エージェントのプロファイルにする"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "에이전트 프로필로 지정"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Markeer als agentprofiel"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "标记为智能体个人资料"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "標示為 AI 代理設定檔"
+          }
+        }
+      }
+    },
     "settings.profiles.agentConversion.description" : {
       "comment" : "Profiles settings - explanation of converting a profile to agent-only",
       "extractionState" : "extracted_with_value",
       "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dieses Profil in deinen Profillisten ausblenden und für das Surfen von Agenten verwenden."
+          }
+        },
         "en" : {
           "stringUnit" : {
             "state" : "new",
             "value" : "Hide this profile from your profile lists and use it for agent browsing."
           }
-        }
-      }
-    },
-    "settings.profiles.agentConversion.button" : {
-      "comment" : "Profiles settings - converts the selected profile to agent-only",
-      "extractionState" : "extracted_with_value",
-      "localizations" : {
-        "en" : {
+        },
+        "es" : {
           "stringUnit" : {
-            "state" : "new",
-            "value" : "Mark as Agent Profile"
+            "state" : "translated",
+            "value" : "Oculta este perfil de tus listas de perfiles y úsalo para la navegación de agentes."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Masquez ce profil dans vos listes de profils et utilisez-le pour la navigation des agents."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このプロファイルをあなたのプロファイルのリストに表示せず、エージェントのブラウジングに使用します。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 프로필을 내 프로필 목록에서 숨기고 에이전트 브라우징에 사용해요."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verberg dit profiel in je profiellijsten en gebruik het voor het browsen door agents."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "从你的个人资料列表中隐藏此个人资料，并将它用于智能体浏览。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "從你的設定檔列表中隱藏此設定檔，並將它用於 AI 代理瀏覽。"
           }
         }
       }
@@ -100028,22 +100124,58 @@
       "comment" : "Profiles settings - dismisses the profile conversion error",
       "extractionState" : "extracted_with_value",
       "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "OK"
+          }
+        },
         "en" : {
           "stringUnit" : {
             "state" : "new",
             "value" : "OK"
           }
-        }
-      }
-    },
-    "settings.profiles.agentConversion.failedTitle" : {
-      "comment" : "Profiles settings - profile conversion failure title",
-      "extractionState" : "extracted_with_value",
-      "localizations" : {
-        "en" : {
+        },
+        "es" : {
           "stringUnit" : {
-            "state" : "new",
-            "value" : "Couldn't change profile type"
+            "state" : "translated",
+            "value" : "OK"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "OK"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "OK"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "확인"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "OK"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "好"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "好"
           }
         }
       }
@@ -100052,70 +100184,118 @@
       "comment" : "Profiles settings - requirements for converting a profile to agent-only",
       "extractionState" : "extracted_with_value",
       "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nur nicht verwendete, lokale Profile, die weder synchronisiert sind noch gerade synchronisiert werden, können als Agentenprofile markiert werden."
+          }
+        },
         "en" : {
           "stringUnit" : {
             "state" : "new",
             "value" : "Only unused, local profiles that are not synced or currently being synced can be marked as agent profiles."
           }
-        }
-      }
-    },
-    "settings.profiles.userConversion.description" : {
-      "comment" : "Profiles settings - explanation of converting an agent profile to a user profile",
-      "extractionState" : "extracted_with_value",
-      "localizations" : {
-        "en" : {
+        },
+        "es" : {
           "stringUnit" : {
-            "state" : "new",
-            "value" : "Show this profile in your profile lists and make it available for your Spaces."
+            "state" : "translated",
+            "value" : "Solo los perfiles locales sin usar que no estén sincronizados ni se estén sincronizando pueden marcarse como perfiles de agente."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Seuls les profils locaux non utilisés, qui ne sont ni synchronisés ni en cours de synchronisation, peuvent être définis comme profils d'agent."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "エージェントのプロファイルにできるのは、未使用かつローカルのプロファイルのうち、同期されておらず、現在同期中でもないものだけです。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "동기화되지 않았고 현재 동기화 중이 아닌 미사용 로컬 프로필만 에이전트 프로필로 지정할 수 있어요."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Alleen niet-gebruikte, lokale profielen die niet zijn gesynchroniseerd en ook niet op dit moment worden gesynchroniseerd, kunnen als agentprofiel worden gemarkeerd."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "只有未使用、未同步且当前不在同步中的本地个人资料，才能标记为智能体个人资料。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "只有未使用、未同步且目前不在同步中的本機設定檔，才能標示為 AI 代理設定檔。"
           }
         }
       }
     },
-    "settings.profiles.userConversion.button" : {
-      "comment" : "Profiles settings - converts the selected agent profile to a user profile",
+    "settings.profiles.agentConversion.failedTitle" : {
+      "comment" : "Profiles settings - profile conversion failure title",
       "extractionState" : "extracted_with_value",
       "localizations" : {
-        "en" : {
+        "de" : {
           "stringUnit" : {
-            "state" : "new",
-            "value" : "Mark as User Profile"
+            "state" : "translated",
+            "value" : "Profiltyp konnte nicht geändert werden"
           }
-        }
-      }
-    },
-    "settings.profiles.userConversion.nameRequired" : {
-      "comment" : "Profiles settings - a converted user profile needs an available, non-reserved name",
-      "extractionState" : "extracted_with_value",
-      "localizations" : {
+        },
         "en" : {
           "stringUnit" : {
             "state" : "new",
-            "value" : "Rename this profile to a unique, non-reserved name first."
+            "value" : "Couldn't change profile type"
           }
-        }
-      }
-    },
-    "settings.profiles.conversion.inUse" : {
-      "comment" : "Profiles settings - conversion refused while a Space or agent window uses the profile",
-      "extractionState" : "extracted_with_value",
-      "localizations" : {
-        "en" : {
+        },
+        "es" : {
           "stringUnit" : {
-            "state" : "new",
-            "value" : "This profile is in use. Close agent windows and remove any Spaces using it before changing its type."
+            "state" : "translated",
+            "value" : "No se pudo cambiar el tipo de perfil"
           }
-        }
-      }
-    },
-    "settings.profiles.conversion.unavailable" : {
-      "comment" : "Profiles settings - profile conversion could not find an eligible profile",
-      "extractionState" : "extracted_with_value",
-      "localizations" : {
-        "en" : {
+        },
+        "fr" : {
           "stringUnit" : {
-            "state" : "new",
-            "value" : "The profile is unavailable. Please try again."
+            "state" : "translated",
+            "value" : "Impossible de changer le type de profil"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "プロファイルの種類を変更できませんでした"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "프로필 유형을 변경할 수 없음"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kan profieltype niet wijzigen"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法更改个人资料类型"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法變更設定檔類型"
           }
         }
       }
@@ -100355,6 +100535,126 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%d 個空間"
+          }
+        }
+      }
+    },
+    "settings.profiles.conversion.inUse" : {
+      "comment" : "Profiles settings - conversion refused while a Space or agent window uses the profile",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dieses Profil wird verwendet. Schließe die Agentenfenster und entferne alle Spaces, die es verwenden, bevor du seinen Typ änderst."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "This profile is in use. Close agent windows and remove any Spaces using it before changing its type."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este perfil está en uso. Cierra las ventanas de agentes y elimina los Espacios que lo usen antes de cambiar su tipo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ce profil est en cours d'utilisation. Fermez les fenêtres des agents et supprimez tous les Espaces qui l'utilisent avant de changer son type."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このプロファイルは使用中です。種類を変更する前に、エージェントのウインドウを閉じ、このプロファイルを使用しているスペースをすべて削除してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 프로필은 사용 중이에요. 유형을 변경하기 전에 에이전트 윈도우를 닫고 이 프로필을 사용하는 스페이스를 모두 제거해 주세요."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dit profiel is in gebruik. Sluit agentvensters en verwijder alle Spaces die het gebruiken voordat je het type wijzigt."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此个人资料正在使用中。请先关闭智能体窗口并移除所有使用它的空间，然后再更改其类型。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此設定檔正在使用中。請先關閉 AI 代理視窗，並移除所有使用此設定檔的空間，再變更其類型。"
+          }
+        }
+      }
+    },
+    "settings.profiles.conversion.unavailable" : {
+      "comment" : "Profiles settings - profile conversion could not find an eligible profile",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Das Profil ist nicht verfügbar. Bitte versuche es erneut."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "The profile is unavailable. Please try again."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El perfil no está disponible. Inténtalo de nuevo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le profil est indisponible. Veuillez réessayer."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "プロファイルを利用できません。もう一度お試しください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "프로필을 사용할 수 없어요. 다시 시도해 주세요."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Het profiel is niet beschikbaar. Probeer het opnieuw."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "该个人资料不可用。请重试。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "設定檔無法使用。請再試一次。"
           }
         }
       }
@@ -102875,6 +103175,186 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "未使用"
+          }
+        }
+      }
+    },
+    "settings.profiles.userConversion.button" : {
+      "comment" : "Profiles settings - converts the selected agent profile to a user profile",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Als Benutzerprofil markieren"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Mark as User Profile"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Marcar como perfil de usuario"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Définir comme profil utilisateur"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ユーザーのプロファイルにする"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "사용자 프로필로 지정"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Markeer als gebruikersprofiel"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "标记为用户个人资料"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "標示為使用者設定檔"
+          }
+        }
+      }
+    },
+    "settings.profiles.userConversion.description" : {
+      "comment" : "Profiles settings - explanation of converting an agent profile to a user profile",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dieses Profil in deinen Profillisten einblenden und für deine Spaces verfügbar machen."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Show this profile in your profile lists and make it available for your Spaces."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Muestra este perfil en tus listas de perfiles y haz que esté disponible para tus Espacios."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Affichez ce profil dans vos listes de profils et rendez-le disponible pour vos Espaces."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このプロファイルをあなたのプロファイルのリストに表示し、あなたのスペースで使用できるようにします。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 프로필을 내 프로필 목록에 표시하고 내 스페이스에서 사용할 수 있게 해요."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Toon dit profiel in je profiellijsten en maak het beschikbaar voor je Spaces."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在你的个人资料列表中显示此个人资料，并让它可用于你的空间。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在你的設定檔列表中顯示此設定檔，並讓它可用於你的空間。"
+          }
+        }
+      }
+    },
+    "settings.profiles.userConversion.nameRequired" : {
+      "comment" : "Profiles settings - a converted user profile needs an available, non-reserved name",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Benenne dieses Profil zuerst in einen eindeutigen, nicht reservierten Namen um."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Rename this profile to a unique, non-reserved name first."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Primero renombra este perfil con un nombre único y no reservado."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Renommez d'abord ce profil avec un nom unique et non réservé."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "先に、このプロファイルの名前を、ほかと重複しない、予約されていない名前に変更してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "먼저 이 프로필의 이름을 중복되지 않고 예약되지 않은 이름으로 변경해 주세요."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wijzig de naam van dit profiel eerst in een unieke, niet-gereserveerde naam."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请先将此个人资料重命名为一个不重复且非保留的名称。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請先將此設定檔重新命名為不重複且非保留的名稱。"
           }
         }
       }

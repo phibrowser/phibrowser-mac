@@ -35,6 +35,29 @@ final class AccountProfileDeletionIntentStore: PhiProfileDeletionIntentStore {
     }
 }
 
+/// The values of the deletion journal. A deleted Profile's entry holds its local profile id. A
+/// Profile that left the account but stays on this Mac as an agent profile (PHI-2627) holds
+/// `detachedValue(localProfileId:)`: its tombstone is owed like a deletion's, but the local Profile
+/// still exists by design, so it must neither read as "the deletion never happened" nor have its
+/// local rows removed. A build that predates the marker reads it as the id of a Profile that does
+/// not exist, which publishes the same tombstone and removes nothing.
+enum PhiProfileDeletionIntent {
+    static let detachedPrefix = "detached:"
+
+    static func detachedValue(localProfileId: String) -> String {
+        detachedPrefix + localProfileId
+    }
+
+    static func isDetached(_ value: String) -> Bool {
+        value.hasPrefix(detachedPrefix)
+    }
+
+    /// The local profile id an entry names, for either kind of entry.
+    static func localProfileId(of value: String) -> String {
+        isDetached(value) ? String(value.dropFirst(detachedPrefix.count)) : value
+    }
+}
+
 enum PhiProfileDeletionError: Error {
     /// The deletion intent could not be persisted; nothing was deleted.
     case intentNotSaved

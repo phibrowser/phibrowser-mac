@@ -100048,18 +100048,6 @@
         }
       }
     },
-    "settings.profiles.agentConversion.failedMessage" : {
-      "comment" : "Profiles settings - requirements for converting a profile to agent-only",
-      "extractionState" : "extracted_with_value",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "Only unused, local profiles that are not synced or currently being synced can be marked as agent profiles."
-          }
-        }
-      }
-    },
     "settings.profiles.userConversion.description" : {
       "comment" : "Profiles settings - explanation of converting an agent profile to a user profile",
       "extractionState" : "extracted_with_value",
@@ -100108,6 +100096,66 @@
         }
       }
     },
+    "settings.profiles.conversion.syncing" : {
+      "comment" : "Profiles settings - conversion refused while sync is still registering the profile, catching up with the account, or removing the profile from it",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die Synchronisierung aktualisiert dieses Profil noch. Bitte versuche es gleich noch einmal."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Sync is still updating this profile. Please try again in a moment."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La sincronización aún está actualizando este perfil. Vuelve a intentarlo en un momento."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La synchronisation met encore à jour ce profil. Veuillez réessayer dans un instant."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "同期でこのプロファイルを更新中です。しばらくしてからもう一度お試しください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "동기화에서 아직 이 프로필을 업데이트하고 있어요. 잠시 후 다시 시도하세요."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Synchronisatie werkt dit profiel nog bij. Probeer het zo meteen opnieuw."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "同步仍在更新此个人资料。请稍后再试。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "同步仍在更新此設定檔。請稍後再試。"
+          }
+        }
+      }
+    },
     "settings.profiles.conversion.unavailable" : {
       "comment" : "Profiles settings - profile conversion could not find an eligible profile",
       "extractionState" : "extracted_with_value",
@@ -100116,6 +100164,306 @@
           "stringUnit" : {
             "state" : "new",
             "value" : "The profile is unavailable. Please try again."
+          }
+        }
+      }
+    },
+    "settings.profiles.agentConversion.syncedDescription" : {
+      "comment" : "Profiles settings - explanation of converting a synced profile to agent-only, which removes it from the user's other synced devices",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dieses Profil aus deinen Profillisten ausblenden und zum Surfen durch Agenten verwenden. Es wird aus der Synchronisierung entfernt und auf deinen anderen synchronisierten Geräten gelöscht."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Hide this profile from your profile lists and use it for agent browsing. It will be removed from sync and deleted from your other synced devices."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Oculta este perfil de tus listas de perfiles y úsalo para la navegación de agentes. Se quitará de la sincronización y se eliminará de tus otros dispositivos sincronizados."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Masquer ce profil dans vos listes de profils et l’utiliser pour la navigation des agents. Il sera retiré de la synchronisation et supprimé de vos autres appareils synchronisés."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このプロファイルをあなたのプロファイルのリストから隠し、エージェントのブラウジングに使用します。同期から外され、同期中のほかのデバイスからは削除されます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 프로필을 내 프로필 목록에서 숨기고 에이전트 브라우징에 사용해요. 동기화에서 제거되며 동기화된 다른 기기에서는 삭제돼요."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verberg dit profiel in je profiellijsten en gebruik het om agents te laten browsen. Het wordt uit de synchronisatie verwijderd en van je andere gesynchroniseerde apparaten gewist."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在你的个人资料列表中隐藏此个人资料，并将其用于智能体浏览。它将不再同步，并会从你的其他已同步设备中删除。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在你的設定檔列表中隱藏此設定檔，並將其用於 AI 代理瀏覽。它將不再同步，並會從你的其他已同步裝置中刪除。"
+          }
+        }
+      }
+    },
+    "settings.profiles.agentConversion.removeFromSyncTitle" : {
+      "comment" : "Title of the confirmation shown before a synced profile is converted to an agent profile; the argument is the profile name",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "„%@“ aus der Synchronisierung entfernen?"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Remove “%@” from sync?"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "¿Quitar «%@» de la sincronización?"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Retirer « %@ » de la synchronisation ?"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%@」を同期から外しますか？"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@”을(를) 동기화에서 제거할까요?"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "‘%@’ uit synchronisatie verwijderen?"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要将“%@”从同步中移除吗？"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要將「%@」從同步中移除嗎？"
+          }
+        }
+      }
+    },
+    "settings.profiles.agentConversion.removeFromSyncMessage" : {
+      "comment" : "Body of the confirmation shown before a synced profile is converted to an agent profile",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Agentenprofile werden nicht synchronisiert. Dieses Profil wird aus deinem Konto entfernt und auf deinen anderen synchronisierten Geräten gelöscht, einschließlich seiner Browserdaten dort. Auf diesem Mac bleibt es mit seinen Daten als Agentenprofil erhalten."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Agent profiles don’t sync. This profile will be removed from your account and deleted from your other synced devices, including its browser data there. On this Mac, it stays as an agent profile with its data."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Los perfiles de agente no se sincronizan. Este perfil se quitará de tu cuenta y se eliminará de tus otros dispositivos sincronizados, incluidos sus datos de navegación en ellos. En este Mac se conserva como perfil de agente con sus datos."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Les profils d’agent ne sont pas synchronisés. Ce profil sera retiré de votre compte et supprimé de vos autres appareils synchronisés, y compris ses données de navigation sur ceux-ci. Sur ce Mac, il est conservé comme profil d’agent avec ses données."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "エージェントのプロファイルは同期されません。このプロファイルはアカウントから外され、同期中のほかのデバイスからはそのブラウザデータを含めて削除されます。この Mac では、データを保持したままエージェントのプロファイルとして残ります。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "에이전트 프로필은 동기화되지 않아요. 이 프로필은 계정에서 제거되고, 동기화된 다른 기기에서는 해당 브라우저 데이터와 함께 삭제돼요. 이 Mac에서는 데이터와 함께 에이전트 프로필로 유지돼요."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Agentprofielen worden niet gesynchroniseerd. Dit profiel wordt uit je account verwijderd en van je andere gesynchroniseerde apparaten gewist, inclusief de browsergegevens daar. Op deze Mac blijft het met zijn gegevens bestaan als agentprofiel."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "智能体个人资料不会同步。此个人资料将从你的账户中移除，并从你的其他已同步设备中删除，包括其在这些设备上的浏览数据。在这台 Mac 上，它会作为智能体个人资料保留，数据不变。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AI 代理設定檔不會同步。此設定檔將從你的帳號中移除，並從你的其他已同步裝置中刪除，包括其在這些裝置上的瀏覽資料。在這台 Mac 上，它會作為 AI 代理設定檔保留，資料不變。"
+          }
+        }
+      }
+    },
+    "settings.profiles.agentConversion.removeFromSyncCancelButton" : {
+      "comment" : "Cancel button of the confirmation shown before a synced profile is converted to an agent profile",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abbrechen"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Cancel"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cancelar"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Annuler"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "キャンセル"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "취소"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Annuleer"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "取消"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "取消"
+          }
+        }
+      }
+    },
+    "settings.profiles.agentConversion.removeFromSyncConfirmButton" : {
+      "comment" : "Confirm button that removes a synced profile from sync and converts it to an agent profile",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Entfernen und als Agentenprofil markieren"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Remove and Mark as Agent Profile"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Quitar y marcar como perfil de agente"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Retirer et marquer comme profil d’agent"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "同期から外してエージェントのプロファイルにする"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "제거하고 에이전트 프로필로 지정"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verwijder en markeer als agentprofiel"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移除并标记为智能体个人资料"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移除並標記為 AI 代理設定檔"
           }
         }
       }
@@ -100355,6 +100703,126 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%d 個空間"
+          }
+        }
+      }
+    },
+    "settings.profiles.createAgentDialog.title" : {
+      "comment" : "Title of the create-agent-profile dialog",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Neues Agentenprofil"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "New Agent Profile"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nuevo perfil de agente"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nouveau profil d’agent"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新しいエージェントのプロファイル"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "새 에이전트 프로필"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nieuw agentprofiel"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新建智能体个人资料"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新增 AI 代理設定檔"
+          }
+        }
+      }
+    },
+    "settings.profiles.createAgentDialog.message" : {
+      "comment" : "Body of the create-agent-profile dialog",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gib einen Namen für das neue Agentenprofil ein. Agenten verwenden es zum eigenen Surfen. Es erscheint nicht in deinen Profillisten und wird nicht synchronisiert."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Enter a name for the new agent profile. Agents use it for their own browsing. It is hidden from your profile lists and does not sync."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Introduce un nombre para el nuevo perfil de agente. Los agentes lo usan para su propia navegación. No aparece en tus listas de perfiles y no se sincroniza."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Saisissez un nom pour le nouveau profil d’agent. Les agents l’utilisent pour leur propre navigation. Il est masqué dans vos listes de profils et n’est pas synchronisé."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新しいエージェントのプロファイルの名前を入力してください。エージェントが自身のブラウジングに使用します。あなたのプロファイルのリストには表示されず、同期もされません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "새 에이전트 프로필의 이름을 입력하세요. 에이전트가 자체 브라우징에 사용해요. 내 프로필 목록에 표시되지 않으며 동기화되지 않아요."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Voer een naam in voor het nieuwe agentprofiel. Agents gebruiken het om zelf te browsen. Het is niet zichtbaar in je profiellijsten en wordt niet gesynchroniseerd."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "输入新智能体个人资料的名称。智能体会用它自行浏览。它不会显示在你的个人资料列表中，也不会同步。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "輸入新 AI 代理設定檔的名稱。AI 代理會用它自行瀏覽。它不會顯示在你的設定檔列表中，也不會同步。"
           }
         }
       }
@@ -102399,6 +102867,66 @@
         }
       }
     },
+    "settings.profiles.newAgentProfileMenuItem" : {
+      "comment" : "Profiles settings - new profile menu item that creates a profile for agent browsing",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Neues Agentenprofil…"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "New Agent Profile…"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nuevo perfil de agente…"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nouveau profil d’agent…"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新しいエージェントのプロファイル…"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "새 에이전트 프로필…"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nieuw agentprofiel…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新建智能体个人资料…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新增 AI 代理設定檔…"
+          }
+        }
+      }
+    },
     "settings.profiles.newButtonTooltip" : {
       "comment" : "Profiles settings - new profile tooltip",
       "extractionState" : "extracted_with_value",
@@ -102455,6 +102983,66 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "新增設定檔"
+          }
+        }
+      }
+    },
+    "settings.profiles.newProfileMenuItem" : {
+      "comment" : "Profiles settings - new profile menu item that creates a profile for the user's Spaces",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Neues Profil…"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "New Profile…"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nuevo perfil…"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nouveau profil…"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新しいプロファイル…"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "새 프로필…"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nieuw profiel…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新建个人资料…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新增設定檔…"
           }
         }
       }

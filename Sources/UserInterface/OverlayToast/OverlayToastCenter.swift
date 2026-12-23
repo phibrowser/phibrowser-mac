@@ -312,7 +312,7 @@ extension OverlayToastCenter {
         if visibleToasts(for: windowId).contains(where: { $0.id == id }) { return true }
 
         return show(
-            title: "", message: message, duration: 5, placement: .topCenter,
+            title: "", message: message, duration: 3.8, placement: .topCenter,
             in: .windowId(windowId),
             action: OverlayToastAction(title: Self.fullscreenHintOptOutTitle, isBordered: true) {
                 defaults.set(true, forKey: preference.rawValue)

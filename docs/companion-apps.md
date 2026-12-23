@@ -231,11 +231,10 @@ sidebar closed nothing in the browser said that an Athena conversation had
 a result or a request waiting. Only the built-in Sidecar sends it, from its
 worker, with the login generation `session` and `count`: how many of the
 account's conversations hold rows not read or cards waiting for an answer.
-Athena's service owns that number and its rule (a plain reply counts
-nothing); the browser only shows it. Phi checks the sender, that the session
-is the current authenticated one and that the mode is Athena, keeps the
-count in `ChatAttentionStore` and answers `{}`, or `{"error":"unavailable"}`
-and keeps what it had. The Chat button, in the sidebar footer and in the
+Athena's service owns that number and its rule; the browser only shows it.
+Phi checks the sender, that the session is the current authenticated one and
+that the mode is Athena, keeps the count in `ChatAttentionStore` and answers
+`{}`, or `{"error":"unavailable"}` and keeps what it had. The Chat button, in the sidebar footer and in the
 header, shows a red mark in its top trailing corner while the count is above
 zero, drawn inside the button's own frame so no neighbor moves; it shows no
 number. The count is cleared on sign-in, account switch and sign-out and on

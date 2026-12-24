@@ -26,7 +26,7 @@ struct ScreenshotMediaDocument: Codable, Equatable, Sendable {
     var isEdited: Bool { crop != nil || !annotations.isEmpty }
 }
 
-/// Media keeps each screenshot as a folder in Phi's data directory:
+/// Media keeps each screenshot as a folder in the account's data directory, `users/<sub>/Media`:
 ///
 ///     <id>/original.png    the capture as taken, never rewritten
 ///     <id>/document.json   source page, crop and annotations
@@ -38,9 +38,66 @@ struct ScreenshotMediaDocument: Codable, Equatable, Sendable {
 /// undone by whoever receives it.
 @MainActor @Observable
 final class ScreenshotMediaStore {
-    static let shared = ScreenshotMediaStore(
-        root: URL(fileURLWithPath: FileSystemUtils.phiBrowserDataDirectory(), isDirectory: true)
-            .appendingPathComponent("Media", isDirectory: true))
+    /// The store of the account whose data the browser shows; the default account in Guest Mode.
+    /// While no account is available, as during sign-out, it stays on the previous one so a
+    /// late capture is not saved for someone else.
+    static var shared: ScreenshotMediaStore {
+        guard let account = AccountController.shared.localDataAccount else {
+            return current ?? ScreenshotMediaStore(root: directory(for: AccountController.defaultAccount), sources: sharedSources)
+        }
+        return store(for: account)
+    }
+    private static var current: ScreenshotMediaStore?
+    private static weak var currentAccount: Account?
+
+    /// Compares instances, not IDs: every guest has the same ID, and a new one must not
+    /// get the items the previous guest took along when signing in.
+    static func store(for account: Account) -> ScreenshotMediaStore {
+        if let current, currentAccount === account { return current }
+        let root = directory(for: account)
+        adoptLegacyItems(from: legacyDirectory, into: root)
+        let store = ScreenshotMediaStore(root: root, sources: sharedSources)
+        current = store
+        currentAccount = account
+        return store
+    }
+
+    /// The chosen folders are an app-wide preference, so every account's store shares them.
+    private static let sharedSources = LibraryMediaSources()
+
+    nonisolated static func directory(for account: Account) -> URL {
+        account.userDataStorage.appendingPathComponent("Media", isDirectory: true)
+    }
+
+    /// Where early Canary builds kept the screenshots of all accounts together.
+    private static var legacyDirectory: URL {
+        URL(fileURLWithPath: FileSystemUtils.phiBrowserDataDirectory(), isDirectory: true)
+            .appendingPathComponent("Media", isDirectory: true)
+    }
+
+    /// Those screenshots do not record an account, so the first one to use Media gets them all.
+    static func adoptLegacyItems(from legacyRoot: URL, into root: URL) {
+        guard FileManager.default.fileExists(atPath: legacyRoot.path) else { return }
+        do {
+            try moveItems(from: legacyRoot, to: root)
+            // Only hidden leftovers, such as interrupted deletes, are still inside.
+            try FileManager.default.removeItem(at: legacyRoot)
+            AppLogInfo("[ScreenshotMedia] Moved shared screenshots to the current account")
+        } catch {
+            AppLogError("[ScreenshotMedia] Failed to move shared screenshots: \(error)")
+        }
+    }
+
+    /// Moves every screenshot folder, keeping those already in `targetRoot`.
+    nonisolated static func moveItems(from sourceRoot: URL, to targetRoot: URL) throws {
+        let fileManager = FileManager.default
+        guard fileManager.fileExists(atPath: sourceRoot.path) else { return }
+        try fileManager.createDirectory(at: targetRoot, withIntermediateDirectories: true)
+        for folder in try fileManager.contentsOfDirectory(at: sourceRoot, includingPropertiesForKeys: nil,
+                                                          options: .skipsHiddenFiles) {
+            try fileManager.moveItem(at: folder, to: targetRoot.appendingPathComponent(folder.lastPathComponent, isDirectory: true))
+        }
+    }
 
     struct Item: Identifiable, Equatable {
         var document: ScreenshotMediaDocument

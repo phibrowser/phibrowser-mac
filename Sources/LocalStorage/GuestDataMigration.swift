@@ -885,6 +885,14 @@ enum GuestDataMigrationCoordinator {
             try journalStore.write(workingJournal)
         }
 
+        // Screenshots are files outside the snapshot, and the source cleanup
+        // deletes whatever is left behind. Guest can no longer be reopened
+        // here, and a retry moves what remains.
+        try ScreenshotMediaStore.moveItems(
+            from: ScreenshotMediaStore.directory(for: sourceStore.account),
+            to: ScreenshotMediaStore.directory(for: targetStore.account)
+        )
+
         // The source directory cannot be removed while Guest windows still
         // retain their LocalStore. Keep the identity-bound journal until the
         // window manager has rebound those consumers and explicitly calls

@@ -3,7 +3,11 @@ import Foundation
 import CryptoKit
 
 enum FileSystemUtils {
+    #if NIGHTLY_BUILD
     static let bundleId = "com.phibrowser.canary.Mac"
+    #else
+    static let bundleId = "com.phibrowser.Mac"
+    #endif
     static func sha256Hex(for url: URL) throws -> String {
         try SHA256.hash(data: Data(contentsOf: url, options: .mappedIfSafe)).map { String(format: "%02x", $0) }.joined()
     }
@@ -19,6 +23,9 @@ func AppLogWarn(_ value: String) {}
 @main
 enum Check {
     static func main() async {
+        #if !NIGHTLY_BUILD
+        ReplacedSentinelCheck.holdLockIfAsked()
+        #endif
         let idle = PairedUpdateState.idle
         precondition(idle.next(.terminate) == .idle)
         let staged = idle.next(.stage)
@@ -30,11 +37,42 @@ enum Check {
         let released = draining.next(.drained)
         precondition(released == .released && !released.permitsLaunch)
         precondition(released.next(.cancelled) == .idle)
-        do { try await exercise() }
+        checkIdentity()
+        do {
+            #if !NIGHTLY_BUILD
+            try await ReplacedSentinelCheck.run()
+            #endif
+            try await exercise()
+        }
         catch {
             print("Installer test failed: \(error)")
             exit(1)
         }
+    }
+
+    /// Literal values: the builder, Athena's build and the update server spell
+    /// the same names, and each flavor must refuse the other one's companion.
+    static func checkIdentity() {
+        let accepted = AgentCompanion.folio.acceptedChannels(for: FileSystemUtils.bundleId).map(\.appIdentifier)
+        let names = AthenaCanaryInstaller.candidateURLs.map(\.path)
+        #if NIGHTLY_BUILD
+        precondition(AthenaCanaryInstaller.identifier == "com.phibrowser.canary.athena")
+        precondition(AthenaCanaryInstaller.installURL.path == NSHomeDirectory() + "/Applications/Athena Canary.app")
+        precondition(names.contains("/Applications/Phi Athena Canary Trial/Athena Canary.app"))
+        precondition(AthenaPairIdentity.pageGuestIdentifier == "com.phibrowser.canary.Mac.page-guest")
+        precondition(AthenaPairIdentity.updateFeedURL
+            == "https://ota.phibrowser.com/phi-athena-canary-nightly/appcast/PhiBrowserMacUpdate.xml")
+        precondition(accepted == ["com.phibrowser.canary.athena", "com.phibrowser.canary.folio"])
+        #else
+        precondition(AthenaCanaryInstaller.identifier == "com.phibrowser.athena")
+        precondition(AthenaCanaryInstaller.installURL.path == NSHomeDirectory() + "/Applications/Athena.app")
+        precondition(names.allSatisfy { !$0.contains("Canary") })
+        precondition(AthenaPairIdentity.pageGuestIdentifier == "com.phibrowser.Mac.page-guest")
+        precondition(AthenaPairIdentity.updateFeedURL
+            == "https://ota.phibrowser.com/phi-rc/appcast/PhiBrowserMacUpdate.xml")
+        precondition(accepted == ["com.phibrowser.athena", "com.phibrowser.folio"])
+        #endif
+        print("Verified the \(AthenaPairIdentity.channel) pair")
     }
 
     static func exercise() async throws {
@@ -51,7 +89,7 @@ enum Check {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
         defer { try? FileManager.default.removeItem(at: folder) }
-        let url = folder.appendingPathComponent("Athena Canary.app")
+        let url = folder.appendingPathComponent(AthenaPairIdentity.appName + ".app")
         func prepare() async throws -> URL {
             try await AthenaCanaryInstaller.prepare(bundle: bundle, candidates: [url], destination: url,
                 runningInstance: { nil }, stopOlderInstances: { _ in false }).url
@@ -89,11 +127,11 @@ enum Check {
                 var info: [String: Any] = ["CFBundleIdentifier": "test.phi.browser", "SUFeedURL": "test"]
                 if local { info["AthenaLocalPairedTrial"] = true }
                 if hasDigest { info["PhiAthenaPackageSHA256"] = "unused" }
-                if hasZip { try Data().write(to: resources.appendingPathComponent("Athena Canary.zip")) }
+                if hasZip { try Data().write(to: resources.appendingPathComponent(AthenaPairIdentity.appName + ".zip")) }
                 try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0)
                     .write(to: contents.appendingPathComponent("Info.plist"))
                 guard let bundle = Bundle(url: app), AthenaCanaryInstaller.isLocalTrial(bundle) == local,
-                      (bundle.url(forResource: "Athena Canary", withExtension: "zip") != nil) == hasZip else {
+                      (bundle.url(forResource: AthenaPairIdentity.appName, withExtension: "zip") != nil) == hasZip else {
                     throw CocoaError(.fileReadCorruptFile)
                 }
                 func prepare(_ instance: URL?) async throws -> AthenaCanaryInstaller.Prepared {
@@ -133,7 +171,7 @@ enum Check {
     static func checkMetadata() throws {
         let valid: [String: Any] = [
             "CFBundleIdentifier": AthenaCanaryInstaller.identifier, "CFBundleVersion": "123",
-            "CFBundleExecutable": "Athena", "AthenaChannel": "canary", "AthenaPhiRuntime": "paired",
+            "CFBundleExecutable": "Athena", "AthenaChannel": AthenaPairIdentity.channel, "AthenaPhiRuntime": "paired",
         ]
         func build(_ changes: [String: Any]) throws -> AthenaCanaryInstaller.Build {
             let info = valid.merging(changes) { _, new in new }
@@ -158,7 +196,17 @@ enum Check {
             throw CocoaError(.fileReadCorruptFile)
         }
         guard try build([:]).reusable(for: 123) else { throw CocoaError(.fileReadCorruptFile) }
-        for changes: [String: Any] in [["CFBundleExecutable": "Other"], ["AthenaChannel": "release"],
+        #if NIGHTLY_BUILD
+        let other = (identifier: "com.phibrowser.athena", channel: "release")
+        #else
+        let other = (identifier: "com.phibrowser.canary.athena", channel: "canary")
+        #endif
+        // The other flavor's companion is not even parsed as a candidate.
+        guard (try? build(["CFBundleIdentifier": other.identifier])) == nil,
+              (try? build(["CFBundleIdentifier": other.identifier, "AthenaChannel": other.channel])) == nil else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        for changes: [String: Any] in [["CFBundleExecutable": "Other"], ["AthenaChannel": other.channel],
                                        ["AthenaLocalPairedTrial": true], ["AthenaPhiRuntime": "standalone"],
                                        ["AthenaPhiQASibling": true], ["SUFeedURL": "test"]] {
             guard try !build(changes).paired else { throw CocoaError(.fileReadCorruptFile) }
@@ -168,7 +216,7 @@ enum Check {
 
     static func checkMigration(bundle: Bundle, root: URL) async throws {
         let files = FileManager.default
-        let destination = root.appendingPathComponent("migration/Athena Canary.app")
+        let destination = root.appendingPathComponent("migration/\(AthenaPairIdentity.appName).app")
         try files.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
         let legacy = URL(fileURLWithPath: CommandLine.arguments[2])
         let incompatible = URL(fileURLWithPath: CommandLine.arguments[3])
@@ -208,7 +256,7 @@ enum Check {
         guard !candidate.paired, candidate.number > required.number,
               try !candidate.reusable(for: candidate.number) else { throw CocoaError(.fileReadCorruptFile) }
         for duringStop in [false, true] {
-            let path = root.appendingPathComponent("guard-\(duringStop)/Athena Canary.app")
+            let path = root.appendingPathComponent("guard-\(duringStop)/\(AthenaPairIdentity.appName).app")
             try files.createDirectory(at: path.deletingLastPathComponent(), withIntermediateDirectories: true)
             if !duringStop { try files.copyItem(at: incompatible, to: path) }
             var called = false

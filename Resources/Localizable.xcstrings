@@ -80611,6 +80611,18 @@
         }
       }
     },
+    "settings.athena.notStarted" : {
+      "comment" : "Athena - Title of the notice in a browser window when Athena could not be started",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Athena didn’t start"
+          }
+        }
+      }
+    },
     "settings.athena.openApp" : {
       "comment" : "Athena settings - Open the paired Athena app to use chat or manage its settings",
       "extractionState" : "extracted_with_value",
@@ -80636,25 +80648,25 @@
       }
     },
     "settings.athena.newerIncompatible" : {
-      "comment" : "Athena settings - Never overwrite a newer incompatible companion",
+      "comment" : "Athena settings - Never overwrite a newer incompatible companion. %1$@ is the Athena app's name, %2$@ the browser's name",
       "extractionState" : "extracted_with_value",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "new",
-            "value" : "A newer Athena Canary uses a different browser setup. Update Phi Canary before opening Athena."
+            "value" : "A newer %1$@ uses a different browser setup. Update %2$@ before opening Athena."
           }
         }
       }
     },
     "settings.athena.openFailed" : {
-      "comment" : "Athena settings - Error after installation or launch fails, with a retry action",
+      "comment" : "Athena settings - Error after installation or launch fails, with a retry action. %@ is the Athena app's name",
       "extractionState" : "extracted_with_value",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "new",
-            "value" : "Phi could not prepare or open Athena Canary. Choose Open Athena to try again."
+            "value" : "Phi could not prepare or open %@. Choose Open Athena to try again."
           }
         }
       }
@@ -80679,6 +80691,18 @@
           "stringUnit" : {
             "state" : "new",
             "value" : "Athena is still running. Quit it from the Athena menu."
+          }
+        }
+      }
+    },
+    "settings.athena.replacedSentinelRunning" : {
+      "comment" : "Athena - Error when the background app of the replaced Phi 2.x does not quit; shown in a browser window, or in Settings when it is open",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Phi Sentinel from your previous version of Phi is still running, so Athena can’t start yet. Wait a few minutes, then quit and reopen Phi. If this keeps happening, restart your Mac."
           }
         }
       }

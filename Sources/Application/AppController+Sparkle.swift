@@ -29,25 +29,24 @@ extension AppController: SPUUpdaterDelegate {
     }
     
     #if ATHENA_CANARY_TRIAL
-    private static let trialFeedURL = "https://ota.phibrowser.com/phi-athena-canary-nightly/appcast/PhiBrowserMacUpdate.xml"
-
-    // Regular and trial Canary share defaults. A saved Sparkle feed override
-    // from the other browser must not switch this installation to its channel.
+    // A build that runs Athena shares defaults with the regular browser of its
+    // bundle ID. A saved Sparkle feed override from that browser must not
+    // switch this installation to its channel.
     func feedURLString(for updater: SPUUpdater) -> String? {
-        Self.trialFeedURL
+        AthenaPairIdentity.updateFeedURL
     }
     #endif
 
     @MainActor
     func setupSparkle() {
         #if ATHENA_CANARY_TRIAL
-        // Local signed pairs share Canary defaults. Never create a Sparkle
+        // Local signed pairs share the regular browser's defaults. Never create a Sparkle
         // updater for them, even when the packaged trial feed is still set.
         guard !AthenaCanaryInstaller.isLocalTrial(.main) else {
             AppLogInfo("Sparkle disabled for a local paired trial")
             return
         }
-        guard Bundle.main.object(forInfoDictionaryKey: "SUFeedURL") as? String == Self.trialFeedURL else {
+        guard Bundle.main.object(forInfoDictionaryKey: "SUFeedURL") as? String == AthenaPairIdentity.updateFeedURL else {
             AppLogError("Sparkle: Athena trial update feed is missing or misconfigured")
             return
         }

@@ -84,7 +84,8 @@ code with controlled dependencies. Read the script or suite README before use;
 these scripts are not interchangeable with application-hosted tests.
 
 Run `bash build-scripts/test-athena-sidebar.sh` to check trial packaging and
-the native sidebar broker policy with and without `ATHENA_CANARY_TRIAL`.
+the native sidebar broker policy for the Canary trial, the 3.0 RC and a build
+without `ATHENA_CANARY_TRIAL`, and the default AI mode of the first two.
 It exercises identity changes and phi-agent credential forwarding with
 synthetic sessions and injected transports. It does not build CRXs, access
 accounts or test live IPC. For actual panel state transitions, the hosted

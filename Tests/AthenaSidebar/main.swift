@@ -23,6 +23,7 @@ import Foundation
         let attempted = ["Authorization": "Bearer never", "X-Phi-Extension-ID": "spoof"]
         #if ATHENA_CANARY_TRIAL
         checkIdentity()
+        checkEngineSocket()
         let headers = ["X-Phi-Sidebar-Account": account, "X-Phi-Extension-ID": sidecar]
         for path in [page, manifest, file] {
             try await check(path, extra: attempted, accept: { request in
@@ -101,6 +102,21 @@ import Foundation
         precondition(state.reconcileTrialIdentity(subject: sub) == .signedOut)
         precondition(state.trialSidebarSession != second)
         precondition(state.reconcileTrialIdentity(subject: nil) == .unchanged)
+    }
+    #endif
+
+    #if ATHENA_CANARY_TRIAL
+    /// The path Athena's Runner hashes is its account folder, under the bundle
+    /// identifier of the Athena this browser pairs with.
+    @MainActor private static func checkEngineSocket() {
+        #if NIGHTLY_BUILD
+        let athena = "com.phibrowser.canary.athena"
+        #else
+        let athena = "com.phibrowser.athena"
+        #endif
+        let storage = NSHomeDirectory() + "/Library/Application Support/\(athena)/engine/auth0_abc"
+        let expected = ServiceBrokerSocketPath.dataSocketPath(storagePath: storage, directoryPrefix: "phi-athena")
+        precondition(ServiceBrokerSocketPath.currentDataSocketPath(auth0Subject: "auth0|abc") == expected)
     }
     #endif
 

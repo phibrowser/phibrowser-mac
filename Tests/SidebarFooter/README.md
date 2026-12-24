@@ -26,4 +26,6 @@ PHI_FOOTER_BUILD_DIR=/tmp/phi-sidebar-footer-fixture bash build-scripts/test-sid
 ```
 
 `--preview` keeps an isolated comparison window open after the assertions. Its
-symbols and colors are fixture substitutes, not a full browser screenshot.
+symbols and colors are fixture substitutes, not a full browser screenshot. Add
+`--marked` to keep the Chat button's attention mark on in that window; the
+assertions already check that the mark moves no entry.

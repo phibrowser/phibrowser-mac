@@ -171,6 +171,9 @@ final class ExtensionMessageRouter {
         register(type: "sidecar.openAthena") { context in
             MainActor.assumeIsolated { AppController.shared.openTrialAthena(for: context) }
         }
+        register(type: "sidecar.chatAttention") { context in
+            MainActor.assumeIsolated { ChatAttentionStore.shared.handle(context) }
+        }
         #endif
 
         register(type: "sidecar.nativeMenu") { context in

@@ -501,6 +501,11 @@ extension ApplicationState {
         let bridge = ChromiumLauncher.sharedInstance().bridge
         let enabled = PhiPreferences.AthenaSettings.browserAIEnabled
         PhiPreferences.AthenaSettings.publishBrowserAI(enabled)
+        // The Chat button's mark is one login's, in Athena mode only. Sidecar
+        // reads the next login's count after the broadcast below.
+        if change != .unchanged || !PhiPreferences.AthenaSettings.athenaActive {
+            ChatAttentionStore.shared.clear()
+        }
         if enabled { bridge?.enablePhiExtensions() }
         if change != .unchanged {
             // Send before disabling Sidecar or creating a replacement panel. The

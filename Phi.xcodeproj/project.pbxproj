@@ -443,6 +443,7 @@
 		A10500022FF1000000000002 /* NextStepViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10500012FF1000000000001 /* NextStepViewController.swift */; };
 		A10600022FF2000000000002 /* GuestPrivacyConfirmationViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10600012FF2000000000001 /* GuestPrivacyConfirmationViewController.swift */; };
 		A10A10000000000000000002 /* SidecarAIOutputStateStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10A10000000000000000001 /* SidecarAIOutputStateStore.swift */; };
+		CA77E0000000000000000002 /* ChatAttentionStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA77E0000000000000000001 /* ChatAttentionStore.swift */; };
 		A11E00000000000000000001 /* PhiScriptingService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A11E00000000000000000011 /* PhiScriptingService.swift */; };
 		A11E00000000000000000002 /* PhiScriptCommands.swift in Sources */ = {isa = PBXBuildFile; fileRef = A11E00000000000000000012 /* PhiScriptCommands.swift */; };
 		A11E00000000000000000003 /* Phi.sdef in Resources */ = {isa = PBXBuildFile; fileRef = A11E00000000000000000013 /* Phi.sdef */; };
@@ -1414,6 +1415,7 @@
 		A10500012FF1000000000001 /* NextStepViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; lineEnding = 0; path = NextStepViewController.swift; sourceTree = "<group>"; };
 		A10600012FF2000000000001 /* GuestPrivacyConfirmationViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GuestPrivacyConfirmationViewController.swift; sourceTree = "<group>"; };
 		A10A10000000000000000001 /* SidecarAIOutputStateStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SidecarAIOutputStateStore.swift; sourceTree = "<group>"; };
+		CA77E0000000000000000001 /* ChatAttentionStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatAttentionStore.swift; sourceTree = "<group>"; };
 		A11E00000000000000000011 /* PhiScriptingService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhiScriptingService.swift; sourceTree = "<group>"; };
 		A11E00000000000000000012 /* PhiScriptCommands.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhiScriptCommands.swift; sourceTree = "<group>"; };
 		A11E00000000000000000013 /* Phi.sdef */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = Phi.sdef; sourceTree = "<group>"; };
@@ -3559,6 +3561,7 @@
 				7A3D4E5F0000000000000002 /* ScreenshotMediaStore.swift */,
 				5C4EF0000000000000000001 /* PageScreenshotGeometry.swift */,
 				A10A10000000000000000001 /* SidecarAIOutputStateStore.swift */,
+				CA77E0000000000000000001 /* ChatAttentionStore.swift */,
 				EAD000000000000000000033 /* ReaderViewAnalytics.swift */,
 				EAD000000000000000000035 /* PeekViewAnalytics.swift */,
 				5F1A5A11AC1D000000000002 /* BrowserState+Split.swift */,
@@ -4541,6 +4544,7 @@
 				5C4EF1000000000000000002 /* PageScreenshotRegionSelector.swift in Sources */,
 				5C4EF1000000000000000001 /* PageScreenshotGeometry.swift in Sources */,
 				A10A10000000000000000002 /* SidecarAIOutputStateStore.swift in Sources */,
+				CA77E0000000000000000002 /* ChatAttentionStore.swift in Sources */,
 				EAD000000000000000000034 /* ReaderViewAnalytics.swift in Sources */,
 				EAD000000000000000000036 /* PeekViewAnalytics.swift in Sources */,
 				EAD000000000000000000016 /* ReaderDocumentBuilder.swift in Sources */,

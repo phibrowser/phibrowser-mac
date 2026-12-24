@@ -93,6 +93,15 @@ With matching trial binaries, check that sign-out hides entries and closes
 panels immediately and that switching accounts replaces expanded panels with
 new chats without restoring the old draft, selection or conversation on undo.
 
+`bash build-scripts/test-chat-attention.sh` checks what the trial takes from
+`sidecar.chatAttention`: the built-in Sidecar's count for the current login in
+Athena mode, and nothing from another sender, an ended login, another mode or
+a malformed message. The login, the mode and the message context are
+stand-ins. `bash build-scripts/test-sidebar-footer.sh` checks that the Chat
+button's mark moves no footer entry. Neither shows that Sidecar sends the
+message or how the mark looks in the browser; that needs matching trial
+builds of both and an Athena conversation with an unread result.
+
 `bash build-scripts/test-sidebar-native-menu.sh` checks the toolbar menu's actual
 AppKit item builder: standard item views, submenu checkmarks, symbols, separators,
 disabled actions, and selected IDs. It does not open a live menu; visual material,

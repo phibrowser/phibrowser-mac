@@ -3,131 +3,104 @@
 // Use of this source code is governed by an Apache license that can be
 // found in the LICENSE file.
 
+import Security
 import WebKit
 
-/// The on-disk half of the account deletion finalize: what this Mac keeps for
-/// the deleted `sub`, outside the credential layer (which
+/// The on-disk half of the account deletion finalize: everything Phi keeps
+/// on this Mac outside the credential layer (which
 /// `AuthManager.clearLocalAccountData()` owns).
 ///
-/// Only that account's data goes. Other accounts, Guest data, app preferences,
-/// and the Chromium profiles, which every account on this Mac shares, all
-/// stay. The profiles still need the "Phi Safe Storage" keychain item, so it
-/// must stay as well.
+/// Four pieces, in order:
+/// 1. The data roots (user data, caches, preferences) plus the Time
+///    Machine upgrade-snapshot root — whose snapshots hold copies of the
+///    very data being erased, and whose pending-restore markers must not
+///    survive to resurrect it — via `UserDataRemoval`. First on purpose:
+///    it lands the removal's persistent markers (the moved-aside
+///    directories and the cleaner PID file) milliseconds after the user's
+///    confirmation, so a crash anywhere later in the finalize leaves a
+///    marked, startup-recoverable removal instead of untouched data —
+///    without this ordering the unprotected window would span the website
+///    data sweep's 10-second ceiling. Credentials are handled separately:
+///    the finalize clears them before entering this removal and leaves a
+///    durable startup fence active across relaunches. Automatic restoration
+///    remains blocked until an explicit new login takes the shared-token
+///    lock, clears both stores again, and releases the fence. Website-data
+///    sweep timeout remains the only accepted residue direction here.
+/// 2. WKWebView website data (`~/Library/WebKit/<bundleId>`): the account
+///    web windows keep their signed-in sessions there, outside the data
+///    roots above. Cleared in-process before the quit, with the same
+///    all-types sweep as the debug menu's Login Status item — but bounded:
+///    the finalize promised a quit, so a stalled WebKit daemon must not
+///    hold it hostage.
+/// 3. The Bitwarden vault session keychain item — the app-persisted
+///    session (email, master password, 2FA token) a restart would
+///    otherwise silently restore. It lives in the data-protection
+///    keychain, outside the data roots above, so the wipe misses it;
+///    `BitwardenSessionStore.clear()` removes it. The helper's own vault
+///    data is written under the data root (`PHI_BROWSER_DATA_DIR`), so it
+///    goes with the wipe. A no-op when Bitwarden was never configured.
+/// 4. The sync device private key (`DeviceKeyStore`), the account-scoped
+///    keychain item for the deleted `sub`. Also outside the data roots.
+///    Hygiene, not the fix: sync-service purges the account's server rows
+///    when the account-deletion orchestrator runs, so the next sign-in of
+///    the same `sub` is a fresh first-device enrollment. The legacy shared
+///    item (pre-M3-2, `device-x25519-v1`) stays: it is a read-only migration
+///    source that other accounts on this Mac may still copy from. No sync
+///    server call is made here. Skipped, with a warning, when the subject
+///    could not be read before the credential clear.
 ///
-/// Some items are not keyed by account but are cleared too: the WKWebView
-/// website data, which holds the signed-in session of the account web windows,
-/// and the Bitwarden session with the agents' credential approvals, which
-/// would otherwise carry over to whoever signs in next.
+/// The "Phi Safe Storage" keychain item — Chromium's profile encryption
+/// key — is deliberately NOT removed. Once the profiles are gone it
+/// guards nothing decryptable (an empty envelope), and Chromium itself
+/// never deletes it, so leaving it is the upstream default. It also must
+/// not be deleted: the service/account names are compile-time constants
+/// shared by every Phi channel (`Phi Safe Storage`/`Phi` in the fork's
+/// `keychain_password_mac.mm`), so removing it would brick a sibling
+/// channel's still-encrypted data — including a full Time Machine upgrade
+/// snapshot the sibling may hold even with no live data root. One inert,
+/// unusable key is the accepted residue direction. The deletion path is
+/// kept (dormant) in `removeSafeStorageKeychainItem` for the day channels
+/// adopt per-channel key names, when deleting the running channel's own
+/// key becomes safe.
+///
+/// `beginRemoval` drops the standard defaults domain, and any later write
+/// would resurrect it in cfprefsd. The removal's own steps are safe — the
+/// sweep and the keychain delete were probe-verified to write no defaults
+/// (ticket 16's pre-verification) — but the sweep's suspension leaves the
+/// rest of the app interactive: the finalize dialog is a sheet on one
+/// window, so a menu toggle or a layout observer elsewhere can still
+/// write the domain, and on a crash-free run nothing would clear that
+/// write again (the cleaner deletes only the plist file, which cfprefsd
+/// survives). `removeAll` therefore drops the domain once more on the way
+/// out, leaving only the credential clear between the re-drop and the
+/// quit: it touches keychain items and per-account files only — the
+/// latter are path-based writes into the data tree that was just moved
+/// aside, so they fail harmlessly and recreate nothing at the canonical
+/// paths.
 @MainActor
 enum AccountDeletionLocalDataRemoval {
-    /// Leaves the account's files moved aside; `deleteMovedAsideData` must run
-    /// right before the process exits.
     static func removeAll(auth0Sub: String?) async {
-        // As on Sign out: the profiles stay, but whoever signs in next must
-        // not get this account's windows back.
-        ChromiumLauncher.sharedInstance().bridge?.markSignOutSessionDiscard()
-        moveAccountDataAside(auth0Sub: auth0Sub, in: .currentProduct)
+        let targets = UserDataRemoval.Targets.currentProductIncludingTimeMachine
+        UserDataRemoval.beginRemoval(of: targets)
+        await removeWebsiteData()
+        // Intentionally not called: the Safe Storage key is shared across Phi
+        // channels and is deliberately kept (see the type doc). The
+        // implementation below is complete but has no caller today — uncomment
+        // this line to enable deletion once channels use per-channel key names.
+        // removeSafeStorageKeychainItem()
+        BitwardenSessionStore.clear()
         removeSyncDeviceKey(auth0Sub: auth0Sub)
         removeSharedSyncDeviceItem(auth0Sub: auth0Sub)
-        forgetSyncCursor(auth0Sub: auth0Sub)
-        await removeWebsiteData()
-        BitwardenSessionStore.clear()
-        CredentialGrantStore.shared.revokeAll()
-        // A delayed write, such as the AI sidebar cache's, can have recreated
-        // the directory meanwhile.
-        moveAccountDataAside(auth0Sub: auth0Sub, in: .currentProduct)
+        UserDefaults.standard.removePersistentDomain(forName: targets.preferencesDomain)
     }
-
-    // MARK: - Account directory
-
-    struct DataLocations: Sendable {
-        let phiDataURL: URL
-        let timeMachineSnapshotsURL: URL
-
-        static var currentProduct: DataLocations {
-            DataLocations(
-                phiDataURL: URL(fileURLWithPath: FileSystemUtils.phiBrowserDataDirectory(), isDirectory: true),
-                timeMachineSnapshotsURL: TimeMachinePaths().snapshotsRootURL
-            )
-        }
-
-        /// Outside `users/`, whose entries are read as accounts.
-        var pendingRemovalURL: URL {
-            phiDataURL.appendingPathComponent(".deleted-accounts", isDirectory: true)
-        }
-
-        /// The live directory and its copy in every upgrade snapshot. A
-        /// restore would otherwise bring the deleted account's data back.
-        func accountDirectories(auth0Sub: String) -> [URL] {
-            let snapshots = (try? FileManager.default.contentsOfDirectory(
-                at: timeMachineSnapshotsURL, includingPropertiesForKeys: nil
-            )) ?? []
-            let snapshotPhiURLs = snapshots.flatMap { snapshot in
-                let applicationSupport = snapshot.appendingPathComponent("ApplicationSupport", isDirectory: true)
-                let products = (try? FileManager.default.contentsOfDirectory(
-                    at: applicationSupport, includingPropertiesForKeys: nil
-                )) ?? []
-                return products.map { $0.appendingPathComponent("Phi", isDirectory: true) }
-            }
-            return ([phiDataURL] + snapshotPhiURLs).map {
-                $0.appendingPathComponent("users", isDirectory: true)
-                    .appendingPathComponent(auth0Sub, isDirectory: true)
-            }
-        }
-    }
-
-    /// Only renames: the account's SwiftData store is still open, and reading
-    /// a model whose store file is deleted crashes. A renamed store stays
-    /// readable.
-    static func moveAccountDataAside(auth0Sub: String?, in locations: DataLocations) {
-        // An empty component would resolve to `users/` itself.
-        guard let auth0Sub, !auth0Sub.isEmpty else {
-            AppLogWarn("🗑️ [AccountDeletion] No auth0 subject; skipped removing the account directory")
-            return
-        }
-        let fileManager = FileManager.default
-        for directory in locations.accountDirectories(auth0Sub: auth0Sub)
-        where fileManager.fileExists(atPath: directory.path) {
-            do {
-                try fileManager.createDirectory(at: locations.pendingRemovalURL, withIntermediateDirectories: true)
-                try fileManager.moveItem(
-                    at: directory,
-                    to: locations.pendingRemovalURL.appendingPathComponent(UUID().uuidString, isDirectory: true)
-                )
-            } catch {
-                AppLogWarn("🗑️ [AccountDeletion] Failed to move an account directory aside: \(error.localizedDescription)")
-            }
-        }
-    }
-
-    /// Also runs at launch, for a finalize that died before its delete finished.
-    nonisolated static func deleteMovedAsideData(in locations: DataLocations) {
-        let pendingRemovalURL = locations.pendingRemovalURL
-        guard FileManager.default.fileExists(atPath: pendingRemovalURL.path) else { return }
-        do {
-            try FileManager.default.removeItem(at: pendingRemovalURL)
-            AppLogInfo("🗑️ [AccountDeletion] Account data removed")
-        } catch {
-            AppLogWarn("🗑️ [AccountDeletion] Failed to remove account data: \(error.localizedDescription)")
-        }
-    }
-
-    /// The sync cursor sits in the app-wide defaults. Without an owner the
-    /// next sign-in, even of the same `sub`, starts from a clean one.
-    static func forgetSyncCursor(auth0Sub: String?, defaults: UserDefaults = .standard) {
-        let ownerKey = PhiChromiumCoordinator.phiSyncCursorOwnerKey
-        guard let auth0Sub, defaults.string(forKey: ownerKey) == auth0Sub else { return }
-        defaults.removeObject(forKey: ownerKey)
-    }
-
-    // MARK: - Website data
 
     /// How long the finalize waits for the WKWebsiteDataStore sweep. The
     /// sweep runs in WebKit's storage daemons and offers no cancellation,
     /// so without a bound a stalled daemon would leave the finalize dialog
     /// spinning with no enabled buttons — and a force-quit there would
-    /// abandon the rest of the cleanup. On timeout the finalize proceeds:
-    /// leftover website data is the accepted residue direction.
+    /// abandon the whole local cleanup. On timeout the finalize proceeds:
+    /// the caches target already covers WebKit's cache tree, and leftover
+    /// website data is the accepted residue direction.
     static let websiteDataRemovalTimeout: TimeInterval = 10
 
     private static func removeWebsiteData() async {
@@ -172,9 +145,8 @@ enum AccountDeletionLocalDataRemoval {
         }
     }
 
-    /// Deletes the account-scoped sync device key item for `auth0Sub`. The
-    /// legacy shared item stays: other accounts on this Mac may still copy from
-    /// it. The subject itself is never logged. `makeStore` lets
+    /// Deletes the account-scoped sync device key item for `auth0Sub` (step 4
+    /// of the type doc). The subject itself is never logged. `makeStore` lets
     /// tests point at a throwaway keychain service instead of the real one.
     static func removeSyncDeviceKey(
         auth0Sub: String?,
@@ -202,6 +174,59 @@ enum AccountDeletionLocalDataRemoval {
     private static func removeSharedSyncDeviceItem(auth0Sub: String?) {
         guard let auth0Sub, !auth0Sub.isEmpty else { return }
         SharedDeviceItemStore(accountId: auth0Sub, failureLog: .app).delete()
+    }
+
+    /// Deletes the "Phi Safe Storage" keychain item (Chromium's profile
+    /// encryption key), guarded so a live sibling channel keeps the shared
+    /// key. **Has no caller today** — its only call site, in `removeAll()`,
+    /// is commented out because the finalize deliberately keeps the key
+    /// (see the type doc): every Phi channel shares this one
+    /// compile-time-constant item, so deleting it would brick a sibling's
+    /// still-encrypted data. Kept intact rather than removed so it can be
+    /// re-enabled unchanged the day channels adopt per-channel key names —
+    /// then deleting the running channel's own key becomes safe and this
+    /// sibling guard drops out.
+    private static func removeSafeStorageKeychainItem() {
+        if let sibling = siblingProductDataRootURL(),
+           FileManager.default.fileExists(atPath: sibling.path) {
+            AppLogInfo(
+                "🗑️ [AccountDeletion] Keeping the Safe Storage keychain item: sibling channel data exists at \(sibling.path)"
+            )
+            return
+        }
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: "Phi Safe Storage",
+            kSecAttrAccount as String: "Phi",
+        ]
+        let status = SecItemDelete(query as CFDictionary)
+        if status != errSecSuccess && status != errSecItemNotFound {
+            AppLogWarn("🗑️ [AccountDeletion] Failed to delete the Safe Storage keychain item: \(status)")
+        }
+    }
+
+    /// The bundle identifier of the other Phi channel: canary and release
+    /// pair up by inserting or removing the ".canary" component
+    /// (com.phibrowser.Mac ↔ com.phibrowser.canary.Mac). Nil when the
+    /// identifier has no dot to pivot on. Reached only through the dormant
+    /// `removeSafeStorageKeychainItem` above, so it has no live caller
+    /// either; kept because the tests pin the pairing, keeping it correct
+    /// for the day deletion is re-enabled.
+    nonisolated static func siblingProductBundleID(for bundleID: String) -> String? {
+        if bundleID.contains(".canary.") {
+            return bundleID.replacingOccurrences(of: ".canary.", with: ".")
+        }
+        guard let lastDot = bundleID.lastIndex(of: ".") else { return nil }
+        return String(bundleID[..<lastDot]) + ".canary" + String(bundleID[lastDot...])
+    }
+
+    private static func siblingProductDataRootURL() -> URL? {
+        guard let siblingID = siblingProductBundleID(for: FileSystemUtils.bundleId) else {
+            return nil
+        }
+        return URL(fileURLWithPath: FileSystemUtils.applicationSupportDirctory(), isDirectory: true)
+            .deletingLastPathComponent()
+            .appendingPathComponent(siblingID, isDirectory: true)
     }
 }
 

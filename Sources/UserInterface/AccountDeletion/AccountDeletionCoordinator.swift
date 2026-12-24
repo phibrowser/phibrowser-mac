@@ -42,7 +42,7 @@ enum AccountDeletionFlowError: Equatable {
 /// The destructive edges (credential clearing, local data clearing, quit)
 /// and the Sentinel announcement are deliberately real even in fake mode:
 /// playing the success scenario end to end exercises the whole finalize —
-/// without a deletable account.
+/// including the startup takeover — without a deletable account.
 @MainActor
 final class AccountDeletionCoordinator {
     typealias RequestDeletion = (_ idempotencyKey: String) async throws -> AccountDeletionRequestOutcome
@@ -60,14 +60,14 @@ final class AccountDeletionCoordinator {
     typealias BeginCredentialDeletion = @MainActor () -> Bool
     typealias ClearInitialCredentials = () async -> Void
     typealias ClearCredentials = () async -> Void
-    /// Removes what this Mac keeps for the deleted account outside the
-    /// credential layer. Async because the WKWebView website-data clearing only
+    /// Removes everything Phi keeps on this Mac outside the credential
+    /// layer. Async because the WKWebView website-data clearing only
     /// reports completion through a callback.
     /// Receives the Auth0 subject of the account that booked the deletion,
-    /// which selects what is removed; nil when no subject was readable at
-    /// booking time.
+    /// so its account-scoped sync device key can be removed; nil when no
+    /// subject was readable at booking time.
     typealias ClearLocalData = (_ auth0Sub: String?) async -> Void
-    /// Reads the signed-in account's Auth0 subject.
+    /// Reads the signed-in account's Auth0 subject from the shared token.
     /// Read before the first step is sent, to bind the request to that
     /// account, and re-read wherever a different sign-in must not act on it
     /// (see `bookedSubject`).
@@ -236,11 +236,11 @@ final class AccountDeletionCoordinator {
             // queued server-side, so the remote web session dies with the
             // account anyway; the external-browser teardown would flash
             // the default browser right before the quit, and a callback
-            // arriving after the quit would relaunch Phi. The
-            // account-deletion fence already cleared credentials before the
-            // long-running local-data removal; this final clear verifies the
-            // stores again and posts the ordinary shared-token change
-            // notification.
+            // arriving after the quit would relaunch the freshly wiped
+            // Phi. The account-deletion fence already cleared credentials
+            // before the long-running local-data removal; this final clear
+            // verifies the stores again and posts the ordinary shared-token
+            // change notification.
             await AuthManager.shared.clearLocalAccountData()
         },
         clearLocalData: @escaping ClearLocalData = { auth0Sub in
@@ -248,23 +248,19 @@ final class AccountDeletionCoordinator {
         },
         currentAuth0Subject: @escaping CurrentAuth0Subject = {
             // Same source as the Sentinel event: the shared token, which
-            // `clearInitialCredentials` removes. Requests can still go out
-            // when that store is unreadable, so fall back to the account.
-            SharedAuthTokenStore.shared.read()?.auth0Sub ?? AccountController.shared.account?.userID
+            // `clearInitialCredentials` removes.
+            SharedAuthTokenStore.shared.read()?.auth0Sub
         },
         quit: @escaping Quit = {
             // The quit must be unstoppable: both clears already ran, so a
             // quit vetoed by a page's beforeunload prompt, the
             // confirm-to-quit preference, or the downloads-in-progress alert
             // would strand the user in a signed-out browser whose data is
-            // already gone. `NSApp.terminate` walks all three veto points, so
-            // exit the process directly instead. The Chromium profiles stay,
-            // so this can cost them the writes of the last few seconds, as a
-            // crash would.
-            //
-            // The delete blocks the main thread on purpose: nothing may read
-            // the account's still-open store between it and the exit.
-            AccountDeletionLocalDataRemoval.deleteMovedAsideData(in: .currentProduct)
+            // already moved aside. `NSApp.terminate` walks all three veto
+            // points, so exit the process directly instead. Skipping the
+            // graceful shutdown loses nothing here: everything it would
+            // write lands in the moved-aside directories (or is swept by
+            // the detached cleaner) — it is exactly the data being deleted.
             exit(0)
         },
         now: @escaping () -> Date = Date.init,
@@ -495,7 +491,7 @@ final class AccountDeletionCoordinator {
     /// sign-in-again failure, which offers only Close. With nobody signed in
     /// the booked account's finalize proceeds. The local-data clear receives
     /// the booked subject, not the current one, so it deletes the booked
-    /// account's data; the initial credential clear has removed
+    /// account's sync device key; the initial credential clear has removed
     /// the shared token by then anyway.
     ///
     /// The credential fence runs before the local-data clear's long

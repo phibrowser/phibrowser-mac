@@ -79,9 +79,8 @@ enum PageScreenshotPresenter {
     /// Media items being decoded for an editor; one document never gets two editors.
     private static var openingMediaIDs: Set<UUID> = []
 
-    /// Reopens a Media screenshot over the Library in `parent`; `onShow` is skipped when it is already open elsewhere.
-    static func openMedia(id: UUID, parent: NSWindow, placement: ScreenshotEditorWindowController.CardPlacement,
-                          onShow: @escaping () -> Void) {
+    /// Reopens a Media screenshot over the Library in `parent`.
+    static func openMedia(id: UUID, parent: NSWindow, placement: ScreenshotEditorWindowController.CardPlacement) {
         if let open = NSApp.windows.lazy.compactMap({ $0.windowController as? ScreenshotEditorWindowController })
             .first(where: { $0.mediaID == id }) {
             open.bringToFront()
@@ -101,7 +100,6 @@ enum PageScreenshotPresenter {
             guard let parent, parent.isVisible, !parent.isMiniaturized else { return }
             showEditor(canvas: loaded.canvas, title: loaded.document.title, parent: parent, placement: placement,
                        media: loaded.document)
-            onShow()
         }
     }
 

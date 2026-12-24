@@ -11,6 +11,8 @@ final class ScreenshotEditorWindowController: NSWindowController, NSWindowDelega
     struct CardPlacement {
         var insets: NSEdgeInsets
         var cornerRadius: CGFloat
+        /// The parent shows nothing that already dims it.
+        var needsScrim = false
     }
 
     let model: ScreenshotEditorModel
@@ -28,7 +30,7 @@ final class ScreenshotEditorWindowController: NSWindowController, NSWindowDelega
     fileprivate var isReviewingTermination = false
     private var allowsDiscard = false
     private weak var parent: NSWindow?
-    /// Where the card sits in a parent that dims its own background; nil brings a scrim along.
+    /// Where the card sits in the parent; nil uses the default insets and a scrim.
     private let placement: CardPlacement?
     private weak var previousResponder: NSResponder?
     private var parentObservers: [NSObjectProtocol] = []
@@ -366,7 +368,7 @@ private final class ScreenshotEditorOverlayView: NSView {
         super.init(frame: .zero)
         autoresizingMask = [.width, .height]
         wantsLayer = true
-        if placement == nil { layer?.backgroundColor = NSColor.black.withAlphaComponent(0.28).cgColor }
+        if placement?.needsScrim ?? true { layer?.backgroundColor = NSColor.black.withAlphaComponent(0.28).cgColor }
         card.wantsLayer = true
         card.layer?.cornerRadius = placement?.cornerRadius ?? 12
         card.layer?.masksToBounds = true

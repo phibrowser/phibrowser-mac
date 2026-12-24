@@ -233,7 +233,7 @@ final class LibraryViewModule: NSViewController {
         return true
     }
 
-    /// The editor takes the preview's place; closing it returns to the preview.
+    /// The editor covers what it was opened from, the preview or the grid; closing it returns there.
     private func openMedia(_ id: UUID) {
         guard let window = view.window else { return }
         let insets: NSEdgeInsets
@@ -249,9 +249,8 @@ final class LibraryViewModule: NSViewController {
             insets = NSEdgeInsets(top: LibraryContentView.titlebarClearance + inset, left: inset, bottom: inset, right: inset)
         }
         PageScreenshotPresenter.openMedia(id: id, parent: window,
-                                          placement: .init(insets: insets, cornerRadius: LibraryMediaPreview.cornerRadius)) { [weak self] in
-            self?.navigationState.mediaPreview = id
-        }
+                                          placement: .init(insets: insets, cornerRadius: LibraryMediaPreview.cornerRadius,
+                                                           needsScrim: navigationState.mediaPreview == nil))
     }
 
     private func openMediaPage(_ url: String) {

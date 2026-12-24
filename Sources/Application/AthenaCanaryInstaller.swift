@@ -26,8 +26,8 @@ enum PairedUpdateState: Equatable {
 }
 
 enum AthenaCanaryInstaller {
-    static let identifier = "com.phibrowser.canary.athena"
-    private static let appName = "Athena Canary.app"
+    static let identifier = AthenaPairIdentity.bundleIdentifier
+    private static let appName = AthenaPairIdentity.appName + ".app"
 
     // Only signed bundle metadata selects a local pair. Canary preferences
     // are shared with regular builds and cannot opt a release out of updates.
@@ -42,9 +42,13 @@ enum AthenaCanaryInstaller {
 
     static var candidateURLs: [URL] {
         let applications = URL(fileURLWithPath: "/Applications", isDirectory: true)
-        return [installURL, applications.appendingPathComponent(appName, isDirectory: true),
-                applications.appendingPathComponent("Phi Athena Canary Trial").appendingPathComponent(appName, isDirectory: true),
-                Bundle.main.bundleURL.deletingLastPathComponent().appendingPathComponent(appName, isDirectory: true)]
+        var candidates = [installURL, applications.appendingPathComponent(appName, isDirectory: true)]
+        #if NIGHTLY_BUILD
+        // Where the first Canary trials were unpacked.
+        candidates.append(applications.appendingPathComponent("Phi Athena Canary Trial").appendingPathComponent(appName, isDirectory: true))
+        #endif
+        candidates.append(Bundle.main.bundleURL.deletingLastPathComponent().appendingPathComponent(appName, isDirectory: true))
+        return candidates
     }
 
     private static func verified(_ url: URL) -> Bool {
@@ -57,7 +61,7 @@ enum AthenaCanaryInstaller {
         let stoppedOlderInstance: Bool
     }
 
-    // Athena Canary uses numeric timestamp builds. Read the file directly so that
+    // Athena uses numeric timestamp builds. Read the file directly so that
     // Foundation's bundle cache cannot return the version from before a swap.
     enum Failure: Error { case newerIncompatibleCompanion }
 
@@ -77,7 +81,7 @@ enum AthenaCanaryInstaller {
             }
             number = build
             paired = info["CFBundleExecutable"] as? String == "Athena" &&
-                info["AthenaChannel"] as? String == "canary" &&
+                info["AthenaChannel"] as? String == AthenaPairIdentity.channel &&
                 info["AthenaLocalPairedTrial"] == nil &&
                 info["AthenaPhiRuntime"] as? String == "paired" &&
                 info["AthenaPhiQASibling"] == nil && info["AthenaPhiDebugApp"] == nil &&
@@ -123,7 +127,7 @@ enum AthenaCanaryInstaller {
                         runningInstance: () async -> URL?,
                         stopOlderInstances: (UInt64) async throws -> Bool) async throws -> Prepared {
         let files = FileManager.default
-        let archive = bundle.url(forResource: "Athena Canary", withExtension: "zip")
+        let archive = bundle.url(forResource: AthenaPairIdentity.appName, withExtension: "zip")
         let digest = bundle.object(forInfoDictionaryKey: "PhiAthenaPackageSHA256") as? String
         if isLocalTrial(bundle) || (archive == nil && digest == nil) {
             // Developers manage local pairs separately. A leftover release ZIP

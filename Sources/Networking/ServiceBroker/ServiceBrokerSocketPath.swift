@@ -57,7 +57,7 @@ enum ServiceBrokerSocketPath {
         let subject = sanitizePathComponent(auth0Subject)
         guard subject != ".", subject != ".." else { return nil }
         let storage = URL(fileURLWithPath: applicationSupportPath, isDirectory: true)
-            .appendingPathComponent("com.phibrowser.canary.athena/engine", isDirectory: true)
+            .appendingPathComponent(AthenaPairIdentity.bundleIdentifier + "/engine", isDirectory: true)
             .appendingPathComponent(subject, isDirectory: true)
         return dataSocketPath(storagePath: storage.path, directoryPrefix: "phi-athena")
         #else

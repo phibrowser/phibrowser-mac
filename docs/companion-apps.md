@@ -156,7 +156,9 @@ every surface behave exactly as before.
 ## Athena Canary internal trial
 
 Build the native client with the Release-Canary configuration and add
-`ATHENA_CANARY_TRIAL` to its existing Swift compilation conditions. Package
+`ATHENA_CANARY_TRIAL` to its existing Swift compilation conditions. The same
+code without `NIGHTLY_BUILD` is the [3.0 RC](#phi-30-rc-with-the-release-athena);
+this section describes both unless the RC section says otherwise. Package
 only `Phi Canary.app` at the ZIP root. Each trial build compiles Athena Canary
 from the same Athena commit as the extensions. The signed browser carries
 the resulting stapled ZIP as `Contents/Resources/Athena Canary.zip` and its
@@ -165,7 +167,8 @@ and notarization before embedding the archive. Omit the Sentinel login item.
 Both apps keep their Canary identifiers and shared sign-in. Quit regular Phi
 Canary before replacing it in Applications.
 
-Build the trial extensions in a fresh staging directory.
+Build the trial extensions in a fresh staging directory. They use the staging
+backend, the script's default `--env`.
 
 ```sh
 python3 build-scripts/build-athena-canary-extensions.py \
@@ -245,9 +248,10 @@ browser from before this message does not answer it at all.
 Settings → Athena offers three modes for a signed-in user, stored as
 `PhiAthenaMode`: Off (no browser AI), Cloud chat (Sidecar's basic mode) and
 Athena (the companion runs and Sidecar shows its chat page, full mode). The
-default is Cloud chat. Trial builds from before the mode stored only
-`PhiAthenaEnabled`; when `PhiAthenaMode` is unset, true reads as Athena and
-false as Cloud chat. Choosing Athena prepares the companion.
+default is Cloud chat, and Athena in the [3.0 RC](#phi-30-rc-with-the-release-athena).
+Trial builds from before the mode stored only `PhiAthenaEnabled`; in the Canary
+trial, when `PhiAthenaMode` is unset, true reads as Athena and false as Cloud
+chat. Choosing Athena prepares the companion.
 When an Athena session starts, including after a browser OTA restart, Phi
 reads the numeric Athena build from the embedded ZIP. A verified installation
 in user or system Applications or the old trial directory qualifies if its
@@ -303,7 +307,7 @@ controls background startup of Athena at browser launch or sign-in. Phi uses
 Athena's login-item launch behavior to start its services with the main window
 closed. If Athena is already running, Phi leaves its windows as they are.
 Choose Open Athena in Settings to bring up the main window. Background startup
-defaults to on once Athena mode is chosen. Athena owns its Runner, service updates
+defaults to on in Athena mode. Athena owns its Runner, service updates
 and chat UI.
 
 In the trial, native settings include `athenaSidebarSession` only when
@@ -349,6 +353,145 @@ The trial shares regular Canary's user data and credentials. To switch back, fir
 quit the trial apps, install a signed regular Canary with newer extensions,
 then run that command. It points the four shared registrations at the regular
 CRXs and opens the browser. The regular extensions carry their regular OTA URLs.
+
+## Phi 3.0 RC with the release Athena
+
+The RC (2026-12-23) is the trial above built as the release browser: `Phi.app`
+with the release Athena, talking to production. `ATHENA_CANARY_TRIAL` keeps its
+name and means "this browser runs Athena in place of Phi Sentinel".
+`NIGHTLY_BUILD` selects which Athena, in
+[`AthenaPairIdentity`](../Sources/Application/AthenaPairIdentity.swift):
+
+| | Canary trial (`NIGHTLY_BUILD`) | RC (no `NIGHTLY_BUILD`) |
+| --- | --- | --- |
+| Browser | `Phi Canary.app`, `com.phibrowser.canary.Mac` | `Phi.app`, `com.phibrowser.Mac` |
+| Companion | `Athena Canary.app`, `com.phibrowser.canary.athena` | `Athena.app`, `com.phibrowser.athena` |
+| `AthenaChannel` | `canary` | `release` |
+| Embedded package | `Contents/Resources/Athena Canary.zip` | `Contents/Resources/Athena.zip` |
+| Installed at | `~/Applications/Athena Canary.app` | `~/Applications/Athena.app` |
+| Engine root | `~/Library/Application Support/com.phibrowser.canary.athena/engine` | `~/Library/Application Support/com.phibrowser.athena/engine` |
+| Page guest | `com.phibrowser.canary.Mac.page-guest` | `com.phibrowser.Mac.page-guest` |
+| Update feed (`APPCAST_PATH`) | `phi-athena-canary-nightly/appcast` | `phi-rc/appcast` |
+| Extensions | staging, external CRXs in `Default Apps` | production, embedded in the framework |
+| Chromium framework branch | `phi-r158-athena-remote-cocoa` | `phi-r158-athena-rc` |
+| Services | staging | production |
+
+Each browser refuses the other channel's Athena: the installer checks its
+bundle identifier and `AthenaChannel`, and
+[peer authentication](#identity) admits only companions of the
+browser's own channel. The other checks are the same for both. The digest key
+stays `PhiAthenaPackageSHA256`.
+
+Build scheme `PhiBrowser-release`, configuration `Release`, with
+
+```sh
+'SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) ATHENA_CANARY_TRIAL'
+APPCAST_PATH=phi-rc/appcast
+```
+
+No Objective-C code reads `ATHENA_CANARY_TRIAL`: the RC starts Chromium like any
+release.
+
+Sidecar, Lexington, Kensington and Mirage are Chromium component extensions
+inside the framework, as in Phi 2.x (decided 2026-12-24), so the framework must
+come from `phi-r158-athena-rc`: `phi-r158-athena-remote-cocoa` with Athena's
+production extensions in place of the 2.x ones. A framework from another branch
+runs, but with extensions that do not know Athena. The app carries no CRXs, and
+extensions change only with the framework. To update them, build the four CRXs
+
+```sh
+python3 build-scripts/build-athena-canary-extensions.py --env production \
+    "$ATHENA_CHECKOUT" "$ATHENA_REVISION" "$EXTENSION_VERSION" "$STAGING/Default Apps"
+```
+
+then, in the Chromium tree on `phi-r158-athena-rc`, run this once per extension,
+with that extension's `<extension ID>-<version>-<digest>.crx` from the output
+(IDs in the script):
+
+```sh
+python3 tools/phi/generate_extension_grdp.py \
+    <sidecar|lexington|kensington|mirage> <path to its .crx> --version "$EXTENSION_VERSION"
+```
+
+Set the four versions in `phi_version.json` at the root of the Chromium tree to
+`$EXTENSION_VERSION` as well (and `chromium_version` to `chrome/VERSION`), then
+commit as `chore: update phi extensions` and push to get a framework build.
+chromium-builder copies the extension versions in the framework's metadata from
+that file, not from the manifests, and the RC run summary shows them: a stale
+file makes a correct framework look like it embeds the old extensions.
+`tools/phi/generate_phi_version.py` writes the file, but it first downloads the
+Phi 2.x extensions again, so do not run it on this branch.
+
+`--env production` uses Athena's `ai-extension/deployment/env/prod`, the
+`build:prod` scripts and `pack:crx --prod`. The signing keys, and so the
+extension IDs, are those of staging. `SIDECAR_ATHENA_TRIAL=1` still asks for
+Sidecar's full mode, which Athena honors in a production pack only since
+2026-12-23: an older revision silently packs the basic Sidecar, without Athena's
+chat page.
+
+Differences from the trial at launch:
+
+- The RC passes neither `--phi-no-embed-extensions` nor `--phi-ai-debug`, and
+  registers no external CRXs. Phi's extensions stay hidden and locked as in any
+  release. It does not override the highlight-link address with staging's.
+- Help → Extension Info shows the extensions' versions; production names have no
+  ` Athena` suffix. Chromium does not translate an embedded extension's name, so
+  Kensington is listed as `__MSG_extension_name__`, as in 2.x.
+- It looks for Athena in `~/Applications`, `/Applications` and beside itself, not
+  in the first trials' `Phi Athena Canary Trial` directory.
+- It stops a running Phi Sentinel, see below.
+
+The RC replaces a Phi 2.x in Applications and uses its user data, preferences and
+sign-in. `PhiAthenaMode` is unset there, and the RC reads unset as Athena
+(decided 2026-12-24): once someone is signed in, it installs and starts Athena in
+the background, and the sidebar shows its chat. Someone who had turned AI off in
+2.x gets Off instead: a saved `phiAIEnabled` of false. 2.x also saves false at
+every launch as a guest, where nobody chose it, so the first launch of the RC
+stores what it means as `PhiAthenaMode`: Athena for a guest, Off for anyone else
+(`AthenaSettings.adoptSavedAIChoice`). Someone who left guest mode in 2.x and never
+turned AI on there looks like someone who turned it off, and gets Off. The RC does
+not change `phiAIEnabled`, so 2.x finds it as it was. A mode chosen in Settings →
+Athena is kept, and choosing Athena there starts it. Signed out, the mode has no
+effect: Athena is neither installed nor started.
+
+Phi Sentinel 2.x outlives the browser and refuses an ordinary quit while a Phi
+with its bundle ID runs, which the RC is. Nothing else would stop it: a manual
+replacement has no updater. Left running, it keeps its own Runner and database,
+and the release Athena cannot copy an account's data out of a live database. So
+at every launch, whatever the mode, the RC sends a running
+`com.phibrowser.Sentinel` the request that a 2.x browser sends before an update
+replaces it, and the first start of Athena waits for the exit, up to 60 seconds
+(`SentinelHelper.stopReplacedSentinel`). A Sentinel that stays is not killed: it
+ignores the request while it restores a backup, resets or erases an account's
+data, Phi cannot see that from outside, and a kill could damage the 2.x data. Athena
+is then neither installed nor started until the next launch of Phi, which asks
+again. The log says so, and a notice in the browser window, or in Settings when it
+is open, advises to wait, reopen Phi, and restart the Mac if it keeps happening.
+
+A Runner does not notice that its Sentinel is gone, as after a crash, and goes on
+with its services and the database. When Sentinel is gone, Phi finds such a Runner by
+its `state/ipc/runner.pid` and the lock it holds, under Sentinel's data folder,
+sends it SIGTERM, which is how Sentinel stops it, and waits up to 45 seconds. It
+never kills the Runner, whose database server would live on. A Runner that stays
+keeps Athena out in the same way.
+
+When the shared token of the previous account cannot be cleared
+(`containCredentialBoundaryFailure`), the RC asks a running Athena to quit, and
+also sends that Sentinel the same request and waits up to 8 seconds for its exit,
+as a 2.x browser does. A Sentinel that stays is logged as possibly still holding
+the token.
+
+The RC carries no Sentinel, so Sentinel must not be opened again by hand. Canary
+does none of this.
+
+To go back to 2.x, quit Phi and Athena and replace `Phi.app` with a signed 2.x.
+Its own embedded extensions replace the RC's; there are no external
+registrations to delete. Do not package `Switch to Regular Canary.command` in the RC: it only knows
+Canary. Going back is not a supported path: 2.x opens user data that a newer
+Chromium has written.
+
+Run `bash build-scripts/test-athena-installer.sh "/path/to/Phi.app"` on a signed
+RC; the script reads the flavor from the bundle identifier.
 
 ## Experimental Athena user-tab handoff (2026-12-14)
 

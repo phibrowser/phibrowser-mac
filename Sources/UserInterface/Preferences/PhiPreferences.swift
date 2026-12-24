@@ -489,14 +489,39 @@ extension PhiPreferences {
         }
 
         static let modeKey = "PhiAthenaMode"
+        #if NIGHTLY_BUILD
         /// Trial builds before the mode stored only whether Athena was on.
         private static let legacyEnabledKey = "PhiAthenaEnabled"
+        #else
+        /// Whether Phi 2.x saved AI as off. Reads the saved value alone, not
+        /// the one `publishBrowserAI` sets for this process.
+        private static var savedAIOff: Bool {
+            CFPreferencesCopyValue(AISettings.phiAIEnabled.rawValue as CFString, kCFPreferencesCurrentApplication,
+                                   kCFPreferencesCurrentUser, kCFPreferencesAnyHost) as? Bool == false
+        }
 
+        /// Phi 2.x saves AI as off for someone who turned it off, and also at
+        /// every launch as a guest, where it is nobody's choice. Only the state
+        /// at launch tells them apart and signing in changes that, so store at
+        /// launch what the saved value means. A stored mode is never replaced.
+        static func adoptSavedAIChoice(isGuest: Bool) {
+            guard UserDefaults.standard.string(forKey: modeKey) == nil, savedAIOff else { return }
+            mode = isGuest ? .full : .off
+        }
+        #endif
+
+        /// The stored choice, else the build's default: Cloud chat in the
+        /// Canary trial; in the 3.0 RC, Athena, or Off for someone who turned
+        /// AI off in Phi 2.x. Read the mode only from here.
         static var mode: Mode {
             get {
                 let defaults = UserDefaults.standard
                 if let raw = defaults.string(forKey: modeKey), let mode = Mode(rawValue: raw) { return mode }
+                #if NIGHTLY_BUILD
                 return defaults.bool(forKey: legacyEnabledKey) ? .full : .basic
+                #else
+                return savedAIOff ? .off : .full
+                #endif
             }
             set { UserDefaults.standard.set(newValue.rawValue, forKey: modeKey) }
         }

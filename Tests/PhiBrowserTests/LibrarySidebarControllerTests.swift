@@ -140,14 +140,14 @@ final class LibrarySidebarControllerTests: XCTestCase {
         XCTAssertTrue(window.styleMask.contains(.fullSizeContentView))
 
         let split = try XCTUnwrap(nativeSplit(in: content))
-        XCTAssertEqual(split.arrangedSubviews.first?.frame.width ?? -1, 80, accuracy: 1,
+        XCTAssertEqual(split.arrangedSubviews.first?.frame.width ?? -1, 88, accuracy: 1,
                        "Standalone Library must open at the minimum sidebar width")
         func searchField(in view: NSView) -> NSSearchField? {
             if let field = view as? NSSearchField { return field }
             return view.subviews.lazy.compactMap { searchField(in: $0) }.first
         }
         let search = try XCTUnwrap(searchField(in: content))
-        for (requestedWidth, width): (CGFloat, CGFloat) in [(200, 200), (100, 100), (80, 80), (64, 80), (200, 200), (64, 80)] {
+        for (requestedWidth, width): (CGFloat, CGFloat) in [(200, 200), (100, 100), (88, 88), (64, 88), (200, 200), (64, 88)] {
             split.setPosition(requestedWidth, ofDividerAt: 0)
             RunLoop.main.run(until: Date().addingTimeInterval(0.1))
             XCTAssertEqual(split.arrangedSubviews.count, 2)
@@ -159,7 +159,7 @@ final class LibrarySidebarControllerTests: XCTestCase {
         module.navigationState.sidebarCollapsed.toggle()
         RunLoop.main.run(until: Date().addingTimeInterval(0.4))
         XCTAssertEqual(split.arrangedSubviews.count, 2)
-        XCTAssertEqual(split.arrangedSubviews.first?.frame.width ?? -1, 80, accuracy: 1)
+        XCTAssertEqual(split.arrangedSubviews.first?.frame.width ?? -1, 88, accuracy: 1)
         XCTAssertTrue(searchField(in: content) === search, "Collapsing must preserve the search field")
 
         for size in [NSSize(width: 1120, height: 780), NSSize(width: 900, height: 650)] {
@@ -301,6 +301,21 @@ final class LibrarySidebarControllerTests: XCTestCase {
         XCTAssertEqual(pane.frame.width, 640)
         XCTAssertEqual(page.frame.minX, 640, accuracy: 0.5)
 
+        container.setLibraryWidth(2000, animated: false)
+        container.view.layoutSubtreeIfNeeded()
+        XCTAssertEqual(pane.frame.width, 1160, "Some of the page stays in view")
+        XCTAssertEqual(window.frame.width, 1200)
+
+        container.setLibraryWidth(360, animated: false)
+        container.setLibraryWidth(2000, pushesPage: true, animated: false)
+        container.view.layoutSubtreeIfNeeded()
+        XCTAssertEqual(page.frame.minX, 1160, accuracy: 0.5)
+        XCTAssertEqual(page.frame.width, fullWidth - 360, accuracy: 0.5, "A pushed page keeps its width")
+        XCTAssertEqual(window.frame.width, 1200)
+        container.setLibraryWidth(640, animated: false)
+        container.view.layoutSubtreeIfNeeded()
+        XCTAssertEqual(page.frame.width, fullWidth - 640, accuracy: 0.5)
+
         window.orderFront(nil)
         container.hideLibrary(animated: true)
         container.view.layoutSubtreeIfNeeded()
@@ -308,10 +323,16 @@ final class LibrarySidebarControllerTests: XCTestCase {
         XCTAssertTrue(pane.superview === container.view, "Library shows until it has slid out")
         XCTAssertNotNil(page.layer?.mask)
         XCTAssertEqual(page.frame.width, fullWidth, accuracy: 0.5)
-        RunLoop.main.run(until: Date().addingTimeInterval(LibrarySlide.duration + 0.4))
+        RunLoop.main.run(until: Date().addingTimeInterval(LibrarySlide.Timing.slide.duration + 0.4))
         XCTAssertNil(pane.superview)
         XCTAssertNil(page.layer?.mask)
         XCTAssertEqual(page.frame.width, fullWidth, accuracy: 0.5)
+    }
+
+    func testSpacesWidthFitsEveryCard() {
+        let spaces = LibraryViewModule.Section.spaces
+        XCTAssertEqual([0, 2, 3, 12].map { spaces.sidebarWidth(spaceCount: $0) }, [684, 684, 946, 3304])
+        XCTAssertEqual(LibraryViewModule.Section.media.sidebarWidth(spaceCount: 12), 360)
     }
 
     func testEscapeClosesLibraryUnlessTextOrThePageHasIt() throws {
@@ -427,6 +448,46 @@ final class LibrarySidebarControllerTests: XCTestCase {
 
         open()
         XCTAssertFalse(controller.isLibraryOverlayVisible)
+    }
+
+    func testStandaloneSplitMovesWithAPushedPage() throws {
+        let layoutMode = PhiPreferences.GeneralSettings.loadLayoutMode()
+        PhiPreferences.GeneralSettings.saveLayoutMode(.balanced)
+        defer { PhiPreferences.GeneralSettings.saveLayoutMode(layoutMode) }
+        let state = try makeState()
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1200, height: 800),
+                              styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let split = MainSplitViewController(state: state, hosted: false)
+        window.contentViewController = split
+        split.setSidebarCollapsed(false, animated: false)
+        window.setContentSize(NSSize(width: 1200, height: 800))
+        var page: NSRect {
+            split.view.layoutSubtreeIfNeeded()
+            let view = split.webContentContainerViewController.view
+            return view.convert(view.bounds, to: split.view)
+        }
+        let before = page
+        let onLeft = !SidebarPosition.isOnRight
+        let pane = LibraryPaneView(content: NSView(), themeSource: state.themeContext)
+
+        split.showLibrary(pane, width: 2000, pushesPage: true, animated: false)
+        XCTAssertEqual(page.width, before.width, accuracy: 1)
+        XCTAssertEqual(onLeft ? page.minX : 1200 - page.maxX, 1160, accuracy: 1)
+        XCTAssertEqual(pane.frame.width, 1160, accuracy: 1)
+        window.setContentSize(NSSize(width: 1000, height: 800))
+        XCTAssertEqual(split.view.bounds.width, 1000, "Library leaves the window free to get narrower")
+        XCTAssertEqual(onLeft ? page.minX : 1000 - page.maxX, 960, accuracy: 1)
+        window.setContentSize(NSSize(width: 1200, height: 800))
+
+        split.setLibraryWidth(360, animated: false)
+        XCTAssertEqual(page.width, 840, accuracy: 1.5)
+        XCTAssertEqual(onLeft ? page.minX : 1200 - page.maxX, 360, accuracy: 1.5)
+        split.setLibraryWidth(2000, pushesPage: true, animated: false)
+        split.hideLibrary(animated: false)
+        XCTAssertEqual(page.minX, before.minX, accuracy: 1)
+        XCTAssertEqual(page.width, before.width, accuracy: 1)
     }
 
     func testReopeningAtAnotherSectionBuildsOnlyThatOne() throws {

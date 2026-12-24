@@ -95,6 +95,17 @@ final class ShellSplitView: NSView {
             needsLayout = true
         }
     }
+    /// Fills in behind a page that moves with Library, which takes its backdrop along.
+    var movingPageBackdrop: NSView? {
+        didSet {
+            guard movingPageBackdrop !== oldValue else { return }
+            oldValue?.removeFromSuperview()
+            guard let movingPageBackdrop else { return }
+            movingPageBackdrop.frame = bounds
+            movingPageBackdrop.autoresizingMask = []
+            addSubview(movingPageBackdrop, positioned: .below, relativeTo: nil)
+        }
+    }
     /// The card a toggle's mask draws; nil leaves the page unmasked.
     var pageCard: (() -> SlidingPageCard?)?
     private var pageCardMask: CALayer?
@@ -181,6 +192,7 @@ final class ShellSplitView: NSView {
         NSAnimationContext.beginGrouping()
         NSAnimationContext.current.duration = 0
         NSAnimationContext.current.allowsImplicitAnimation = false
+        place(movingPageBackdrop, at: bounds)
         place(pageView, at: geometry.pageFrame(in: size))
         place(columnView, at: geometry.columnFrame(in: size))
         place(libraryPane, at: geometry.libraryFrame(in: size))

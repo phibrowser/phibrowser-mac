@@ -55,8 +55,14 @@ final class LibraryViewModule: NSViewController {
             }
         }
 
-        /// Library's width beside the page. Spaces has room for two cards and a glimpse of the next.
-        var sidebarWidth: CGFloat { self == .spaces ? 640 : 360 }
+        /// The width Library asks for beside the page. Spaces wants all its cards in view, and room for two at least.
+        func sidebarWidth(spaceCount: Int) -> CGFloat {
+            guard self == .spaces else { return 360 }
+            return LibraryContentView.railWidth + LibrarySpacesView.fittingWidth(cardCount: max(spaceCount, 2))
+        }
+
+        /// Spaces leaves so little of the page in view that the page moves out of the window instead of getting narrower.
+        var pushesPage: Bool { self == .spaces }
     }
 
     static var title: String {
@@ -409,7 +415,7 @@ private struct LibraryContentView: View {
     }
 
     /// A little wider than the window controls at its top.
-    private static let railWidth: CGFloat = 88
+    static let railWidth: CGFloat = 88
     private static let windowControlsHeight: CGFloat = 40
 
     /// Beside the rail the content starts at the top, its search row in line with the window controls.

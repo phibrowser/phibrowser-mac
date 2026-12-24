@@ -19,9 +19,17 @@ struct LibrarySpacesView: View {
     @State private var themeRevision = 0
     @State private var pendingCreatedID: String?
     private static let maximumCardWidth: CGFloat = 240
+    private static let cardSpacing: CGFloat = 22
+    private static let contentPadding: CGFloat = 12
+    private static let createButtonSize: CGFloat = 48
     /// Narrower than a full card, as in the Library sidebar, one card fills the visible width.
     @State private var cardWidth = Self.maximumCardWidth
     private static let creationID = "library.create-space"
+
+    /// The width that shows every card and the add button without scrolling.
+    static func fittingWidth(cardCount: Int) -> CGFloat {
+        2 * contentPadding + CGFloat(cardCount) * (maximumCardWidth + cardSpacing) + createButtonSize
+    }
 
     private var spaces: [Space] {
         manager.spaces.filter { !$0.isAgentSpace && !SpaceManager.isIncognitoSpaceId($0.spaceId) }
@@ -38,7 +46,7 @@ struct LibrarySpacesView: View {
             GeometryReader { geometry in
                 ScrollView(.horizontal) {
                     // Lazy: each card holds a native pin grid and bookmark outline.
-                    LazyHStack(spacing: 22) {
+                    LazyHStack(spacing: Self.cardSpacing) {
                         ForEach(orderedSpaces) { space in
                             if let store = AccountController.shared.localDataAccount?.localStorage,
                                store.identifier == space.storeIdentifier {
@@ -56,7 +64,7 @@ struct LibrarySpacesView: View {
                         } label: {
                             Image(systemName: "plus")
                                 .font(.system(size: 23, weight: .medium))
-                                .frame(width: 48, height: 48)
+                                .frame(width: Self.createButtonSize, height: Self.createButtonSize)
                                 .background(.thinMaterial, in: .circle)
                                 .contentShape(.circle)
                         }
@@ -65,11 +73,11 @@ struct LibrarySpacesView: View {
                         .help(NSLocalizedString("library.spaces.create", value: "New Space", comment: "Library Spaces - add card button"))
                         .accessibilityLabel(NSLocalizedString("library.spaces.create", value: "New Space", comment: "Library Spaces - add card button"))
                     }
-                    .padding(12)
+                    .padding(Self.contentPadding)
                     .frame(height: max(0, geometry.size.height - 14))
                 }
                 .onChange(of: geometry.size.width, initial: true) { _, width in
-                    cardWidth = min(Self.maximumCardWidth, max(160, width - 24))
+                    cardWidth = min(Self.maximumCardWidth, max(160, width - 2 * Self.contentPadding))
                 }
 
             }
@@ -125,7 +133,7 @@ struct LibrarySpacesView: View {
         }, onDragMove: { delta in
             guard draggingID == space.spaceId else { return }
             dragTranslation = delta
-            let target = min(max(0, Int((CGFloat(dragOriginIndex) + delta / (cardWidth + 22)).rounded())), orderedIDs.count - 1)
+            let target = min(max(0, Int((CGFloat(dragOriginIndex) + delta / (cardWidth + Self.cardSpacing)).rounded())), orderedIDs.count - 1)
             guard let current = orderedIDs.firstIndex(of: space.spaceId), target != current else { return }
             AppLogInfo("[LibrarySpaces] drag.target space=\(space.spaceId) from=\(current) to=\(target) deltaX=\(delta)")
             withAnimation(reduceMotion ? nil : .easeOut(duration: 0.15)) {
@@ -157,7 +165,7 @@ struct LibrarySpacesView: View {
         .shadow(color: .black.opacity(appearance.isDark ? 0.28 : 0.14), radius: 8, y: 4)
         .environment(\.phiTheme, theme)
         .offset(x: draggingID == space.spaceId
-                ? dragTranslation + CGFloat(dragOriginIndex - (orderedIDs.firstIndex(of: space.spaceId) ?? dragOriginIndex)) * (cardWidth + 22)
+                ? dragTranslation + CGFloat(dragOriginIndex - (orderedIDs.firstIndex(of: space.spaceId) ?? dragOriginIndex)) * (cardWidth + Self.cardSpacing)
                 : 0)
         .zIndex(draggingID == space.spaceId ? 1 : 0)
 

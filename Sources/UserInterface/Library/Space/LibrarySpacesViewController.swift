@@ -240,8 +240,8 @@ final class LibrarySpacesViewController: NSViewController, NSCollectionViewDataS
     private func configure(_ card: LibrarySpaceCard, row: Row) {
         guard let space = row.spaceID.flatMap({ spaces[$0] }) else { return }
         card.show(space, manager: manager)
-        // A card met while scrolling gets its lists once the scroll stops.
-        if let lists = builtLists.removeValue(forKey: row) ?? (isScrolling ? nil : makeLists(for: row)) { card.add(lists) }
+        // Without its lists yet, a card shows its header at once: building them here would hold up Library's opening or a scroll.
+        if let lists = builtLists.removeValue(forKey: row) { card.add(lists) }
         card.update(theme: manager.resolvedTheme(forSpaceId: space.spaceId), appearance: browserState.themeContext.currentAppearance)
         card.handle.onBegin = { [weak self] in self?.beginDrag(row) }
         card.handle.onMove = { [weak self] in self?.moveDrag(row, by: $0) }
@@ -257,9 +257,9 @@ final class LibrarySpacesViewController: NSViewController, NSCollectionViewDataS
         }
     }
 
-    // MARK: - Cards out of sight
+    // MARK: - Building the lists
 
-    /// Builds the cards out of sight one at a time while nothing else goes on, so that none is built as it scrolls in.
+    /// Builds the lists one at a time while nothing else goes on, those in sight first.
     private func buildNextCard() {
         guard building == nil, view.window != nil, let row = nextRowToBuild else { return }
         building = Task { [weak self] in
@@ -279,9 +279,10 @@ final class LibrarySpacesViewController: NSViewController, NSCollectionViewDataS
     }
 
     private var nextRowToBuild: Row? {
-        let center = scrollView.documentVisibleRect.midX
+        let visible = scrollView.documentVisibleRect
         func distance(_ index: Int) -> CGFloat {
-            abs((layout.layoutAttributesForItem(at: [0, index])?.frame.midX ?? 0) - center)
+            guard let frame = layout.layoutAttributesForItem(at: [0, index])?.frame else { return .infinity }
+            return max(0, frame.minX - visible.maxX, visible.minX - frame.maxX)
         }
         return rows.indices
             .filter { rows[$0].spaceID != nil && cards[rows[$0]]?.lists == nil && !placedRows.contains(rows[$0]) }

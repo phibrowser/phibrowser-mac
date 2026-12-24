@@ -43,6 +43,8 @@ final class LibrarySpacesViewControllerTests: XCTestCase {
         let controller = try await show(count: 8)
         let first = Array(controller.cards.keys)
         XCTAssertLessThan(first.count, 8, "Only the cards in sight are built at once")
+        XCTAssertFalse(first.isEmpty)
+        XCTAssertTrue(controller.cards.values.allSatisfy { $0.lists == nil }, "The lists do not hold up the opening")
         try await waitUntil { controller.cards.count == 8 }
         for (row, card) in controller.cards {
             XCTAssertGreaterThan(try outline(of: card).subviews.filter { $0 is NSTableRowView }.count, 0,
@@ -157,6 +159,7 @@ final class LibrarySpacesViewControllerTests: XCTestCase {
 
     func testAGlobalThemeChangeKeepsTheListsInTheSpacesOwnColors() async throws {
         let controller = try await show(count: 1)
+        try await waitUntil { card("s0", in: controller)?.lists != nil }
         let lists = try XCTUnwrap(card("s0", in: controller)?.lists)
         manager.setThemePalette(ThemePalette(color: .systemPink, appearance: .light), forSpaceId: "s0")
         try await settle()
@@ -172,6 +175,7 @@ final class LibrarySpacesViewControllerTests: XCTestCase {
         let controller = try await show(count: 1)
         let card = try XCTUnwrap(card("s0", in: controller))
         let layer = try XCTUnwrap(card.view.layer)
+        try await waitUntil { card.lists != nil }
         let theme = manager.resolvedTheme(forSpaceId: "s0")
         for (appearance, name, alpha) in [(Appearance.dark, NSAppearance.Name.darkAqua, 0.28), (.light, .aqua, 0.14)] {
             card.update(theme: theme, appearance: appearance)
@@ -225,6 +229,7 @@ final class LibrarySpacesViewControllerTests: XCTestCase {
     func testNothingInACardMovesTheWindow() async throws {
         let controller = try await show(count: 1)
         let card = try XCTUnwrap(card("s0", in: controller))
+        try await waitUntil { card.lists != nil }
         for view in [controller.view, controller.collectionView, card.view, card.view.subviews[0], try XCTUnwrap(card.lists?.view)] {
             XCTAssertFalse(view.mouseDownCanMoveWindow, "\(type(of: view))")
         }

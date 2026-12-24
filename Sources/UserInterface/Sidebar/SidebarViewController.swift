@@ -118,6 +118,9 @@ class SidebarViewController: NSViewController, BrowserThemeContextProviding {
         view.onDownloadTap = {
             FeatureEntryAnalytics.capture(.download, surface: .sidebar)
         }
+        view.onArchiveTap = { [weak self] in
+            self?.state.createTab(HistoryRoute.archivedURL)
+        }
         return view
     }()
     
@@ -325,6 +328,7 @@ class SidebarViewController: NSViewController, BrowserThemeContextProviding {
         updateHeaderHeight()
         updateChatButtonVisibility()
         updateMemoryButtonVisibility()
+        bottomBarSwiftUI.setArchiveHidden(state.isIncognito)
         updateSidebarContentActivation()
         updateSpaceTintGradient()
         touchTapObserver = TouchTapObserver(
@@ -642,6 +646,24 @@ class SidebarViewController: NSViewController, BrowserThemeContextProviding {
     /// ignore what covers them, so the rows under the page would still hover
     /// and open previews over it. Hidden, they stop tracking.
     private func setContentHiddenForContentFullscreen(_ hidden: Bool) {
+        isContentFullscreen = hidden
+        updateContentHidden()
+    }
+
+    private var isContentFullscreen = false
+
+    /// Library covers the content, which stops tracking the pointer and taking dropped files.
+    private(set) var isContentCovered = false
+
+    func setContentCovered(_ covered: Bool) {
+        loadViewIfNeeded()
+        isContentCovered = covered
+        (view as? SidebarFileDropView)?.opensDroppedFiles = !covered
+        updateContentHidden()
+    }
+
+    private func updateContentHidden() {
+        let hidden = isContentFullscreen || isContentCovered
         guard mainStackView.isHidden != hidden else { return }
         mainStackView.isHidden = hidden
         // The window's tooltips belong to the presented Space.
@@ -1359,6 +1381,7 @@ class SidebarViewController: NSViewController, BrowserThemeContextProviding {
         rebindMediaSurface()
         bindSpaceStripToSession()
         updateMemoryButtonVisibility()
+        bottomBarSwiftUI.setArchiveHidden(state.isIncognito)
         updateChatButtonVisibility()
         updateHeaderHeight()
         updatePageEdgeShadow()

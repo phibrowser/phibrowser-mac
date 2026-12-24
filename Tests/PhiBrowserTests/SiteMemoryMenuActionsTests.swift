@@ -38,14 +38,60 @@ final class SiteMemoryMenuActionsTests: XCTestCase {
             try service.setCollectionEnabled(enabled, for: "example.com", profileID: "Profile 2")
             let snapshot = try XCTUnwrap(actions(service: service))
             let menu = WebContentAddressBarMenuPresenter.makeMemoryMenu(actions: snapshot, window: nil)
-            XCTAssertEqual(menu.items.map(\.title), [SiteMemoryMenuActions.collectionTitle, SiteMemoryMenuActions.removalTitle])
+            XCTAssertEqual(menu.items.map(\.title), [SiteMemoryMenuActions.collectionTitle,
+                                                      SiteMemoryMenuActions.removalTitle,
+                                                      "",
+                                                      SiteMemoryMenuActions.profileCollectionTitle])
+            XCTAssertTrue(menu.items[2].isSeparatorItem)
             XCTAssertFalse(menu.autoenablesItems)
             XCTAssertEqual(menu.items[0].state, enabled ? .on : .off)
-            XCTAssertTrue(menu.items.allSatisfy { $0.isEnabled && $0.target != nil && $0.action != nil })
+            XCTAssertEqual(menu.items[3].state, .off)
+            XCTAssertTrue(menu.items.filter { !$0.isSeparatorItem }
+                .allSatisfy { $0.isEnabled && $0.target != nil && $0.action != nil })
         }
         let unavailable = WebContentAddressBarMenuPresenter.makeMemoryMenu(actions: try XCTUnwrap(actions()), window: nil)
         XCTAssertEqual(unavailable.items[0].state, .mixed)
-        XCTAssertTrue(unavailable.items.allSatisfy { !$0.isEnabled })
+        XCTAssertTrue(unavailable.items.filter { !$0.isSeparatorItem }.allSatisfy { !$0.isEnabled })
+    }
+
+    func testDisabledProfileGraysOutSiteSwitchButKeepsItsState() throws {
+        let service = temporaryService()
+        try service.settings.setProfileCollectionEnabled(false, profileID: "Profile 2")
+        for siteEnabled in [true, false] {
+            try service.setCollectionEnabled(siteEnabled, for: "example.com", profileID: "Profile 2")
+            let menu = WebContentAddressBarMenuPresenter.makeMemoryMenu(
+                actions: try XCTUnwrap(actions(service: service)), window: nil)
+            XCTAssertEqual(menu.items[0].state, siteEnabled ? .on : .off)
+            XCTAssertFalse(menu.items[0].isEnabled)
+            XCTAssertTrue(menu.items[1].isEnabled)
+            XCTAssertEqual(menu.items[3].state, .on)
+            XCTAssertTrue(menu.items[3].isEnabled)
+        }
+        let otherProfile = try XCTUnwrap(actions(profileID: "Default", service: service))
+        XCTAssertTrue(otherProfile.canToggleCollection)
+        XCTAssertEqual(otherProfile.profileCollectionDisabledState, .off)
+    }
+
+    func testButtonStatusDistinguishesSiteOffFromProfileOff() throws {
+        let service = temporaryService()
+        func status() throws -> SiteMemoryMenuActions.CollectionStatus {
+            try XCTUnwrap(actions(service: service)).collectionStatus
+        }
+
+        XCTAssertEqual(try status(), .collecting)
+        try service.setCollectionEnabled(false, for: "example.com", profileID: "Profile 2")
+        XCTAssertEqual(try status(), .siteOff)
+        try service.settings.setProfileCollectionEnabled(false, profileID: "Profile 2")
+        XCTAssertEqual(try status(), .profileOff)
+        try service.setCollectionEnabled(true, for: "example.com", profileID: "Profile 2")
+        XCTAssertEqual(try status(), .profileOff)
+        XCTAssertEqual(try XCTUnwrap(actions()).collectionStatus, .siteOff)
+
+        let statuses: [SiteMemoryMenuActions.CollectionStatus] = [.collecting, .siteOff, .profileOff]
+        XCTAssertEqual(Set(statuses.map(\.tooltip)).count, statuses.count)
+        for status in statuses {
+            XCTAssertNotNil(NSImage(named: status.imageName), status.imageName)
+        }
     }
 
     func testSidebarKeepsPinnedExtensionsInAddressBarWithFixedAccessoryBudget() {

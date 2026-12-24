@@ -301,6 +301,7 @@ class ExtensionManager: ObservableObject {
     @Published var badges: [String: BadgeState] = [:]
     @Published var dynamicIcons: [String: NSImage] = [:]
     let pinnedExtensionOrdering = PinnedExtensionOrderingEngine()
+    let popupAnchors = ExtensionPopupAnchorRegistry()
     private weak var browserState: BrowserState?
     init(browserState: BrowserState) {
         self.browserState = browserState

@@ -124,7 +124,10 @@ final class ShellSplitViewController: NSViewController {
         NotificationCenter.default.publisher(for: NSWindow.willEnterFullScreenNotification)
             .merge(with: NotificationCenter.default.publisher(for: NSWindow.willExitFullScreenNotification))
             .filter { [weak self] in ($0.object as? NSWindow) === self?.view.window }
-            .sink { [weak self] _ in self?.settleTransition() }
+            .sink { [weak self] _ in
+                self?.settleTransition()
+                self?.landLibrarySlide()
+            }
             .store(in: &cancellables)
         updateLayoutForHorizontalTabs()
         floatingSidebarHost.install(in: self)
@@ -176,6 +179,11 @@ final class ShellSplitViewController: NSViewController {
 
     private func updateToastOverlayInsets() {
         guard let toastOverlay else { return }
+        // Little of a pushed page is in view, so its toasts have the window.
+        guard library?.pushedPageInset == nil else {
+            toastOverlay.setContentInsets(NSEdgeInsetsZero)
+            return
+        }
         let pageArea = contentHost.view.convert(contentHost.view.bounds, to: view)
         toastOverlay.setContentInsets(NSEdgeInsets(
             top: 0, left: pageArea.minX, bottom: 0, right: view.bounds.width - pageArea.maxX))
@@ -202,11 +210,18 @@ final class ShellSplitViewController: NSViewController {
         takesPageSpaceSubject.removeDuplicates().eraseToAnyPublisher()
     }
 
-    var sidebarTakesPageSpace: Bool { transitions.columnTakesPageSpace }
+    var sidebarTakesPageSpace: Bool {
+        if librarySlide.isRunning, !librarySlide.movesPage { return false }
+        return isLibraryOpen || transitions.columnTakesPageSpace
+    }
 
     var isSidebarCollapsed: Bool { transitions.isCollapsed }
 
-    var sidebarWidth: CGFloat {
+    /// The width beside the page: Library's while it is open, else the column's.
+    var sidebarWidth: CGFloat { openLibraryWidth ?? userSidebarWidth }
+
+    /// The column's own width, 0 while collapsed: the width to remember for the window.
+    var userSidebarWidth: CGFloat {
         guard isViewLoaded, !transitions.isCollapsed else { return 0 }
         return splitView.geometry.effectiveWidth(inContainerOfWidth: containerWidth)
     }
@@ -223,6 +238,12 @@ final class ShellSplitViewController: NSViewController {
         floatingSidebarHost.finishSidebarHandOffImmediately()
         sidebarHost.setSidebarHidden(false)
         let target = isTraditionalLayout || collapsed
+        landLibrarySlide()
+        if library != nil {
+            // Under Library, where nothing shows. Library's owner sees the change and slides it out to the new state.
+            changeCollapsed(to: target, duration: nil, widensWindow: false, completion: completion)
+            return
+        }
         let shouldAnimate = animated && !floatingSidebarHost.prefersReducedMotion()
         if animated, transitions.isCollapsed != target,
            handOffSidebar(collapsing: target, animated: shouldAnimate, completion: completion) {
@@ -245,7 +266,7 @@ final class ShellSplitViewController: NSViewController {
     }
 
     func containsSidebarTabDragBoundary(at screenLocation: CGPoint) -> Bool {
-        guard !transitions.isCollapsed else { return false }
+        guard !transitions.isCollapsed, library == nil else { return false }
         return sidebarHost.view.containsScreenLocation(screenLocation)
     }
 
@@ -253,6 +274,7 @@ final class ShellSplitViewController: NSViewController {
         let right = SidebarPosition.isOnRight
         guard sidebarOnRight != right else { return }
         settleTransition()
+        landLibrarySlide()
         dividerDrag = nil
         let width = preferredWidth
         sidebarOnRight = right
@@ -301,15 +323,20 @@ final class ShellSplitViewController: NSViewController {
         } else if transitions.flight?.collapsing != true {
             geometry.preferredWidth = preferredWidth
         }
-        geometry.columnTakesPageSpace = transitions.columnTakesPageSpace
+        geometry.columnTakesPageSpace = sidebarTakesPageSpace
+        geometry.libraryWidth = library?.width
+        geometry.pushedPageInset = library?.pushedPageInset
+        geometry.isLibraryLeaving = library?.isClosing == true
         splitView.geometry = geometry
-        splitView.isColumnHidden = transitions.isCollapsed && transitions.flight == nil
+        let isCovered = library != nil && !(librarySlide.isRunning && library?.slidesOverTabs == true)
+        splitView.isColumnHidden = isCovered || (transitions.isCollapsed && transitions.flight == nil)
         // No divider on a collapsed edge or under a column in flight; one
         // that collapsed the column mid-drag keeps the drag.
-        splitView.divider.isHidden = !transitions.columnTakesPageSpace && dividerDrag == nil
+        // Library has a width of its own, which is not dragged.
+        splitView.divider.isHidden = library != nil || (!transitions.columnTakesPageSpace && dividerDrag == nil)
         collapsedSubject.send(transitions.isCollapsed)
         widthSubject.send(sidebarWidth)
-        takesPageSpaceSubject.send(transitions.columnTakesPageSpace)
+        takesPageSpaceSubject.send(sidebarTakesPageSpace)
     }
 
     /// The one way the collapsed state changes. `duration` is a whole
@@ -398,6 +425,7 @@ final class ShellSplitViewController: NSViewController {
 
     private func containerWidthDidChange() {
         settleTransition()
+        landLibrarySlide()
         widthSubject.send(sidebarWidth)
     }
 
@@ -443,7 +471,7 @@ final class ShellSplitViewController: NSViewController {
 
         let collapse = proposed < Self.leftItemMinWidth / 2
         if collapse != transitions.isCollapsed {
-            let animate = collapse && !floatingSidebarHost.prefersReducedMotion()
+            let animate = !floatingSidebarHost.prefersReducedMotion()
             changeCollapsed(to: collapse, duration: animate ? SidebarToggleAnimation.dragCollapseDuration : nil,
                             widensWindow: false)
         } else if !collapse {
@@ -599,6 +627,83 @@ final class ShellSplitViewController: NSViewController {
             PhiPreferences.GeneralSettings.saveSidebarCollapsed(collapsed)
         }
         collapsedToStore = nil
+    }
+
+    // MARK: - Library
+
+    private struct LibraryState {
+        let pane: LibraryPaneView
+        var width: CGFloat
+        var isClosing = false
+        /// It is sliding in or out, over the tabs, rather than changing width.
+        var slidesOverTabs = false
+        /// With the page pushed, the width it gave up when that began.
+        var pushedPageInset: CGFloat?
+    }
+
+    private var library: LibraryState?
+    private let librarySlide = LibrarySlide()
+
+    /// Library covers the column, or is on its way in.
+    var isLibraryOpen: Bool { library?.isClosing == false }
+
+    private var openLibraryWidth: CGFloat? {
+        guard let library, !library.isClosing else { return nil }
+        return effectiveLibraryWidth(library.width)
+    }
+
+    private func effectiveLibraryWidth(_ width: CGFloat) -> CGFloat {
+        ShellSplitGeometry.effectiveLibraryWidth(width, inContainerOfWidth: containerWidth)
+    }
+
+    /// The page's near edge without Library: at the column, or at the card's margin with the column away.
+    private var pageEdgeWithoutLibrary: CGFloat {
+        transitions.isCollapsed ? splitView.pageCard?()?.margin ?? 0 : userSidebarWidth
+    }
+
+    /// Slides Library from `start` to where its state has it.
+    private func slideLibrary(from start: LibrarySlide.Position, overTabs: Bool, movesPage: Bool, timing: LibrarySlide.Timing = .slide, animated: Bool) {
+        guard var state = library else { return }
+        state.slidesOverTabs = overTabs
+        library = state
+        guard animated, LibrarySlide.shouldAnimate(in: view) else {
+            landLibrarySlide(force: true)
+            return
+        }
+        let width = effectiveLibraryWidth(state.width)
+        let end = state.isClosing
+            ? LibrarySlide.Position(pageEdge: pageEdgeWithoutLibrary, paneOffset: width, tabsOpacity: 1)
+            : LibrarySlide.Position(pageEdge: width, paneOffset: 0)
+        let showsTabs = overTabs && !transitions.isCollapsed
+        contentHost.setPageBackdropPaintsPageBackground(true)
+        splitView.movingPageBackdrop = movesPage ? splitView.movingPageBackdrop ?? makeBackdrop(matching: state.pane) : nil
+        librarySlide.run(.init(container: splitView, onRight: sidebarOnRight, pane: state.pane,
+                               column: showsTabs ? sidebarHost.view : nil, tabs: showsTabs ? sidebar?.view : nil,
+                               page: movesPage ? contentHost.view : nil,
+                               card: movesPage ? nil : splitView.pageCard?(),
+                               layOutPage: { [weak self] in self?.contentHost.setPageInsetInFlight($0) }),
+                         from: start, to: end, timing: timing) { [weak self] in self?.landLibrarySlide() }
+        applyState()
+    }
+
+    private func makeBackdrop(matching pane: LibraryPaneView) -> NSView {
+        let backdrop = BackdropContainerView()
+        backdrop.subtreeThemeSource = pane.subtreeThemeSource
+        return backdrop
+    }
+
+    /// Puts Library where its slide ends, now. `force` applies its state without a slide.
+    private func landLibrarySlide(force: Bool = false) {
+        guard librarySlide.isRunning || force else { return }
+        librarySlide.end()
+        splitView.movingPageBackdrop = nil
+        contentHost.setPageBackdropPaintsPageBackground(false)
+        if library?.isClosing == true {
+            library = nil
+            splitView.libraryPane = nil
+            floatingSidebarHost.setLibraryOpen(false)
+        }
+        applyState()
     }
 
     // MARK: - Dock hand-off
@@ -840,5 +945,52 @@ final class ShellContentHostViewController: NSViewController, BrowserThemeContex
     func evict(_ contentView: NSView) {
         contentView.removeFromSuperview()
         contentView.isHidden = false
+    }
+}
+
+extension ShellSplitViewController: LibraryHost {
+    func showLibrary(_ pane: LibraryPaneView, width: CGFloat, pushesPage: Bool, animated: Bool) {
+        floatingSidebarHost.finishSidebarHandOffImmediately()
+        settleTransition()
+        let newWidth = effectiveLibraryWidth(width)
+        var start = librarySlide.position
+        if let library, library.pane === pane, let shown = start {
+            start?.paneOffset = shown.paneOffset + newWidth - effectiveLibraryWidth(library.width)
+        } else {
+            start = nil
+        }
+        let movesPage = pushesPage || librarySlide.movesPage
+        pane.paintsBackdrop = true
+        library = LibraryState(pane: pane, width: width, pushedPageInset: pushesPage ? pageEdgeWithoutLibrary : nil)
+        splitView.libraryPane = pane
+        floatingSidebarHost.setLibraryOpen(true)
+        slideLibrary(from: start ?? .init(pageEdge: pageEdgeWithoutLibrary, paneOffset: newWidth, tabsOpacity: 1),
+                     overTabs: true, movesPage: movesPage, animated: animated)
+    }
+
+    func setLibraryWidth(_ width: CGFloat, pushesPage: Bool, animated: Bool) {
+        guard let library, !library.isClosing, library.width != width else { return }
+        landLibrarySlide()
+        let oldWidth = effectiveLibraryWidth(library.width)
+        let newWidth = effectiveLibraryWidth(width)
+        self.library?.width = width
+        self.library?.pushedPageInset = pushesPage ? library.pushedPageInset ?? oldWidth : nil
+        // Library stays put and the page uncovers or covers it.
+        let offset = max(0, newWidth - oldWidth)
+        slideLibrary(from: .init(pageEdge: oldWidth, paneOffset: offset, contentOffset: offset),
+                     overTabs: false, movesPage: pushesPage || library.pushedPageInset != nil, timing: .resize, animated: animated && newWidth != oldWidth)
+    }
+
+    func hideLibrary(animated: Bool) {
+        guard let library else { return }
+        guard !library.isClosing else {
+            if !animated { landLibrarySlide() }
+            return
+        }
+        let start = librarySlide.position ?? .init(pageEdge: effectiveLibraryWidth(library.width), paneOffset: 0)
+        let movesPage = library.pushedPageInset != nil || librarySlide.movesPage
+        self.library?.isClosing = true
+        self.library?.pushedPageInset = nil
+        slideLibrary(from: start, overTabs: true, movesPage: movesPage, animated: animated)
     }
 }

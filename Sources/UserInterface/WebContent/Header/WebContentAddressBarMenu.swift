@@ -202,6 +202,18 @@ final class WebContentAddressBarMenuPresenter {
             menu.addItem(item)
         }
 
+        MainActor.assumeIsolated {
+            guard let site = adaptiveDarkModeSite(browserState: browserState, urlString: rawURLString) else { return }
+            let item = addMenuItem(
+                title: adaptiveDarkModeTitle,
+                image: AdaptiveDarkModePageState.icon(isDark: AdaptiveDarkModePreference.isEnabled(forSite: site))
+            )
+            if #available(macOS 14.4, *) {
+                item.subtitle = adaptiveDarkModeState(site: site)
+            }
+            item.submenu = makeAdaptiveDarkModeMenu(site: site)
+        }
+
         menu.addItem(.separator())
 
         let alwaysShowURLPath = PhiPreferences.GeneralSettings.alwaysShowURLPath.loadValue()
@@ -287,9 +299,95 @@ final class WebContentAddressBarMenuPresenter {
         }
 
         addItem(title: SiteMemoryMenuActions.collectionTitle, state: actions.collectionState,
-                isEnabled: actions.collectionEnabled != nil, action: .toggleCollection)
+                isEnabled: actions.canToggleCollection, action: .toggleCollection)
         addItem(title: SiteMemoryMenuActions.removalTitle, isEnabled: actions.canRemoveMemories,
                 action: .removeMemories)
+        menu.addItem(.separator())
+        addItem(title: SiteMemoryMenuActions.profileCollectionTitle,
+                state: actions.profileCollectionDisabledState,
+                isEnabled: actions.profileCollectionEnabled != nil, action: .toggleProfileCollection)
+        return menu
+    }
+
+    static var adaptiveDarkModeTitle: String {
+        NSLocalizedString("browser.addressBarMenu.adaptiveDarkMode.title", value: "Adaptive Tint", comment: "Address bar menu - Item whose submenu sets Adaptive Tint, the feature that darkens websites without a dark appearance while Phi is dark")
+    }
+
+    /// The site the Adaptive Tint item covers, or nil where it has no
+    /// item: pages are only darkened while Phi is dark, and a choice made in a
+    /// private window would persist beyond it.
+    @MainActor
+    static func adaptiveDarkModeSite(browserState: BrowserState?, urlString: String) -> String? {
+        guard let browserState, !browserState.isIncognito,
+              NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua else {
+            return nil
+        }
+        return AdaptiveDarkModePreference.site(forURL: urlString)
+    }
+
+    private static var adaptiveDarkModeOnTitle: String {
+        NSLocalizedString("browser.addressBarMenu.adaptiveDarkMode.on", value: "On", comment: "Address bar menu - Adaptive Tint submenu item that turns the feature on for every website, also shown as the state below the item's title")
+    }
+
+    private static var adaptiveDarkModeOffTitle: String {
+        NSLocalizedString("browser.addressBarMenu.adaptiveDarkMode.off", value: "Off", comment: "Address bar menu - Adaptive Tint submenu item that turns the feature off for every website, also shown as the state below the item's title")
+    }
+
+    /// The Adaptive Tint state of `site`, shown below the item's title.
+    @MainActor
+    static func adaptiveDarkModeState(site: String) -> String {
+        let isEnabled = AdaptiveDarkModePreference.isEnabled
+        return switch (isEnabled, AdaptiveDarkModePreference.siteChoices[site] ?? isEnabled) {
+        case (true, true): adaptiveDarkModeOnTitle
+        case (false, false): adaptiveDarkModeOffTitle
+        case (true, false): NSLocalizedString("browser.addressBarMenu.adaptiveDarkMode.offForSite", value: "Off for This Website", comment: "Address bar menu - State below the Adaptive Tint item when the feature is on but turned off for the current website")
+        case (false, true): NSLocalizedString("browser.addressBarMenu.adaptiveDarkMode.onForSite", value: "On for This Website", comment: "Address bar menu - State below the Adaptive Tint item when the feature is off but turned on for the current website")
+        }
+    }
+
+    /// The Adaptive Tint submenu for `site`. `onAction` runs after
+    /// any choice.
+    @MainActor
+    static func makeAdaptiveDarkModeMenu(site: String, onAction: (() -> Void)? = nil) -> NSMenu {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        let isEnabled = AdaptiveDarkModePreference.isEnabled
+
+        func addItem(_ title: String, state: NSControl.StateValue, action: @escaping () -> Void) {
+            let item = NSMenuItem(title: title, action: #selector(MenuActionTarget.performAction(_:)), keyEquivalent: "")
+            item.state = state
+            let target = MenuActionTarget {
+                action()
+                MainActor.assumeIsolated { AdaptiveDarkModePrompt.markHandled() }
+                onAction?()
+            }
+            item.representedObject = target
+            item.target = target
+            menu.addItem(item)
+        }
+
+        addItem(adaptiveDarkModeOnTitle, state: isEnabled ? .on : .off) {
+            AdaptiveDarkModePreference.isEnabled = true
+        }
+        addItem(adaptiveDarkModeOffTitle, state: isEnabled ? .off : .on) {
+            AdaptiveDarkModePreference.isEnabled = false
+        }
+
+        // On/Off is the setting for websites without their own; with it on,
+        // the site can be left out. Unchecking drops the site's own choice.
+        guard isEnabled else { return menu }
+        menu.addItem(.separator())
+        let isTurnedOff = AdaptiveDarkModePreference.siteChoices[site] == false
+        addItem(
+            NSLocalizedString("browser.addressBarMenu.adaptiveDarkMode.turnOffForSite", value: "Turn Off for This Website", comment: "Address bar menu - Adaptive Tint submenu checkmark item that keeps the current website out of dark mode while the feature is on"),
+            state: isTurnedOff ? .on : .off
+        ) {
+            if isTurnedOff {
+                AdaptiveDarkModePreference.removeChoice(forSite: site)
+            } else {
+                AdaptiveDarkModePreference.setEnabled(false, forSite: site)
+            }
+        }
         return menu
     }
 

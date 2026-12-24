@@ -800,6 +800,15 @@ final class PhiAlertPresenter {
         sourceWindow.beginSheet(alertWindow) { [self] response in
             completeDismissal(response)
         }
+        hideSystemSheetBackdrop(of: alertWindow)
+    }
+
+    /// AppKit puts its own material behind a sheet's content, with a smaller corner radius than the alert's,
+    /// so it would show around the alert's corners.
+    private func hideSystemSheetBackdrop(of sheet: NSWindow) {
+        sheet.contentView?.superview?.subviews
+            .filter { $0 is NSVisualEffectView }
+            .forEach { $0.isHidden = true }
     }
 
     private func presentStandalone<Content: View>(content: Content) {

@@ -5,23 +5,6 @@
 
 import AppKit
 import Combine
-import SwiftUI
-
-/// Each card owns its views, while all edits use the same store as Sidebar.
-struct LibrarySpaceManagementView: NSViewControllerRepresentable {
-    let contents: LibrarySpaceContents
-    @Environment(\.phiTheme) private var theme
-    @Environment(\.phiAppearance) private var appearance
-
-    func makeNSViewController(context: Context) -> LibrarySpaceManagementController {
-        LibrarySpaceManagementController(contents: contents, theme: theme, appearance: appearance)
-    }
-
-    func updateNSViewController(_ controller: LibrarySpaceManagementController, context: Context) {
-        controller.themeSource.setTheme(theme)
-        controller.themeSource.setUserAppearanceChoice(appearance.isDark ? .dark : .light)
-    }
-}
 
 struct LibrarySpaceItemDrag: Codable {
     static let type = NSPasteboard.PasteboardType("com.phibrowser.library.space-items")
@@ -73,10 +56,11 @@ private final class LibraryBookmarkOutline: SideBarOutlineView {
     }
 }
 
+/// A card's pins and bookmarks. Each card owns its views, while all edits use the same store as Sidebar.
 final class LibrarySpaceManagementController: NSViewController,
     NSCollectionViewDataSource, NSCollectionViewDelegate,
     NSOutlineViewDataSource, NSOutlineViewDelegate, BookmarkCellViewDelegate {
-    private let contents: LibrarySpaceContents
+    let contents: LibrarySpaceContents
     let themeSource: BrowserThemeContext
     private let pins = ReorderingCollectionView()
     private let pinDropIndicator = CALayer()
@@ -86,8 +70,12 @@ final class LibrarySpaceManagementController: NSViewController,
     private var pinHeight: NSLayoutConstraint!
     private var bookmarkTopSpacing: NSLayoutConstraint!
     private var isDraggingItems = false
+    /// Keeps the drag's source should its card go away during the drag.
+    private static var draggingSource: LibrarySpaceManagementController?
     private var subscriptions = Set<AnyCancellable>()
     private var displayedPins: [LibrarySpaceContents.Item] = []
+    /// The live state the pin cells were last configured with.
+    private var configuredLiveState: ObjectIdentifier?
     private var snapshot: DiffableOutlineSnapshot<AnyHashable>?
     private var roots: [Bookmark] { contents.bookmarkManager.rootFolder.children }
     private var expandedIDs = Set<String>()
@@ -105,7 +93,7 @@ final class LibrarySpaceManagementController: NSViewController,
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     override func loadView() {
-        view = NSView()
+        view = LibrarySpaceSurface()
         view.subtreeThemeSource = themeSource
         pins.collectionViewLayout = pinLayout
         pins.backgroundColors = [.clear]
@@ -216,7 +204,8 @@ final class LibrarySpaceManagementController: NSViewController,
 
     override func viewDidAppear() {
         super.viewDidAppear()
-        pins.reloadData()
+        // Cells laid out before the view had a window could not find the Space's live tabs.
+        if liveState.map(ObjectIdentifier.init) != configuredLiveState { pins.reloadData() }
         for row in 0..<outline.numberOfRows {
             guard let cell = outline.view(atColumn: 0, row: row, makeIfNecessary: false) as? BookmarkCellView else { continue }
             cell.browserState = liveState
@@ -271,6 +260,8 @@ final class LibrarySpaceManagementController: NSViewController,
     }
     func collectionView(_ collectionView: NSCollectionView, itemForRepresentedObjectAt indexPath: IndexPath) -> NSCollectionViewItem {
         let item = displayedPins[indexPath.item]
+        let liveState = self.liveState
+        configuredLiveState = liveState.map(ObjectIdentifier.init)
         if let right = item.secondaryPin {
             let left = liveState?.pinnedTabs.first { $0.guidInLocalDB == item.id } ?? item.pin
             let right = liveState?.pinnedTabs.first { $0.guidInLocalDB == item.secondaryID } ?? right
@@ -380,18 +371,22 @@ final class LibrarySpaceManagementController: NSViewController,
     }
     func collectionView(_ collectionView: NSCollectionView, draggingSession session: NSDraggingSession,
                         willBeginAt screenPoint: NSPoint, forItemsAt indexPaths: Set<IndexPath>) {
+        Self.draggingSource = self
         NotificationCenter.default.post(name: LibrarySpaceItemDrag.didBegin, object: session.draggingPasteboard)
     }
     func collectionView(_ collectionView: NSCollectionView, draggingSession session: NSDraggingSession,
                         endedAt screenPoint: NSPoint, dragOperation operation: NSDragOperation) {
+        Self.draggingSource = nil
         NotificationCenter.default.post(name: LibrarySpaceItemDrag.didEnd, object: nil)
     }
     func outlineView(_ outlineView: NSOutlineView, draggingSession session: NSDraggingSession,
                      willBeginAt screenPoint: NSPoint, forItems draggedItems: [Any]) {
+        Self.draggingSource = self
         NotificationCenter.default.post(name: LibrarySpaceItemDrag.didBegin, object: session.draggingPasteboard)
     }
     func outlineView(_ outlineView: NSOutlineView, draggingSession session: NSDraggingSession,
                      endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+        Self.draggingSource = nil
         NotificationCenter.default.post(name: LibrarySpaceItemDrag.didEnd, object: nil)
     }
     func collectionView(_ collectionView: NSCollectionView, validateDrop draggingInfo: NSDraggingInfo,
@@ -717,7 +712,15 @@ final class LibrarySpaceManagementController: NSViewController,
             AppController.shared.confirmSpaceDeletion(space)
         }
         deleteItem.isEnabled = SpaceManager.shared.canDeleteSpace(spaceId: space.spaceId)
-        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.maxY), in: sender)
+        // Deferred past the SwiftUI button's action dispatch: Set Profile and
+        // Delete Space run a synchronous Phi alert from inside the menu, and
+        // SwiftUI holds back the alert's own button actions until the action
+        // that opened it returns, which would leave the alert unanswerable
+        // (FYDE-782, same as PHI-2455).
+        DispatchQueue.main.async { [weak sender] in
+            guard let sender, sender.window != nil else { return }
+            menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.maxY), in: sender)
+        }
     }
     private func addCreateActions(to menu: NSMenu, parent: Bookmark?) {
         addAction(NSLocalizedString("library.spaces.newPin", value: "New Pinned Tab…", comment: "Library Space menu - create pinned tab"), to: menu) { [weak self] in self?.editPin(nil) }
@@ -910,7 +913,7 @@ final class LibrarySpaceManagementController: NSViewController,
         }
     }
     @objc private func toggleClickedFolder() {
-        let modifiers = outline.consumeMouseDownModifierFlags() ?? NSApp.currentEvent?.modifierFlags ?? []
+        let modifiers = outline.consumeMouseDownEvent()?.modifierFlags ?? NSApp.currentEvent?.modifierFlags ?? []
         guard modifiers.intersection([.command, .shift, .option, .control]).isEmpty,
               outline.editedRow == -1,
               outline.clickedRow >= 0,

@@ -361,7 +361,9 @@ final class SearchTabsContainerViewController: NSViewController {
             pressure: 0
         ) else { return }
 
-        window.sendEvent(mouseDown)
-        window.sendEvent(mouseUp)
+        // Posted rather than sent to the window: `NSApp.currentEvent` must be this
+        // click, and press-tracking controls pull the release from the queue.
+        NSApp.postEvent(mouseDown, atStart: false)
+        NSApp.postEvent(mouseUp, atStart: false)
     }
 }

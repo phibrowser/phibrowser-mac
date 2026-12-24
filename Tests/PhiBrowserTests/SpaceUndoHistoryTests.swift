@@ -8,9 +8,10 @@ import XCTest
 @MainActor
 final class TestUndoWindow: SpaceUndoWindow {
     let undoHistory = WindowUndoHistory()
-    private let states: [BrowserState]
+    var states: [BrowserState]
     var shownSpaceId: String?
     var switchSucceeds = true
+    var confirmDeletion: (Space) -> Bool = { _ in false }
     private(set) var switches: [String] = []
 
     init(_ states: [BrowserState]) {
@@ -32,6 +33,10 @@ final class TestUndoWindow: SpaceUndoWindow {
 
     func spaceExists(_ spaceId: String) -> Bool {
         browserState(forSpace: spaceId) != nil
+    }
+
+    func confirmSpaceDeletion(_ space: Space) async -> Bool {
+        confirmDeletion(space)
     }
 
     func show(spaceId: String) async -> Bool {
@@ -131,6 +136,24 @@ final class SpaceUndoHistoryTests: XCTestCase {
         XCTAssertEqual(a.log, ["undo@a"])
         XCTAssertEqual(b.log, [])
         XCTAssertTrue(second.undoHistory.top(redo: false)?.command === b)
+    }
+
+    func testOnlyTheNewTabPageHoldingTheKeyboardCanDeferUndo() {
+        let page = NSView()
+        let webView = NSView()
+        page.addSubview(webView)
+        let wrapper = BookmarkLayoutTestWebContentWrapper(urlString: "chrome://newtab/")
+        wrapper.nativeView = page
+        let newTab = Tab(guid: 1, url: "chrome://newtab/", isActive: true, index: 0, webContentView: wrapper)
+        let websiteWrapper = BookmarkLayoutTestWebContentWrapper(urlString: "https://example.com/")
+        websiteWrapper.nativeView = page
+        let website = Tab(guid: 2, url: "https://example.com/", isActive: true, index: 0, webContentView: websiteWrapper)
+
+        XCTAssertTrue(SpaceUndoCenter.isNewTabPage(newTab, holding: webView))
+        XCTAssertFalse(SpaceUndoCenter.isNewTabPage(newTab, holding: NSView()))
+        XCTAssertFalse(SpaceUndoCenter.isNewTabPage(newTab, holding: nil))
+        XCTAssertFalse(SpaceUndoCenter.isNewTabPage(website, holding: webView))
+        XCTAssertFalse(SpaceUndoCenter.isNewTabPage(nil, holding: webView))
     }
 
     func testUndoThenRedoMovesTheEntryBetweenStacks() async {

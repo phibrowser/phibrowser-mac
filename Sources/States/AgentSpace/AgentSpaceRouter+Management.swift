@@ -550,6 +550,20 @@ extension AgentSpaceRouter {
         }
     }
 
+    /// Converts an existing profile between agent-only and user ownership.
+    static func handleProfilesMark(context: ExtensionMessageContext, agentOnly: Bool) -> String? {
+        guard let obj = json(context.payload),
+              let profileId = obj["profileId"] as? String, !profileId.isEmpty else {
+            return invalid()
+        }
+        return MainActor.assumeIsolated {
+            if let error = ProfileManager.shared.setProfileAgentOnly(profileId, agentOnly: agentOnly) {
+                return failure(error)
+            }
+            return encode(["ok": true, "profileId": profileId, "agentOnly": agentOnly])
+        }
+    }
+
     /// `agentSpace.profiles.delete` — async: deletes an AGENT-ONLY profile
     /// (the dedicated agent profile, or one made with `agentOnly: true`) and
     /// everything in it, so agents can clean up the isolated profiles they

@@ -13,6 +13,8 @@ final class ScreenshotEditorModel {
     private(set) var previewSelection: Set<UUID> = []
     private(set) var marquee: CGRect?
     private(set) var cropRect: CGRect?
+    /// Where the current source sits in the original capture; nil while uncropped.
+    private(set) var crop: CGRect?
     var canCrop: Bool { tool == .crop && cropRect != nil && !isInteracting }
     private(set) var revision = 0
     private(set) var generation = 0
@@ -61,6 +63,7 @@ final class ScreenshotEditorModel {
 
     private struct State {
         var source: CGImage
+        var crop: CGRect?
         var annotations: [ScreenshotAnnotation]
         var selectedIDs: Set<UUID>
     }
@@ -75,10 +78,17 @@ final class ScreenshotEditorModel {
         var flags: NSEvent.ModifierFlags
         var previousCropRect: CGRect?
     }
-    private var state: State { State(source: source, annotations: annotations, selectedIDs: selectedIDs) }
+    private var state: State { State(source: source, crop: crop, annotations: annotations, selectedIDs: selectedIDs) }
 
-    init(canvas: CGImage) {
-        source = canvas
+    /// `canvas` is the original capture; a saved document reapplies its crop and annotations.
+    init(canvas: CGImage, crop: CGRect? = nil, annotations: [ScreenshotAnnotation] = []) {
+        if let crop, let cropped = canvas.cropping(to: crop) {
+            source = cropped
+            self.crop = crop
+        } else {
+            source = canvas
+        }
+        self.annotations = annotations
         brushSize = CGFloat(canvas.width) / 1000 * 2.5
         undoManager.groupsByEvent = false
         undoManager.levelsOfUndo = 100
@@ -99,7 +109,7 @@ final class ScreenshotEditorModel {
     private func restore(_ value: State, action: String) {
         let inverse = state
         if source !== value.source { hasUserZoomed = false }
-        source = value.source; annotations = value.annotations; selectedIDs = value.selectedIDs
+        source = value.source; crop = value.crop; annotations = value.annotations; selectedIDs = value.selectedIDs
         cropRect = nil
         undoManager.registerUndo(withTarget: self) { target in target.restore(inverse, action: action) }
         undoManager.setActionName(action)
@@ -336,6 +346,7 @@ final class ScreenshotEditorModel {
                 return bounds.insetBy(dx: -padding, dy: -padding).intersects(rect)
             }.map { $0.translated(by: CGPoint(x: -rect.minX, y: -rect.minY)) }
             source = cropped
+            crop = rect.offsetBy(dx: crop?.minX ?? 0, dy: crop?.minY ?? 0)
         }
         cropRect = nil; selectedIDs.removeAll(); tool = .select; hasUserZoomed = false
         register(before, action: NSLocalizedString("browser.screenshot.crop", value: "Crop", comment: "Screenshot editor - Crop the image to the selected rectangular region"))
@@ -408,6 +419,23 @@ final class ScreenshotEditorModel {
     func undo() { prepareForCommand?(); cancelInteraction(); cropRect = nil; if tool != .freehand { tool = .select }; undoManager.undo(); changed() }
     func redo() { prepareForCommand?(); cancelInteraction(); cropRect = nil; if tool != .freehand { tool = .select }; undoManager.redo(); changed() }
     func setZoomExact(_ value: Double) { if value.isFinite { zoom = max(0.02, min(32, value)) } }
+    /// Keep the whole artwork in the viewport until the user picks a zoom.
+    ///
+    /// Never magnifies past 100% — "fit" on a small sketch should not blow it
+    /// up — and stands down the moment the user chooses a zoom themselves.
+    @discardableResult
+    func fitZoom(in viewport: CGSize) -> Bool {
+        guard !hasUserZoomed else { return false }
+        // A viewport this small is a layout pass in progress, not a window.
+        guard viewport.width > 120, viewport.height > 120 else { return false }
+        let scale = min(viewport.width / Double(width), viewport.height / Double(height))
+        // A hair under, so rounding never leaves a one-pixel overflow that
+        // brings a scroller back.
+        let fit = min(1, scale * 0.998)
+        guard abs(fit - zoom) > 0.002 else { return false }
+        setZoomExact(fit)
+        return true
+    }
     func zoomBy(_ factor: Double) { prepareForCommand?(); cancelInteraction(); hasUserZoomed = true; setZoomExact(zoom * factor) }
     func fit() {
         prepareForCommand?(); cancelInteraction(); hasUserZoomed = false

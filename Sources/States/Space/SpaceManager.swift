@@ -4712,12 +4712,25 @@ final class SpaceManager: ObservableObject {
     static func closeDiscardedWindow(windowId: Int64, recordsNothing: Bool,
                                      bridge: PhiChromiumBridgeProtocol?) -> Bool {
         guard let bridge else { return false }
-        if recordsNothing,
-           bridge.responds(to: #selector(PhiChromiumBridgeProtocol.markWindowRecordsNothing(onClose:))) {
-            bridge.markWindowRecordsNothing(onClose: windowId)
+        if recordsNothing {
+            markWindowRecordsNothingOnClose(windowId: windowId, bridge: bridge)
         }
         bridge.executeCommand(Int32(CommandWrapper.IDC_CLOSE_WINDOW.rawValue), windowId: windowId)
         return true
+    }
+
+    /// Marks a window whose Space is gone (deleted, or moved to another
+    /// profile) so that Chromium keeps no record of its close: nothing goes
+    /// on the recently-closed list, and the session file drops the window
+    /// instead of holding it as a closed window group. Without the mark the
+    /// next cold start would still load the window's profile for a window
+    /// no Space can show. Call before the window closes; a framework that
+    /// predates the mark records the close as before.
+    static func markWindowRecordsNothingOnClose(windowId: Int64, bridge: PhiChromiumBridgeProtocol?) {
+        guard let bridge,
+              bridge.responds(to: #selector(PhiChromiumBridgeProtocol.markWindowRecordsNothing(onClose:)))
+        else { return }
+        bridge.markWindowRecordsNothing(onClose: windowId)
     }
 
     /// Before a window-driven close of a whole Window cascades, tells
@@ -6808,14 +6821,20 @@ final class SpaceManager: ObservableObject {
         boundAccount?.localStorage.updateSpace(spaceId: spaceId, iconName: iconName)
     }
 
-    func deleteSpace(spaceId: String, expectedStoreIdentifier: UUID? = nil, recordingUndo: Bool = true) {
+    /// Reports whether the persisted Space was deleted, including refusals before the cascade.
+    func deleteSpace(spaceId: String, expectedStoreIdentifier: UUID? = nil, recordingUndo: Bool = true,
+                     completion: ((Bool) -> Void)? = nil) {
         guard acceptsStoreAction(from: expectedStoreIdentifier),
-              !pendingDeletionSpaceIds.contains(spaceId) else { return }
+              !pendingDeletionSpaceIds.contains(spaceId) else {
+            completion?(false)
+            return
+        }
         // Incognito Spaces have no store rows to delete — "delete" for them
         // is closing the Space. No UI offers delete for them; this redirect
         // is a safety net for stray callers.
         if Self.isIncognitoSpaceId(spaceId) {
             MainActor.assumeIsolated { closeIncognitoSpace(spaceId: spaceId) }
+            completion?(false)
             return
         }
         // The last user Space can't be deleted — retreat targets, new-window
@@ -6827,6 +6846,7 @@ final class SpaceManager: ObservableObject {
         if remainingUserSpaces.isEmpty,
            userSpaces.contains(where: { $0.spaceId == spaceId }) {
             AppLogWarn("[SpaceManager] refusing to delete the last Space")
+            completion?(false)
             return
         }
         // An import currently writing into this Space must finish first, or its
@@ -6848,25 +6868,35 @@ final class SpaceManager: ObservableObject {
                     response: .alertFirstButtonReturn
                 )
             )
-            _ = MainActor.assumeIsolated { NSApp.runPhiAlert(configuration) }
+            MainActor.assumeIsolated {
+                if let window = NSApp.keyWindow {
+                    window.presentPhiAlert(configuration)
+                } else {
+                    _ = NSApp.runPhiAlert(configuration)
+                }
+            }
+            completion?(false)
             return
         }
         let deletionStoreIdentifier = storeIdentifier
         let undoSnapshot = recordingUndo ? MainActor.assumeIsolated { snapshot(ofSpace: spaceId) } : nil
         pendingDeletionSpaceIds.insert(spaceId)
-        closeSpaceWindows(spaceId: spaceId) { [weak self] succeeded in
-            guard let self, self.storeIdentifier == deletionStoreIdentifier else { return }
-            guard succeeded, self.acceptsStoreAction(from: deletionStoreIdentifier) else {
-                self.pendingDeletionSpaceIds.remove(spaceId)
+        closeSpaceWindows(spaceId: spaceId, recordsNothing: true) { [weak self] succeeded in
+            guard let self, self.storeIdentifier == deletionStoreIdentifier else {
+                completion?(false)
                 return
             }
-            self.finishDeletingSpace(spaceId: spaceId, undoSnapshot: undoSnapshot)
+            guard succeeded, self.acceptsStoreAction(from: deletionStoreIdentifier) else {
+                self.pendingDeletionSpaceIds.remove(spaceId)
+                completion?(false)
+                return
+            }
+            self.finishDeletingSpace(spaceId: spaceId, undoSnapshot: undoSnapshot, completion: completion)
         }
     }
 
     /// Called only after every slot has finished presenting its replacement.
-    /// `completion` (the pairing reset's awaitable entry only) reports whether the cascade
-    /// committed; it is called exactly once on every path.
+    /// `completion` reports whether the cascade committed exactly once on every path.
     private func finishDeletingSpace(spaceId: String, undoSnapshot: SpaceSnapshot? = nil,
                                      completion: ((Bool) -> Void)? = nil) {
         discardClaimedSpaceContent(spaceId: spaceId)
@@ -7058,6 +7088,7 @@ final class SpaceManager: ObservableObject {
             // the timeout abandoned the operation, the late close leaves the Space's windows alone.
             closeSpaceWindows(spaceId: spaceId, animated: false,
                               retreatTargetSpaceId: LocalStore.defaultSpaceId,
+                              recordsNothing: true,
                               proceed: { once.beginCommit() }) { [weak self] succeeded in
                 guard let self, self.storeIdentifier == deletionStoreIdentifier else {
                     once.resume(.refusedStoreMismatch)
@@ -7164,7 +7195,7 @@ final class SpaceManager: ObservableObject {
                 replacedSlots.append(slot)
             } else {
                 slot.evictWindow(for: spaceId)
-                slot.closeRetiredWindow(controller)
+                slot.closeRetiredWindow(controller, recordsNothing: true)
             }
         }
         return await waitForPairingReset(timeout: timeout) { [weak self] in
@@ -7225,7 +7256,12 @@ final class SpaceManager: ObservableObject {
     /// `proceed` (the pairing reset) is asked once every retreat has settled and before any window
     /// is evicted or closed; false leaves every window of the Space as it is and completes with
     /// false.
+    /// `recordsNothing` (the Space is being deleted) marks each window before
+    /// it closes, so Chromium keeps no record of it; see
+    /// `markWindowRecordsNothingOnClose`. A Space that stays, as after an agent
+    /// task or a remote hide that may be undone, closes its windows unmarked.
     func closeSpaceWindows(spaceId: String, animated: Bool = true, retreatTargetSpaceId: String? = nil,
+                           recordsNothing: Bool = false,
                            proceed: (() -> Bool)? = nil,
                            completion: ((Bool) -> Void)? = nil) {
         let closingSlots = slots
@@ -7257,7 +7293,7 @@ final class SpaceManager: ObservableObject {
             // Keep all windows alive until all retreats have settled.
             for slot in self.slots {
                 if let controller = slot.evictWindow(for: spaceId) {
-                    slot.closeRetiredWindow(controller)
+                    slot.closeRetiredWindow(controller, recordsNothing: recordsNothing)
                 }
             }
             completion?(true)
@@ -7531,7 +7567,9 @@ final class SpaceManager: ObservableObject {
                 // Evict before closing so the asynchronous teardown's late
                 // unregister can't run the visible-close side effects.
                 slot.evictWindow(for: spaceId)
-                controller.closeChromiumWindow()
+                // The window belongs to the old profile, which no longer
+                // hosts this Space: its tabs reopen on the new one.
+                slot.closeRetiredWindow(controller, recordsNothing: true)
             }
             if slot.activeSpaceId == spaceId {
                 // As `closeSpaceWindows`: close once the retreat's slide has
@@ -9687,14 +9725,11 @@ final class SpaceWindowSlot: ObservableObject {
         }
     }
 
-    /// Set while a window-driven slot close is cascading its windows shut,
-    /// one per runloop turn, via `cascadeCloseRemainingWindows`. While set,
-    /// each window's `unregisterWindow` just drops it from the map instead of
-    /// re-running the hand-off/cascade logic, so the controlled sequence owns
-    /// the order and timing. Serializing is what makes the teardown reliable:
-    /// closing several windows of one native tab group in a single
-    /// synchronous loop let AppKit's tab-bar selection promotion drop a
-    /// programmatic `close()`, stranding a background Space with live tabs.
+    /// Set while a window-driven slot close is in flight, from the moment
+    /// `cascadeCloseRemainingWindows` asks the pages until the last window is
+    /// gone or the user stays on one. While set, each window's
+    /// `unregisterWindow` just drops it from the map instead of re-running the
+    /// hand-off/cascade logic.
     private var isCascadingSlotClose = false
 
     /// Hosted mode: the presented session that closed mid-cascade. Its tree
@@ -9868,6 +9903,13 @@ final class SpaceWindowSlot: ObservableObject {
     /// window-created callback, where closing a Browser re-entrantly is
     /// unsafe. See `respawnWindow(forSpaceId:)`.
     private var pendingCloseOnReplacementBySpaceId: [String: SpaceSessionWindowController] = [:]
+
+    /// Windows in `pendingCloseOnReplacementBySpaceId` queued by a respawn,
+    /// whose Space now lives on another profile: marked to record nothing
+    /// when they close, not while queued, so a tab the user closes in the old
+    /// window meanwhile still goes on the recently-closed list. A duplicate
+    /// queued by `registerWindow` is not in here: its Space stays.
+    private var respawnRetiredWindowIds: Set<Int> = []
 
     /// How long after a suppressed spurious key the fallout guard above stays
     /// armed. Observed fallout lands within ~100ms; the margin covers busy
@@ -10676,23 +10718,6 @@ final class SpaceWindowSlot: ObservableObject {
         shellClose.log("early hide: no member waits on the user, remaining=\(windowsBySpaceId.count) unloading=\(unloading)")
     }
 
-    /// The members answer their beforeunload round trips on their own time,
-    /// with nothing reported back, so the close asks again at this interval.
-    /// Past the duration only an unanswered prompt is left, and each member
-    /// that unregisters asks once more.
-    private static let earlyHideCheckInterval: TimeInterval = 0.015
-    private static let earlyHideCheckDuration: TimeInterval = 3
-
-    private func scheduleEarlyHideCheck(for closeId: String, until deadline: TimeInterval) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.earlyHideCheckInterval) { [weak self] in
-            guard let self, self.shellCloseTrace?.id == closeId,
-                  !self.hidShellAheadOfTeardown,
-                  ProcessInfo.processInfo.systemUptime < deadline else { return }
-            self.hideShellIfCloseIsCommitted()
-            self.scheduleEarlyHideCheck(for: closeId, until: deadline)
-        }
-    }
-
     /// Closes the shell for good. Called when the slot leaves the registry;
     /// without a shell only the observers and dormant sessions are dropped.
     func closeShellIfPresent(hidingFirstFor shellClose: ShellCloseTrace? = nil) {
@@ -10772,6 +10797,10 @@ final class SpaceWindowSlot: ObservableObject {
         if let replaced = pendingCloseOnReplacementBySpaceId.removeValue(forKey: spaceId),
            replaced !== controller {
             AppLogInfo("[SpaceWindowSlot] registerHostedSession(\(spaceId)): closing replaced window \(replaced.windowId)")
+            if respawnRetiredWindowIds.remove(replaced.windowId) != nil {
+                SpaceManager.markWindowRecordsNothingOnClose(
+                    windowId: Int64(replaced.windowId), bridge: ChromiumLauncher.sharedInstance().bridge)
+            }
             DispatchQueue.main.async {
                 replaced.closeChromiumWindow()
             }
@@ -11588,7 +11617,6 @@ final class SpaceWindowSlot: ObservableObject {
             AppLogInfo("[SpaceWindowSlot] window-driven close of \(spaceId); cascading \(windowsBySpaceId.count) sibling(s) via Chromium")
             isCascadingSlotClose = true
             cascadeCloseRemainingWindows()
-            scheduleCascadeVetoRecovery()
         }
         if windowsBySpaceId.isEmpty, !presentsDormantSession {
             closeReopenLoadingWindow()
@@ -11702,11 +11730,6 @@ final class SpaceWindowSlot: ObservableObject {
         hidShellAheadOfTeardown = false
         memberCountAtLastVetoPoll = nil
         cascadeCloseRemainingWindows()
-        hideShellIfCloseIsCommitted()
-        scheduleEarlyHideCheck(
-            for: trace.id,
-            until: ProcessInfo.processInfo.systemUptime + Self.earlyHideCheckDuration)
-        scheduleCascadeVetoRecovery()
         return false
     }
 
@@ -11770,6 +11793,9 @@ final class SpaceWindowSlot: ObservableObject {
             }
             return
         }
+        if !isFullScreen {
+            restoredFullScreenOwesKey = false
+        }
         if isFullScreen, !self.isFullScreen {
             windowedFrameBeforeFullscreen = shell?.window.frame
         }
@@ -11828,9 +11854,18 @@ final class SpaceWindowSlot: ObservableObject {
         reconcileFullScreenWithWindowState()
         fullscreenRequestSession?.completeShellFullscreenTransition()
         fullscreenRequestSession = nil
+        if restoredFullScreenOwesKey {
+            restoredFullScreenOwesKey = false
+            // One turn later, so an exit held for this settle goes first and
+            // the state is read once AppKit is done with the transition.
+            DispatchQueue.main.async { [weak self] in
+                self?.takeKeyForRestoredFullScreen()
+            }
+        }
     }
 
     func shellFullScreenDidFail() {
+        restoredFullScreenOwesKey = false
         fullscreenTargetDisplayId = nil
         deferredShellFullscreen = nil
         shellFullScreenDidSettle()
@@ -11860,10 +11895,11 @@ final class SpaceWindowSlot: ObservableObject {
     private var windowedFrameBeforeFullscreen: NSRect?
     /// Stand in for AppKit in tests, which cannot put the shell's style mask
     /// in fullscreen outside a real transition: `toggleShellFullScreen` (a
-    /// presented session's request, an owner's release) calls the closure
-    /// instead of the shell window, and `shellIsOrWillBeFullScreen` reads
-    /// the flag in place of the mask. The settle's replay of a deferred enter
-    /// and a display move still toggle the window directly.
+    /// presented session's request, an owner's release, a restored slot's
+    /// re-entry) calls the closure instead of the shell window, and
+    /// `shellIsOrWillBeFullScreen` reads the flag in place of the mask. The
+    /// settle's replay of a deferred enter and a display move still toggle
+    /// the window directly.
     var toggleShellFullScreenForTesting: (() -> Void)?
     var shellIsFullScreenForTesting: Bool?
 
@@ -13311,9 +13347,60 @@ final class SpaceWindowSlot: ObservableObject {
         // the fullscreen transition begins; re-check the state at fire time.
         DispatchQueue.main.async { [weak self, weak activeWindow] in
             defer { self?.fullScreenReentryInFlight = false }
-            guard let activeWindow,
+            guard let self, let activeWindow,
                   !activeWindow.styleMask.contains(.fullScreen) else { return }
-            activeWindow.toggleFullScreen(nil)
+            self.restoredFullScreenOwesKey = true
+            self.toggleShellFullScreen()
+        }
+    }
+
+    /// The re-entry issued by `applyPendingRestoreFullScreen` has yet to
+    /// settle. AppKit brings the shell's fullscreen Space on screen without
+    /// making the shell key, while Chromium activates the last active window
+    /// when its replay ends, so key can stay on a shell in a Space the user no
+    /// longer sees: shortcuts and menu commands then act on that one.
+    private var restoredFullScreenOwesKey = false
+
+    /// Where key and the shell are once a restored fullscreen has settled.
+    struct RestoredFullScreenKeyState {
+        var isAppActive: Bool
+        var hasModalWindow: Bool
+        /// The shell is in the Space its display shows.
+        var isOnActiveSpace: Bool
+        /// The shell or one of its child windows is key.
+        var groupOwnsKey: Bool
+        /// Nil when the app has no key window.
+        var keyWindowIsOnActiveSpace: Bool?
+
+        /// Only a shell the user is looking at takes key, and only from a
+        /// window they are not: one still in view (Settings, a shell on
+        /// another display) keeps it.
+        var takesKey: Bool {
+            isAppActive && !hasModalWindow && isOnActiveSpace && !groupOwnsKey
+                && keyWindowIsOnActiveSpace != true
+        }
+    }
+
+    /// Stand in for the window server in tests, which cannot put a shell in a
+    /// fullscreen Space of its own.
+    var restoredFullScreenKeyStateForTesting: RestoredFullScreenKeyState?
+    var takeKeyForRestoredFullScreenForTesting: (() -> Void)?
+
+    private func takeKeyForRestoredFullScreen() {
+        guard let shell, shellFullScreenTransitionTarget == nil,
+              fullscreenTargetDisplayId == nil, shellIsOrWillBeFullScreen else { return }
+        let state = restoredFullScreenKeyStateForTesting ?? RestoredFullScreenKeyState(
+            isAppActive: NSApp.isActive,
+            hasModalWindow: NSApp.modalWindow != nil,
+            isOnActiveSpace: shell.window.isOnActiveSpace,
+            groupOwnsKey: shell.window.groupOwnsKey,
+            keyWindowIsOnActiveSpace: NSApp.keyWindow?.isOnActiveSpace)
+        AppLogInfo("[SpaceWindowSlot] restored fullscreen settled: takesKey=\(state.takesKey) \(state)")
+        guard state.takesKey else { return }
+        if let takeKeyForRestoredFullScreenForTesting {
+            takeKeyForRestoredFullScreenForTesting()
+        } else {
+            shell.window.makeKeyAndOrderFront(nil)
         }
     }
 
@@ -13559,11 +13646,8 @@ final class SpaceWindowSlot: ObservableObject {
     ///   `pendingTabDrivenCloseDeadlines`).
     /// - Otherwise (user closed the window itself, OR every other
     ///   Space is also empty): tear down every remaining Space via
-    ///   `cascadeCloseRemainingWindows`, which calls `NSWindow.close()` one
-    ///   window per runloop turn so the entire user-perceived window goes away
-    ///   as a unit. Serializing matters — closing all of one native tab
-    ///   group's windows in a single synchronous loop let AppKit drop a
-    ///   programmatic close and strand a background Space with live tabs. If
+    ///   `cascadeCloseRemainingWindows`, which closes them through Chromium so
+    ///   the entire user-perceived window goes away as a unit. If
     ///   this leaves SpaceManager with no slots at all, the slot is simply
     ///   dropped and the app keeps running with no windows (closing a window
     ///   never quits the app; only Cmd+Q / the Quit menu item terminate).
@@ -13576,11 +13660,6 @@ final class SpaceWindowSlot: ObservableObject {
     /// Background closes that should NOT cascade (deleteSpace / changeProfile /
     /// respawnWindow) evict the controller first, so they early-return on the
     /// identity guard below and never reach this branch.
-    ///
-    /// `NSWindow.close()` (not `performClose:`) is used for the cascade
-    /// because the user has already decided to close the window; a
-    /// sibling Space's delegate (e.g. an unload prompt) shouldn't be
-    /// allowed to veto.
     func unregisterWindow(_ controller: SpaceSessionWindowController, for spaceId: String) {
         // Identity check, not just a key lookup: `changeProfile` evicts a
         // window from the registry before closing it, and by the time the
@@ -13693,66 +13772,56 @@ final class SpaceWindowSlot: ObservableObject {
     }
 
     /// Drives a window-driven slot teardown: closes every window still
-    /// registered to this slot through Chromium (`chrome::ExecuteCommand` →
-    /// `BrowserWindow::Close`), the same path the user's own window close
-    /// takes.
+    /// registered to this slot through Chromium, all of them or none.
+    /// Chromium asks every Space's pages through `beforeunload` before it
+    /// closes the first window, so staying on one page keeps the whole Window.
     ///
     /// AppKit's `NSWindow.close()` dropped the teardown of hidden,
-    /// tab-grouped browser windows unpredictably — with several Spaces in a
-    /// slot, some survived with live tabs — because closing several windows of
-    /// one native tab group races AppKit's tab-bar selection promotion, even
-    /// when serialized one per runloop turn. Routing each close through
-    /// Chromium tears each Browser down deterministically and independently of
-    /// the AppKit tab group. Each teardown later re-enters `unregisterWindow`,
-    /// which (under `isCascadingSlotClose`) just drops that window from the
-    /// map; the last drop clears the flag and removes the slot.
-    ///
-    /// Trade-off vs. the old AppKit path: `IDC_CLOSE_WINDOW` honors
-    /// `beforeunload`, so a background Space with an unsaved-changes prompt can
-    /// surface a dialog — the same behavior the visible window already has.
+    /// tab-grouped browser windows unpredictably; Chromium tears each Browser
+    /// down deterministically. Each teardown later re-enters
+    /// `unregisterWindow`, which (under `isCascadingSlotClose`) just drops
+    /// that window from the map; the last drop clears the flag and removes
+    /// the slot.
     private func cascadeCloseRemainingWindows() {
-        let bridge = ChromiumLauncher.sharedInstance().bridge
-        // Snapshot: each close re-enters `unregisterWindow` (which mutates the
-        // map). Stale windowIds resolve to no browser and no-op in the bridge.
-        for controller in Array(windowsBySpaceId.values) {
-            bridge?.executeCommand(
-                Int32(CommandWrapper.IDC_CLOSE_WINDOW.rawValue),
-                windowId: Int64(controller.windowId))
+        // The Space on screen is asked first.
+        let members = windowsBySpaceId.values.sorted {
+            ($0 === visibleController ? 0 : 1, $0.windowId) < ($1 === visibleController ? 0 : 1, $1.windowId)
+        }
+        ChromiumLauncher.sharedInstance().bridge?.closeWindowGroup(
+            members.map { NSNumber(value: $0.windowId) }
+        ) { [weak self] closing in
+            guard let self, self.isCascadingSlotClose, !self.windowsBySpaceId.isEmpty else { return }
+            if closing {
+                self.hideShellIfCloseIsCommitted()
+                self.scheduleCascadeVetoRecovery()
+            } else if self.manager?.isTerminating == true {
+                // The quit closes these windows itself, or a page calls it off.
+                self.scheduleCascadeVetoRecovery()
+            } else {
+                self.recoverFromVetoedCascade()
+            }
         }
     }
 
-    /// Poll interval for a window-driven cascade's veto check. Each
-    /// `IDC_CLOSE_WINDOW` roundtrip (Chromium close → browser teardown →
-    /// `windowWillClose` → `unregisterWindow`) is well under 100ms, so a
-    /// genuine cascade — even of several siblings — empties the slot far
-    /// inside one interval; the value matches the `tabDrivenCloseTTL` sizing
-    /// of that roundtrip. A deadline alone proves nothing about the windows
-    /// still standing, though: a `beforeunload` prompt stays up for as long
-    /// as the user cares to read it, so each deadline polls their close
-    /// state through the bridge instead of assuming a veto (see
-    /// `scheduleCascadeVetoRecovery`).
+    /// Poll interval for a cascade that is closing. A Chromium close
+    /// roundtrip (close → browser teardown → `windowWillClose` →
+    /// `unregisterWindow`) is well under 100ms, so a genuine cascade empties
+    /// the slot far inside one interval.
     private static let cascadeVetoRecoveryDelay: TimeInterval = 2.0
 
-    /// Recovers a slot whose window-driven teardown was vetoed. The cascade
-    /// issues `IDC_CLOSE_WINDOW` for every remaining Space window; each honors
-    /// `beforeunload`, so a background Space with an unsaved-changes prompt the
-    /// user cancels never re-enters `unregisterWindow`. That drop is the ONLY
-    /// thing that clears `isCascadingSlotClose`, so a veto leaves the flag stuck
-    /// for the slot's life: `handleWindowDidBecomeKey` early-returns (the
-    /// surviving window is never adopted as visible), `keySlot` goes stale, and
-    /// with `visibleController` nil the slot vanishes from
-    /// `currentSpaceWindowMap` — its Spaces become unroutable and drop out of
-    /// the "Open Link In Space" menu. If the cascade hasn't emptied the slot by
-    /// the deadline, poll every survivor's close state over the bridge: only
-    /// when all of them report `.notAttempting` (alive with the beforeunload
-    /// flag cleared — the user kept that window) is the cascade vetoed and a
-    /// survivor re-adopted. Any `.attemptingClose` (prompt up, or unwinding
-    /// after "leave") or `.gone` (mid-teardown; it drops from the map on its
-    /// own) re-arms the timer — with no cap, because the only unbounded state
-    /// is a prompt nobody has answered yet, and a recovery fired mid-gesture
-    /// is exactly the false veto this poll exists to prevent: it reports the
-    /// group close settled while siblings are still deciding, committing the
-    /// already-closed windows as plain closes.
+    /// Watches a cascade whose every page agreed to close until the slot is
+    /// empty. A page can still stop its own window from here: one that took a
+    /// `beforeunload` handler only after it was asked prompts again. That
+    /// window never re-enters `unregisterWindow`, and that drop is the only
+    /// other thing that clears `isCascadingSlotClose`, so the flag would stay
+    /// stuck for the slot's life and its Spaces become unroutable.
+    ///
+    /// Each deadline polls the close state of the windows still standing. The
+    /// cascade is vetoed only when all of them report `.notAttempting` (the
+    /// user kept them). Any `.attemptingClose` (a prompt is up) or `.gone`
+    /// (mid-teardown) re-arms the timer, with no cap: a recovery fired while
+    /// a prompt is unanswered would report the group close settled and commit
+    /// the already-closed windows as plain closes.
     private func scheduleCascadeVetoRecovery() {
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.cascadeVetoRecoveryDelay) { [weak self] in
             guard let self, self.isCascadingSlotClose,
@@ -13851,10 +13920,10 @@ final class SpaceWindowSlot: ObservableObject {
     /// cascade, without touching the persisted state that
     /// `handleWindowDidBecomeKey`'s cascade guard protects.
     ///
-    /// That guard drops mid-cascade key changes as teardown churn — but
-    /// `IDC_CLOSE_WINDOW` honors `beforeunload`, so a background Space's prompt
-    /// keeps its window on screen for as long as the user takes to answer, while
-    /// `activeSpaceId` stays frozen on the Space whose window already closed
+    /// That guard drops mid-cascade key changes as teardown churn — but the
+    /// cascade honors `beforeunload`, so a background Space's prompt keeps its
+    /// window on screen for as long as the user takes to answer, while
+    /// `activeSpaceId` stays frozen on the Space presented before
     /// (measured: 6.3s of wrong icon, since `recoverFromVetoedCascade` unfreezes
     /// it only after the answer).
     ///
@@ -14011,12 +14080,15 @@ final class SpaceWindowSlot: ObservableObject {
             // the queued tab replay runs on the next manual activation.
             AppLogInfo("[SpaceWindowSlot] respawnWindow(\(spaceId)): fallback — active=\(activeSpaceId ?? "nil"), window \(windowsBySpaceId[spaceId] == nil ? "absent" : "present")")
             if let leftover = evictWindow(for: spaceId) {
-                leftover.closeChromiumWindow()
+                closeRetiredWindow(leftover, recordsNothing: true)
             }
             return
         }
         AppLogInfo("[SpaceWindowSlot] respawnWindow(\(spaceId)): replacing window \(old.windowId) in place")
         evictWindow(for: spaceId, removeSlotIfEmpty: false)
+        // Every respawn re-binds the Space to another profile, so the old
+        // window's profile no longer hosts it: it is marked when it closes.
+        respawnRetiredWindowIds.insert(old.windowId)
         pendingCloseOnReplacementBySpaceId[spaceId] = old
         activate(spaceId: spaceId, animated: animated)
     }
@@ -14034,7 +14106,7 @@ final class SpaceWindowSlot: ObservableObject {
     func closePendingReplacement(for spaceId: String) {
         guard let old = pendingCloseOnReplacementBySpaceId.removeValue(forKey: spaceId) else { return }
         AppLogInfo("[SpaceWindowSlot] closePendingReplacement(\(spaceId)): closing window \(old.windowId); slot is on \(activeSpaceId ?? "nil")")
-        closeRetiredWindow(old)
+        closeRetiredWindow(old, recordsNothing: respawnRetiredWindowIds.remove(old.windowId) != nil)
     }
 
     /// First Space in STRIP order (`manager.spaces`) that has a live
@@ -14218,8 +14290,8 @@ final class SpaceWindowSlot: ObservableObject {
     /// slot otherwise has no remembered width until the shell lays out.
     fileprivate func snapshotSidebarWidth() -> CGFloat? {
         if let split = shell?.split,
-           split.sidebarWidth > 0 || split.isSidebarCollapsed {
-            lastKnownSidebarWidth = split.sidebarWidth
+           split.userSidebarWidth > 0 || split.isSidebarCollapsed {
+            lastKnownSidebarWidth = split.userSidebarWidth
         }
         return lastKnownSidebarWidth
     }
@@ -14269,7 +14341,14 @@ final class SpaceWindowSlot: ObservableObject {
     /// hidden sibling, whose key event would then be adopted as an external
     /// switch and yank the user onto a Space they never chose (observed when
     /// a completed agent task's window closed while the user was watching it).
-    func closeRetiredWindow(_ controller: SpaceSessionWindowController) {
+    ///
+    /// `recordsNothing` is for a window whose Space is gone (deleted, or moved
+    /// to another profile); see `SpaceManager.markWindowRecordsNothingOnClose`.
+    func closeRetiredWindow(_ controller: SpaceSessionWindowController, recordsNothing: Bool = false) {
+        if recordsNothing {
+            SpaceManager.markWindowRecordsNothingOnClose(
+                windowId: Int64(controller.windowId), bridge: ChromiumLauncher.sharedInstance().bridge)
+        }
         controller.closeChromiumWindow()
     }
 
@@ -14418,7 +14497,7 @@ final class SpaceWindowSlot: ObservableObject {
         _ = snapshotSidebarWidth()
         visibleSidebarWidthObserver = split.sidebarWidthPublisher
             .dropFirst()
-            .sink { [weak self, weak split] width in
+            .sink { [weak self, weak split] _ in
                 guard let self, let split,
                       self.shell?.split === split,
                       // The two refusals the frame path makes, for the same
@@ -14427,6 +14506,8 @@ final class SpaceWindowSlot: ObservableObject {
                       // Space-switch slide can produce transient layout.
                       !self.isCascadingSlotClose,
                       !self.isAnimatingWindowSlide,
+                      // Library's widening is not the user's width.
+                      case let width = split.userSidebarWidth,
                       // Same "is this zero real" test as the snapshot read.
                       width > 0 || split.isSidebarCollapsed,
                       self.lastKnownSidebarWidth != width else { return }

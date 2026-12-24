@@ -673,6 +673,180 @@ final class ShellSplitCharacterizationTests: XCTestCase {
         XCTAssertNil(slide(on: shell.split.contentHost.view), message, file: file, line: line)
     }
 
+    // MARK: - Library
+
+    private func makeLibraryPane() -> LibraryPaneView {
+        LibraryPaneView(content: NSView(), themeSource: ThemeManager.shared)
+    }
+
+    /// Library has a width of its own, which neither follows the column's nor changes or stores it.
+    func testLibraryTakesTheColumnsPlaceAtItsOwnWidth() {
+        for side in SidebarPosition.allCases {
+            startOver(on: side)
+            let shell = makeShell(width: 1200)
+            shell.split.setSidebarGeometry(width: 420, collapsed: false)
+            let pane = makeLibraryPane()
+
+            shell.split.showLibrary(pane, width: 360, animated: false)
+            for width: CGFloat in [360, 640] {
+                shell.split.setLibraryWidth(width, animated: false)
+                shell.layout()
+                XCTAssertEqual(pane.frame.width, width)
+                XCTAssertEqual(pane.frame.minX, side == .left ? 0 : 1200 - width)
+                XCTAssertEqual(shell.page.width, 1200 - width, accuracy: 0.5)
+                XCTAssertEqual(shell.split.sidebarWidth, width)
+                XCTAssertEqual(shell.split.userSidebarWidth, 420)
+                XCTAssertTrue(shell.split.sidebarHost.view.isHidden)
+                XCTAssertTrue(shell.split.splitView.divider.isHidden, "Library's width is not dragged")
+            }
+            shell.split.setLibraryWidth(2000, animated: false)
+            shell.layout()
+            XCTAssertEqual(pane.frame.width, 1160, "The page keeps its minimum")
+            shell.resize(toWidth: 700)
+            XCTAssertEqual(pane.frame.width, 660)
+            XCTAssertEqual(shell.page.width, 40, accuracy: 0.5)
+            shell.resize(toWidth: 1200)
+
+            shell.split.hideLibrary(animated: false)
+            XCTAssertNil(pane.superview)
+            assertExpanded(shell, width: 420, on: side)
+            spin(0.4)
+            XCTAssertEqual(storedWidth(on: side), 420)
+        }
+    }
+
+    /// A pushed page keeps the width it had and moves out of the window.
+    func testLibraryPushesThePageOutOfTheWindow() throws {
+        try XCTSkipIf(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+        for side in SidebarPosition.allCases {
+            startOver(on: side)
+            let shell = makeShell(width: 1200, onScreen: true)
+            shell.split.setSidebarGeometry(width: 300, collapsed: false)
+            shell.layout()
+            let pane = makeLibraryPane()
+            let outward: CGFloat = side == .left ? -1 : 1
+            func assertPage(beside edge: CGFloat, width: CGFloat, line: UInt = #line) {
+                shell.layout()
+                XCTAssertEqual(shell.page.width, width, accuracy: 0.5, line: line)
+                XCTAssertEqual(side == .left ? shell.page.minX : 1200 - shell.page.maxX, edge, accuracy: 0.5, line: line)
+            }
+            func start(of view: NSView) throws -> CGFloat {
+                offset(try XCTUnwrap(view.layer?.animation(forKey: "library.slide") as? CASpringAnimation).fromValue)
+            }
+            func pageStart() throws -> CGFloat { try start(of: shell.split.contentHost.view) }
+
+            shell.split.showLibrary(pane, width: 2000, pushesPage: true, animated: true)
+            XCTAssertEqual(try pageStart(), outward * 860)
+            assertPage(beside: 1160, width: 900)
+            let backdrop = try XCTUnwrap(shell.split.splitView.movingPageBackdrop)
+            XCTAssertTrue(shell.split.splitView.subviews.first === backdrop, "It shows only where the page has left")
+            XCTAssertEqual(backdrop.frame, shell.split.splitView.bounds)
+            spin(LibrarySlide.Timing.slide.duration + 0.15)
+            XCTAssertNil(backdrop.superview)
+            XCTAssertNil(shell.split.contentHost.view.layer?.animation(forKey: "library.slide"))
+            assertPage(beside: 1160, width: 900)
+
+            shell.split.setLibraryWidth(360, animated: true)
+            XCTAssertEqual(try pageStart(), -outward * 800)
+            XCTAssertEqual(try start(of: pane), 0, "Library stays put as it narrows")
+            XCTAssertEqual(try start(of: pane.content), 0)
+            assertPage(beside: 360, width: 840)
+            spin(LibrarySlide.Timing.resize.duration + 0.15)
+            shell.split.setLibraryWidth(2000, pushesPage: true, animated: true)
+            XCTAssertEqual(try pageStart(), outward * 800)
+            XCTAssertEqual(try start(of: pane), outward * 800)
+            XCTAssertEqual(try start(of: pane.content), -outward * 800, "Library stays put as it widens")
+            assertPage(beside: 1160, width: 840)
+            spin(LibrarySlide.Timing.resize.duration + 0.15)
+
+            shell.split.hideLibrary(animated: true)
+            XCTAssertEqual(try pageStart(), -outward * 860)
+            assertPage(beside: 300, width: 900)
+            spin(LibrarySlide.Timing.slide.duration + 0.15)
+            XCTAssertNil(pane.superview)
+            assertExpanded(shell, width: 300, on: side)
+        }
+    }
+
+    /// Toggling the sidebar with Library open changes only what Library leaves behind.
+    func testLibraryOverACollapsedColumn() {
+        let shell = makeShell()
+        shell.split.setSidebarGeometry(width: 300, collapsed: false)
+        shell.split.setSidebarCollapsed(true, animated: false)
+        let pane = makeLibraryPane()
+        shell.split.showLibrary(pane, width: 360, animated: false)
+        XCTAssertEqual(shell.page.width, 640, accuracy: 0.5)
+        XCTAssertTrue(shell.split.isSidebarCollapsed)
+        XCTAssertFalse(shell.split.floatingSidebarHost.shouldEnableFloatingSidebar())
+
+        shell.split.setSidebarCollapsed(false, animated: true)
+        XCTAssertFalse(shell.split.isSidebarCollapsed)
+        XCTAssertEqual(shell.page.width, 640, accuracy: 0.5)
+        shell.split.hideLibrary(animated: false)
+        assertExpanded(shell, width: 300, on: .left)
+
+        shell.split.showLibrary(pane, width: 360, animated: false)
+        shell.split.setSidebarCollapsed(true, animated: true)
+        shell.split.hideLibrary(animated: false)
+        assertCollapsed(shell)
+    }
+
+    /// Library slides over frames that stay put, with the card's edge beside it, and turns around where it is.
+    func testLibrarySlidesInAndOutWithThePagesEdge() throws {
+        try XCTSkipIf(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+        func motion(_ layer: CALayer?) throws -> (from: CGFloat, to: CGFloat) {
+            let animation = try XCTUnwrap(layer?.animation(forKey: "library.slide") as? CASpringAnimation)
+            return (offset(animation.fromValue), offset(animation.toValue))
+        }
+        for side in SidebarPosition.allCases {
+            startOver(on: side)
+            let shell = makeShell(onScreen: true)
+            shell.split.setSidebarGeometry(width: 300, collapsed: false)
+            shell.layout()
+            let page = NSView(frame: NSRect(x: 0, y: 0, width: 1000, height: Self.height))
+            page.wantsLayer = true
+            shell.split.contentHost.view.addSubview(page)
+            let card = NSRect(x: 0, y: 8, width: 992, height: Self.height - 8)
+            shell.split.splitView.pageCard = {
+                ShellSplitView.SlidingPageCard(view: page, frame: card, cornerRadius: 10, margin: 8)
+            }
+            let outward: CGFloat = side == .left ? -1 : 1
+            func edge(_ inset: CGFloat) -> CGFloat { side == .left ? inset : 1000 - inset }
+            let pane = makeLibraryPane()
+
+            shell.split.showLibrary(pane, width: 360, animated: true)
+            XCTAssertEqual(try motion(pane.layer).from, outward * 360)
+            XCTAssertEqual(try motion(pane.layer).to, 0)
+            XCTAssertEqual(try motion(page.layer?.mask).from, edge(300))
+            XCTAssertEqual(try motion(page.layer?.mask).to, edge(360))
+            XCTAssertEqual(shell.page.width, 1000, accuracy: 0.5)
+            XCTAssertFalse(shell.split.sidebarHost.view.isHidden)
+
+            spin(0.08)
+            shell.split.hideLibrary(animated: true)
+            let turned = try motion(pane.layer)
+            XCTAssertGreaterThan(abs(turned.from), 0)
+            XCTAssertLessThan(abs(turned.from), 360, "It turns around where it is")
+            XCTAssertEqual(turned.to, outward * 360)
+            spin(LibrarySlide.Timing.slide.duration + 0.15)
+            XCTAssertNil(pane.superview)
+            XCTAssertNil(page.layer?.mask)
+            assertExpanded(shell, width: 300, on: side)
+
+            shell.split.showLibrary(pane, width: 360, animated: false)
+            shell.split.setLibraryWidth(640, animated: true)
+            XCTAssertEqual(try motion(page.layer?.mask).from, edge(360))
+            XCTAssertEqual(try motion(page.layer?.mask).to, edge(640))
+            XCTAssertEqual(try motion(pane.layer).from, outward * 280)
+            XCTAssertEqual(try motion(pane.content.layer).from, -outward * 280, "Library stays put")
+            XCTAssertTrue(shell.split.sidebarHost.view.isHidden)
+            shell.resize(toWidth: 1100)
+            XCTAssertNil(page.layer?.mask, "A resize lands the slide")
+            XCTAssertEqual(shell.page.width, 460, accuracy: 0.5)
+            shell.split.hideLibrary(animated: false)
+        }
+    }
+
     /// A toggle is a layer animation over frames that do not move with it:
     /// the column shown at its place and the page area's far side where it
     /// was for the whole flight, then the end state and no animation.
@@ -1110,8 +1284,8 @@ final class ShellSplitCharacterizationTests: XCTestCase {
             XCTAssertEqual(abs(offset(collapse.toValue)), minWidth, accuracy: 0.5)
 
             try send(.leftMouseDragged, at: 97)
-            assertExpanded(shell, width: minWidth, on: side)
-            XCTAssertNil(slide(on: column), "reversing the drag cancels the slide")
+            waitForToggleAnimation()
+            assertExpanded(shell, width: minWidth, on: side, "reversing the drag slides the column back")
             try send(.leftMouseDragged, at: 270)
             assertExpanded(shell, width: 270, on: side)
 
@@ -1120,6 +1294,10 @@ final class ShellSplitCharacterizationTests: XCTestCase {
             assertCollapsed(shell)
             XCTAssertFalse(divider.isHidden, "the gesture still owns the divider")
             try send(.leftMouseDragged, at: 260)
+            let reopen = try XCTUnwrap(slide(on: column), "dragging back out slides the column in")
+            XCTAssertEqual(reopen.duration, SidebarToggleAnimation.dragCollapseDuration, accuracy: 0.001)
+            XCTAssertEqual(reopen.timingFunction, SidebarToggleAnimation.timingFunction)
+            waitForToggleAnimation()
             assertExpanded(shell, width: 260, on: side)
             try send(.leftMouseUp, at: 260)
             XCTAssertEqual(shell.split.lastExpandedSidebarWidth, 260, accuracy: 0.5)
@@ -1147,6 +1325,15 @@ final class ShellSplitCharacterizationTests: XCTestCase {
         assertNoSlides(in: shell)
         shell.split.setSidebarCollapsed(false, animated: false)
         assertExpanded(shell, width: 300, on: .left)
+    }
+
+    func testDividerReopenHonorsReduceMotion() {
+        let shell = makeShell(onScreen: true)
+        shell.split.floatingSidebarHost.prefersReducedMotion = { true }
+        shell.split.setSidebarGeometry(width: 300, collapsed: false)
+        XCTAssertTrue(dragDivider(of: shell, on: .left, through: [96, 250]))
+        assertNoSlides(in: shell)
+        assertExpanded(shell, width: 250, on: .left)
     }
 
     func testACollapsedColumnHasNoDividerToDrag() {

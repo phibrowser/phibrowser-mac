@@ -89,75 +89,57 @@ final class TabAudioStateTests: XCTestCase {
         XCTAssertFalse(tab.isBeingSharedRemotely)
     }
 
-    func testSessionMuteRemainsVisibleAfterAudibilityExpires() {
+    func testTabMuteRemainsVisibleAfterAudibilityExpires() {
         let wrapper = PageColorTestWebContentWrapper(urlString: "https://media.example")
         wrapper.isCurrentlyAudible = true
         let tab = makeTab(wrapper)
         var states: [Bool] = []
         let observation = tab.audioMutePublisher.sink { states.append($0) }
-        wrapper.isMediaSessionMuted = true
+        wrapper.isAudioMuted = true
         wrapper.isCurrentlyAudible = false
         XCTAssertFalse(tab.isCurrentlyAudible)
-        XCTAssertFalse(tab.isAudioMuted)
-        XCTAssertTrue(tab.isMediaSessionMuted)
         XCTAssertTrue(tab.isMuted)
         XCTAssertEqual(states, [false, true])
-        wrapper.isMediaSessionMuted = false
+        wrapper.isAudioMuted = false
         XCTAssertFalse(tab.isMuted)
         XCTAssertEqual(states, [false, true, false])
         withExtendedLifetime(observation) {}
     }
 
-    func testEitherMuteSourceKeepsTheMutedIndicator() {
-        let wrapper = PageColorTestWebContentWrapper(urlString: "https://media.example")
-        wrapper.isAudioMuted = true
-        wrapper.isMediaSessionMuted = true
-        let tab = makeTab(wrapper)
-        wrapper.isAudioMuted = false
-        XCTAssertTrue(tab.isMuted)
-        wrapper.isAudioMuted = true
-        wrapper.isMediaSessionMuted = false
-        XCTAssertTrue(tab.isMuted)
-        wrapper.isAudioMuted = false
-        XCTAssertFalse(tab.isMuted)
-    }
-
-    func testReplacementAndRemovalClearSessionStateAndRejectOldUpdates() {
+    func testReplacementAndRemovalClearMuteStateAndRejectOldUpdates() {
         let old = PageColorTestWebContentWrapper(urlString: "https://old.example")
-        old.isMediaSessionMuted = true
+        old.isAudioMuted = true
         let tab = makeTab(old)
         let replacement = PageColorTestWebContentWrapper(urlString: "https://new.example")
         tab.setWebContentsWrapper(wrapper: replacement)
         XCTAssertFalse(tab.isMuted)
-        old.isMediaSessionMuted = false
-        old.isMediaSessionMuted = true
+        old.isAudioMuted = false
+        old.isAudioMuted = true
         XCTAssertFalse(tab.isMuted)
-        replacement.isMediaSessionMuted = true
+        replacement.isAudioMuted = true
         XCTAssertTrue(tab.isMuted)
         tab.setWebContentsWrapper(wrapper: nil)
         XCTAssertFalse(tab.isMuted)
+        replacement.isAudioMuted = false
         replacement.isAudioMuted = true
         XCTAssertFalse(tab.isMuted)
     }
 
     func testClickUsesNativeToggleWithoutOptimisticStateChanges() {
         let wrapper = PageColorTestWebContentWrapper(urlString: "https://media.example")
-        wrapper.isMediaSessionMuted = true
         let tab = makeTab(wrapper)
         tab.toggleAudioMuted()
         XCTAssertEqual(wrapper.toggleAudioMutedCallCount, 1)
         XCTAssertTrue(wrapper.audioMuteRequests.isEmpty)
-        XCTAssertTrue(tab.isMuted)
-        wrapper.isMediaSessionMuted = false
         XCTAssertFalse(tab.isMuted)
+        wrapper.isAudioMuted = true
+        XCTAssertTrue(tab.isMuted)
     }
 
     func testLegacyFrameworkKeepsTabMuteBehavior() {
         let wrapper = PageColorTestWebContentWrapper(urlString: "https://media.example")
-        wrapper.supportsSessionMute = false
-        wrapper.isMediaSessionMuted = true
+        wrapper.supportsToggleAudioMuted = false
         let tab = makeTab(wrapper)
-        XCTAssertFalse(tab.isMediaSessionMuted)
         tab.toggleAudioMuted()
         XCTAssertEqual(wrapper.audioMuteRequests, [true])
         wrapper.isAudioMuted = true
@@ -315,7 +297,6 @@ final class PageColorTestWebContentWrapper: NSObject, WebContentWrapper {
     @objc dynamic var securityInfo: [String: Any]?
     @objc dynamic var isCurrentlyAudible = false
     @objc dynamic var isAudioMuted = false
-    @objc dynamic var isMediaSessionMuted = false
     @objc dynamic var isCapturingAudio = false
     @objc dynamic var isCapturingVideo = false
     @objc dynamic var isCapturingWindow = false
@@ -327,7 +308,7 @@ final class PageColorTestWebContentWrapper: NSObject, WebContentWrapper {
     @objc dynamic var isDiscarded = false
     @objc dynamic var isUnloaded = false
     @objc dynamic var isDistillable = false
-    var supportsSessionMute = true
+    var supportsToggleAudioMuted = true
     var toggleAudioMutedCallCount = 0
     var audioMuteRequests: [Bool] = []
     var supportsPageColor = true
@@ -350,9 +331,7 @@ final class PageColorTestWebContentWrapper: NSObject, WebContentWrapper {
     override func responds(to selector: Selector!) -> Bool {
         if selector == NSSelectorFromString("pageColor"), !supportsPageColor { return false }
         if selector == NSSelectorFromString("setPhiKeepLoaded:"), !supportsKeepLoaded { return false }
-        if !supportsSessionMute,
-           selector == NSSelectorFromString("isMediaSessionMuted")
-            || selector == NSSelectorFromString("toggleAudioMuted") { return false }
+        if !supportsToggleAudioMuted, selector == NSSelectorFromString("toggleAudioMuted") { return false }
         return super.responds(to: selector)
     }
 
@@ -362,6 +341,14 @@ final class PageColorTestWebContentWrapper: NSObject, WebContentWrapper {
         super.addObserver(observer, forKeyPath: keyPath, options: options, context: context)
     }
     @objc dynamic var devToolsTargetId: String? = nil
+
+    func checkPageLacksDarkAppearance(completion: @escaping (Bool) -> Void) {
+        completion(false)
+    }
+
+    func checkPageIsDarkened(completion: @escaping (Bool) -> Void) {
+        completion(false)
+    }
 
     func requestAccessibilityTreeSnapshot(
         withMinimumPages minimumPages: Int,

@@ -62,6 +62,9 @@ class SidebarBottomBarState: ObservableObject {
     /// Whether the AI memory button is hidden (mirrors the global Phi AI toggle).
     @Published var isMemoryHidden: Bool = false
 
+    /// Whether the archive button is hidden: Incognito cannot show History.
+    @Published var isArchiveHidden: Bool = false
+
     /// Whether the downloads popover is visible.
     @Published var isDownloadPopoverShown: Bool = false
 
@@ -76,7 +79,25 @@ class SidebarBottomBarState: ObservableObject {
     @Published var previewOrder: [SidebarBottomBarItem]?
 
     /// Button frames in the bar's coordinate space, for hit testing drags.
-    var itemFrames: [SidebarBottomBarItem: CGRect] = [:]
+    var itemFrames: [SidebarBottomBarItem: CGRect] = [:] {
+        didSet {
+            if itemFrames != oldValue { onItemFramesChange?() }
+        }
+    }
+
+    var onItemFramesChange: (() -> Void)?
+
+    func arrangeTipAnchor(in visibleBounds: CGRect) -> CGRect? {
+        for item in SidebarBottomBarItem.allCases where item != .spacer && item != draggedItem {
+            guard let frame = itemFrames[item] else { continue }
+            let visibleFrame = frame.intersection(visibleBounds)
+            if !visibleFrame.isEmpty { return visibleFrame }
+        }
+        return nil
+    }
+
+    /// Only a mounted Library button receives the capture. Never replay it on a later reveal.
+    let libraryCaptures = PassthroughSubject<CGImage?, Never>()
 }
 
 /// SwiftUI implementation of the sidebar bottom bar.
@@ -91,9 +112,15 @@ struct SidebarBottomBarSwiftUI: View {
     let onCardEntryTap: () -> Void
     let onMemoryTap: () -> Void
     let onDownloadTap: () -> Void
+    let onLibraryTap: (NSView) -> Void
+    let onArchiveTap: () -> Void
 
     @AppStorage(PhiPreferences.GeneralSettings.sidebarBottomBarShowsProfile.rawValue)
     private var showsProfile = PhiPreferences.GeneralSettings.sidebarBottomBarShowsProfile.defaultValue
+    @AppStorage(PhiPreferences.GeneralSettings.sidebarBottomBarShowsLibrary.rawValue)
+    private var showsLibrary = PhiPreferences.GeneralSettings.sidebarBottomBarShowsLibrary.defaultValue
+    @AppStorage(PhiPreferences.GeneralSettings.sidebarBottomBarShowsArchive.rawValue)
+    private var showsArchive = PhiPreferences.GeneralSettings.sidebarBottomBarShowsArchive.defaultValue
     @AppStorage(PhiPreferences.GeneralSettings.sidebarBottomBarShowsDownloads.rawValue)
     private var showsDownloads = PhiPreferences.GeneralSettings.sidebarBottomBarShowsDownloads.defaultValue
     @AppStorage(PhiPreferences.GeneralSettings.sidebarBottomBarShowsMemory.rawValue)
@@ -122,57 +149,63 @@ struct SidebarBottomBarSwiftUI: View {
         showsMemory && !state.isMemoryHidden
     }
 
-    /// Shown 24 pt icons other than Feedback.
-    private var iconCountWithoutFeedback: Int {
-        (showsProfile ? 1 : 0) + (showsDownloads ? 1 : 0)
-            + (isMemoryVisible ? 1 : 0) + (showCardEntry ? 1 : 0)
-    }
-
-    private var widthWithFeedback: CGFloat {
-        let iconCount = iconCountWithoutFeedback + 1
-        let chatCount = state.isChatHidden ? 0 : 1
-        // Include both gaps around the zero-length spacer.
-        return CGFloat(iconCount) * 24 + CGFloat(iconCount + chatCount) * 4
-            + (state.isChatHidden ? 0 : ChatButton.preferredContentWidth)
-            + 2 * WebContentConstant.edgesSpacing
-    }
-
     private func regularLayout(availableWidth: CGFloat) -> some View {
-        let showsFeedbackButton = showsFeedback && !state.isFeedbackHidden
-            && availableWidth >= widthWithFeedback
-        let iconCount = iconCountWithoutFeedback + (showsFeedbackButton ? 1 : 0)
-        let gapCount = max(1, iconCount + (state.isChatHidden ? 0 : 1))
-        let controlsWidth = CGFloat(iconCount) * 24
-            + (state.isChatHidden ? 0 : ChatButton.preferredContentWidth)
-        // Hide Feedback first, then compress only the gaps if the remaining row cannot fit.
-        let spacing = min(4, max(0, (availableWidth - controlsWidth
-            - 2 * WebContentConstant.edgesSpacing) / CGFloat(gapCount)))
         let order = state.previewOrder ?? SidebarBottomBarItem.order(from: storedOrder)
-        let items = order.filter { isShown($0, showsFeedbackButton: showsFeedbackButton) }
+        var items = order.filter(isShown)
+        let width = availableWidth - 2 * WebContentConstant.edgesSpacing
+        let chatWidth = state.isChatHidden ? 0 : ChatButton.preferredContentWidth
+        // The spacer always occupies one slot, even when its width reaches zero.
+        var iconsWidth = CGFloat(items.count - 1 - (state.isChatHidden ? 0 : 1)) * 24
+        if let feedback = items.firstIndex(of: .feedback),
+           iconsWidth + chatWidth + CGFloat(items.count - 1) * 4 > width {
+            items.remove(at: feedback)
+            iconsWidth -= 24
+        }
+        // At minimum width, even zero gaps can be too wide. Archive is also in
+        // the History menu, so it goes next; keep the rest and the full Chat title.
+        if let archive = items.firstIndex(of: .archive),
+           iconsWidth + (state.isChatHidden ? 0 : ChatButton.titleOnlyContentWidth) > width {
+            items.remove(at: archive)
+            iconsWidth -= 24
+        }
+        let showsChatIcon = state.isChatHidden || iconsWidth + chatWidth <= width
+        let controlsWidth = iconsWidth + (showsChatIcon ? chatWidth : ChatButton.titleOnlyContentWidth)
+        let gapCount = max(1, items.count - 1)
+        let spacing = min(4, max(0, (width - controlsWidth) / CGFloat(gapCount)))
         return HStack(spacing: spacing) {
             ForEach(state.isMirrored ? Array(items.reversed()) : items, id: \.self) { item in
-                itemView(item)
+                itemView(item, showsChatIcon: showsChatIcon)
             }
         }
         .padding(.horizontal, WebContentConstant.edgesSpacing)
     }
 
-    private func isShown(_ item: SidebarBottomBarItem, showsFeedbackButton: Bool) -> Bool {
+    private func isShown(_ item: SidebarBottomBarItem) -> Bool {
         switch item {
         case .profile: return showsProfile
+        case .library: return showsLibrary
+        case .archive: return showsArchive && !state.isArchiveHidden
         case .downloads: return showsDownloads
         case .memory: return isMemoryVisible
         case .cardEntry: return showCardEntry
         case .spacer: return true
-        case .feedback: return showsFeedbackButton
+        case .feedback: return showsFeedback && !state.isFeedbackHidden
         case .chat: return !state.isChatHidden
         }
     }
 
     @ViewBuilder
-    private func itemView(_ item: SidebarBottomBarItem) -> some View {
+    private func itemView(_ item: SidebarBottomBarItem, showsChatIcon: Bool) -> some View {
         switch item {
         case .profile: profileButton
+        case .library:
+            SidebarLibraryButton(action: onLibraryTap, state: state)
+                .sidebarBottomBarItem(.library, draggedItem: state.draggedItem)
+                .zIndex(1)
+        case .archive:
+            SidebarArchiveButton(action: onArchiveTap)
+                .accessibilityIdentifier("sidebar.archiveButton")
+                .sidebarBottomBarItem(.archive, draggedItem: state.draggedItem)
         case .downloads: downloadButton
         case .memory: memoryButton
         case .cardEntry:
@@ -184,7 +217,10 @@ struct SidebarBottomBarSwiftUI: View {
                 .sidebarBottomBarItem(.spacer, draggedItem: state.draggedItem)
                 .layoutPriority(-1)
         case .feedback: feedbackButton
-        case .chat: chatButton
+        case .chat:
+            ChatButton(action: onChatTap, showsIcon: showsChatIcon)
+                .sidebarBottomBarItem(.chat, draggedItem: state.draggedItem)
+                .layoutPriority(2)
         }
     }
 
@@ -198,15 +234,6 @@ struct SidebarBottomBarSwiftUI: View {
         FeedbackButtonSwiftUI(action: onFeedbackTap)
             .sidebarBottomBarItem(.feedback, draggedItem: state.draggedItem)
             .layoutPriority(1)
-    }
-
-    @ViewBuilder
-    private var chatButton: some View {
-        if !state.isChatHidden {
-            ChatButton(action: onChatTap)
-                .sidebarBottomBarItem(.chat, draggedItem: state.draggedItem)
-                .layoutPriority(2)
-        }
     }
 
     @ViewBuilder
@@ -413,6 +440,169 @@ struct FeedbackButtonSwiftUI: View {
     let action: () -> Void
     var useCircularHoverShape: Bool = false
 
+    var body: some View {
+        SidebarIconButton(icon: Image(nsImage: NSImage(resource: .sidebarFeedback)).sidebarButtonIcon,
+                          title: NSLocalizedString("sidebar.feedbackButton.tooltip", value: "Feedback", comment: "Feedback - Tooltip text for feedback button"),
+                          useCircularHoverShape: useCircularHoverShape,
+                          action: action)
+    }
+}
+
+/// Library's button outside the sidebar. `action` gets the view Library opens from.
+struct LibraryButtonSwiftUI: View {
+    let action: (NSView?) -> Void
+    var useCircularHoverShape: Bool = false
+    @State private var anchor: NSView?
+
+    var body: some View {
+        SidebarIconButton(icon: Image(systemName: "gift").sidebarButtonIcon,
+                          title: LibraryViewModule.title,
+                          useCircularHoverShape: useCircularHoverShape,
+                          showsNativeHelp: false) { action(anchor) }
+            .libraryTooltip()
+            .background(HeaderControlAnchorView { anchor = $0 })
+    }
+}
+
+struct SidebarArchiveButton: View {
+    static var title: String {
+        NSLocalizedString("sidebar.archiveButton.tooltip", value: "Archive", comment: "Sidebar bottom bar - Tooltip of the button opening the Archived section of History")
+    }
+
+    let action: () -> Void
+    var useCircularHoverShape: Bool = false
+
+    var body: some View {
+        SidebarIconButton(icon: Image(systemName: "archivebox").sidebarButtonIcon,
+                          title: Self.title,
+                          useCircularHoverShape: useCircularHoverShape,
+                          action: action)
+    }
+}
+
+private extension View {
+    func libraryTooltip() -> some View {
+        customTooltip {
+            CommandShortcutTooltipContent(
+                title: NSLocalizedString("sidebar.libraryButton.tooltip", value: "Show Library", comment: "Sidebar bottom bar and web content header - Tooltip of the button that opens Library, shown with its keyboard shortcut"),
+                command: .PHI_TOGGLE_LIBRARY
+            )
+        }
+    }
+}
+
+private struct SidebarLibraryButton: View {
+    let action: (NSView) -> Void
+    let state: SidebarBottomBarState
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var anchor: NSView?
+    @State private var capture: CGImage?
+    @State private var arrivalTrigger = false
+
+    private struct Motion {
+        static let thumbnailDuration = 2.5
+        static let transitionDuration = 0.18
+        static let popDuration = 0.08
+        static let returnDuration = 0.22
+
+        var appearance: Double = 0
+        var progress: CGFloat = 0
+        var scale: CGFloat = 1
+    }
+
+    var body: some View {
+        // Keep the same button tracking the press when a capture arrives or expires.
+        SidebarIconButton(icon: icon, title: LibraryViewModule.title, showsNativeHelp: false) {
+            capture = nil
+            if let anchor { action(anchor) }
+        }
+        .libraryTooltip()
+        .background(HeaderControlAnchorView { anchor = $0 })
+        .accessibilityIdentifier("sidebar.libraryButton")
+        .onReceive(state.libraryCaptures) { capture = $0 }
+        .task(id: capture.map(ObjectIdentifier.init)) {
+            guard capture != nil else { return }
+            let duration = Motion.thumbnailDuration + (reduceMotion ? 0 : Motion.popDuration + Motion.returnDuration)
+            do { try await Task.sleep(for: .seconds(duration)) } catch { return }
+            capture = nil
+        }
+    }
+
+    private var side: CGFloat { state.isMirrored ? -1 : 1 }
+
+    private var gift: some View { Image(systemName: "gift").sidebarButtonIcon }
+
+    @ViewBuilder
+    private var icon: some View {
+        if let capture, !reduceMotion {
+            arrival(capture)
+                .id(ObjectIdentifier(capture))
+                .onAppear { arrivalTrigger.toggle() }
+        } else {
+            gift.overlay {
+                if let capture { thumbnail(capture).offset(x: side * 10, y: -12) }
+            }
+        }
+    }
+
+    private func thumbnail(_ image: CGImage) -> some View {
+        Image(decorative: image, scale: 2)
+            .resizable()
+            .scaledToFill()
+            .frame(width: 22, height: 22)
+            .clipShape(.rect(cornerRadius: 3.3))
+            .shadow(color: .black.opacity(0.24), radius: 1.5, y: 1)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+
+    private func arrival(_ image: CGImage) -> some View {
+        KeyframeAnimator(initialValue: Motion(), trigger: arrivalTrigger) { motion in
+            gift.scaleEffect(motion.scale)
+                .overlay {
+                    let remaining = 1 - motion.progress
+                    let height = 12 + 8 * (1 - motion.appearance)
+                    thumbnail(image)
+                        .scaleEffect(1 - 0.65 * motion.progress)
+                        .rotationEffect(.degrees(-32 * side * motion.progress))
+                        .offset(x: side * 10 * remaining, y: -height * remaining + 3 * motion.progress)
+                        .opacity(motion.appearance * remaining)
+                }
+        } keyframes: { _ in
+            KeyframeTrack(\.appearance) {
+                LinearKeyframe(1, duration: Motion.transitionDuration, timingCurve: .easeOut)
+            }
+            KeyframeTrack(\.progress) {
+                LinearKeyframe(0, duration: Motion.thumbnailDuration - Motion.transitionDuration)
+                LinearKeyframe(1, duration: Motion.transitionDuration, timingCurve: .easeIn)
+            }
+            // The gift responds once, just as the thumbnail disappears into it.
+            KeyframeTrack(\.scale) {
+                LinearKeyframe(1, duration: Motion.thumbnailDuration)
+                LinearKeyframe(1.14, duration: Motion.popDuration, timingCurve: .easeOut)
+                LinearKeyframe(1, duration: Motion.returnDuration, timingCurve: .easeInOut)
+            }
+        }
+    }
+}
+
+private extension Image {
+    var sidebarButtonIcon: some View {
+        resizable()
+            .renderingMode(.template)
+            .aspectRatio(contentMode: .fit)
+            .frame(width: 16, height: 16)
+            .themedForeground(.textPrimary)
+    }
+}
+
+private struct SidebarIconButton<Icon: View>: View {
+    let icon: Icon
+    let title: String
+    var useCircularHoverShape = false
+    var showsNativeHelp = true
+    let action: () -> Void
+
     private let buttonSize: CGFloat = 24
     private let cornerRadius: CGFloat = 6
     
@@ -420,21 +610,17 @@ struct FeedbackButtonSwiftUI: View {
     
     var body: some View {
         Button(action: action) {
-            Image(nsImage: NSImage(resource: .sidebarFeedback))
-                .resizable()
-                .renderingMode(.template)
-                .aspectRatio(contentMode: .fit)
-                .frame(width: 16, height: 16)
-                .themedForeground(.textPrimary)
+            icon
                 .frame(width: buttonSize, height: buttonSize)
+                .contentShape(Rectangle())
                 .background(
                     hoverBackground
                         .fill(isHovering ? Color(nsColor: .sidebarTabHovered) : Color.clear)
                 )
         }
         .buttonStyle(.plain)
-        .help(NSLocalizedString("sidebar.feedbackButton.tooltip", value: "Feedback", comment: "Feedback - Tooltip text for feedback button"))
-        .accessibilityLabel(NSLocalizedString("sidebar.feedbackButton.tooltip", value: "Feedback", comment: "Feedback - Tooltip text for feedback button"))
+        .help(showsNativeHelp ? title : "")
+        .accessibilityLabel(title)
         .onHover { hovering in
             withAnimation(.easeInOut(duration: 0.15)) {
                 isHovering = hovering
@@ -531,6 +717,7 @@ class SidebarBottomBarSwiftUIView: NSView {
     private var itemDrag: SidebarBottomBarItemDrag?
     private var arrangeTipWork: DispatchWorkItem?
     private var arrangeTipPopover: NSPopover?
+    private var arrangeTipAnchor: NSRect?
     private var arrangeTipKeyObserver: AnyCancellable?
     private let state = SidebarBottomBarState()
     private let downloadViewModel = DownloadButtonViewModel()
@@ -547,6 +734,7 @@ class SidebarBottomBarSwiftUIView: NSView {
     var onCardEntryTap: (() -> Void)?
     var onMemoryTap: (() -> Void)?
     var onDownloadTap: (() -> Void)?
+    var onArchiveTap: (() -> Void)?
 
     /// Shown when right-clicking the bar, including over its buttons.
     var contextMenu: NSMenu? {
@@ -579,7 +767,14 @@ class SidebarBottomBarSwiftUIView: NSView {
                 onChatTap: { [weak self] in self?.onChatTap?() },
                 onCardEntryTap: { [weak self] in self?.onCardEntryTap?() },
                 onMemoryTap: { [weak self] in self?.onMemoryTap?() },
-                onDownloadTap: { [weak self] in self?.onDownloadTap?() }
+                onDownloadTap: { [weak self] in self?.onDownloadTap?() },
+                onLibraryTap: { source in
+                    guard let window = source.window,
+                          let owner = BrowserWindowControllersManager.shared.findControllerWith(window: window)
+                              as? SpaceSessionWindowController else { return }
+                    owner.showLibrary(from: source)
+                },
+                onArchiveTap: { [weak self] in self?.onArchiveTap?() }
             )
         )
         hosting.translatesAutoresizingMaskIntoConstraints = false
@@ -599,11 +794,17 @@ class SidebarBottomBarSwiftUIView: NSView {
         
         self.hostingView = hosting
         itemDrag = SidebarBottomBarItemDrag(state: state, hostingView: hosting)
+        state.onItemFramesChange = { [weak self] in
+            // Frame preferences are delivered while SwiftUI updates its layout.
+            DispatchQueue.main.async { self?.arrangeTipLayoutDidChange() }
+        }
     }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        if window == nil { state.libraryCaptures.send(nil) }
         itemDrag?.setEnabled(window != nil)
+        dismissArrangeTip()
         arrangeTipKeyObserver = nil
         if let window, !PhiPreferences.OneTimePopover.sidebarBottomBarArrange.hasShown {
             arrangeTipKeyObserver = NotificationCenter.default
@@ -613,14 +814,35 @@ class SidebarBottomBarSwiftUIView: NSView {
         scheduleArrangeTip()
     }
 
+    override func viewDidHide() {
+        super.viewDidHide()
+        dismissArrangeTip()
+        state.libraryCaptures.send(nil)
+    }
+
     override func viewDidUnhide() {
         super.viewDidUnhide()
         scheduleArrangeTip()
     }
 
+    func showLibraryCapture(_ thumbnail: CGImage) {
+        guard window != nil, !isHiddenOrHasHiddenAncestor, !visibleRect.isEmpty,
+              hostingView?.isHidden == false, state.draggedItem == nil else { return }
+        state.libraryCaptures.send(thumbnail)
+    }
+
+    func clearLibraryCapture() {
+        state.libraryCaptures.send(nil)
+    }
+
     override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
-        scheduleArrangeTip()
+        arrangeTipLayoutDidChange()
+    }
+
+    override func setFrameOrigin(_ newOrigin: NSPoint) {
+        super.setFrameOrigin(newOrigin)
+        if arrangeTipPopover?.isShown == true { arrangeTipLayoutDidChange() }
     }
 
     /// Shows the tip once the bar has settled, so a window or sidebar
@@ -636,16 +858,12 @@ class SidebarBottomBarSwiftUIView: NSView {
     private func showArrangeTip() {
         let tip = PhiPreferences.OneTimePopover.sidebarBottomBarArrange
         guard !tip.hasShown, let window, window.isVisible, window.isKeyWindow,
-              !isHiddenOrHasHiddenAncestor, !visibleRect.isEmpty, hostingView?.isHidden == false,
-              // A reserved chat slot keeps the bar up with no button in it.
-              state.itemFrames.keys.contains(where: { $0 != .spacer }) else { return }
+              !isHiddenOrHasHiddenAncestor, !visibleRect.isEmpty,
+              let anchor = currentArrangeTipAnchor() else { return }
         guard state.draggedItem == nil, NSEvent.pressedMouseButtons == 0 else {
             scheduleArrangeTip()
             return
         }
-        tip.markShown()
-        arrangeTipKeyObserver = nil
-        AppLogInfo("[SidebarBottomBar] Show the arrange tip")
         let controller = ThemedHostingController(rootView: SidebarBottomBarArrangeTip(),
                                                  themeSource: themeStateProvider)
         controller.sizingOptions = .preferredContentSize
@@ -653,10 +871,36 @@ class SidebarBottomBarSwiftUIView: NSView {
         popover.behavior = .transient
         popover.appearance = themeStateProvider.currentAppearance.nsAppearance
         popover.contentViewController = controller
-        popover.show(relativeTo: bounds, of: self, preferredEdge: .maxY)
+        popover.show(relativeTo: anchor, of: self, preferredEdge: .maxY)
+        guard popover.isShown else { return }
         arrangeTipPopover = popover
+        arrangeTipAnchor = anchor
+        tip.markShown()
+        arrangeTipKeyObserver = nil
+        AppLogInfo("[SidebarBottomBar] Show the arrange tip")
     }
     
+    private func currentArrangeTipAnchor() -> NSRect? {
+        guard let hostingView, !hostingView.isHiddenOrHasHiddenAncestor,
+              let frame = state.arrangeTipAnchor(in: hostingView.visibleRect) else { return nil }
+        // The frames are in the hosting view's coordinate space, as in drag hit testing.
+        return convert(frame, from: hostingView)
+    }
+
+    private func arrangeTipLayoutDidChange() {
+        if arrangeTipPopover?.isShown == true {
+            if currentArrangeTipAnchor() != arrangeTipAnchor { dismissArrangeTip() }
+        } else {
+            scheduleArrangeTip()
+        }
+    }
+
+    private func dismissArrangeTip() {
+        arrangeTipPopover?.close()
+        arrangeTipPopover = nil
+        arrangeTipAnchor = nil
+    }
+
     private func setupObservers() {
         // Propagate compact-mode height changes to the container.
         state.$isCompact
@@ -676,18 +920,24 @@ class SidebarBottomBarSwiftUIView: NSView {
 
         // An empty bar leaves the sidebar's stack, so the rows above it reach the bottom.
         typealias Setting = PhiPreferences.GeneralSettings
-        let preferences = Setting.sidebarBottomBarShowsProfile.sharedValuePublisher
-            .combineLatest(Setting.sidebarBottomBarShowsDownloads.sharedValuePublisher,
-                           Setting.sidebarBottomBarShowsMemory.sharedValuePublisher,
-                           Setting.sidebarBottomBarShowsFeedback.sharedValuePublisher)
+        let primaryButtons = Setting.sidebarBottomBarShowsProfile.sharedValuePublisher
+            .combineLatest(Setting.sidebarBottomBarShowsLibrary.sharedValuePublisher,
+                           Setting.sidebarBottomBarShowsDownloads.sharedValuePublisher)
+            .map { $0 || $1 || $2 }
+        let showsArchive = Setting.sidebarBottomBarShowsArchive.sharedValuePublisher
+            .combineLatest(state.$isArchiveHidden)
+            .map { $0 && !$1 }
+        let preferences = primaryButtons.combineLatest(showsArchive,
+                                                      Setting.sidebarBottomBarShowsMemory.sharedValuePublisher,
+                                                      Setting.sidebarBottomBarShowsFeedback.sharedValuePublisher)
         let availability = state.$isChatSlotReserved
             .combineLatest(state.$isMemoryHidden, state.$isFeedbackHidden,
                            NotificationCardManager.shared.$latestCard.map { $0 != nil })
         preferences.combineLatest(availability)
             .map { preferences, availability in
-                let (showsProfile, showsDownloads, showsMemory, showsFeedback) = preferences
+                let (showsPrimaryButton, showsArchive, showsMemory, showsFeedback) = preferences
                 let (isChatSlotReserved, isMemoryHidden, isFeedbackHidden, hasCardEntry) = availability
-                return showsProfile || showsDownloads
+                return showsPrimaryButton || showsArchive
                     || (showsMemory && !isMemoryHidden)
                     || (showsFeedback && !isFeedbackHidden)
                     || isChatSlotReserved || hasCardEntry
@@ -728,12 +978,19 @@ class SidebarBottomBarSwiftUIView: NSView {
         state.isMemoryHidden = hidden
     }
 
+    func setArchiveHidden(_ hidden: Bool) {
+        guard state.isArchiveHidden != hidden else { return }
+        state.isArchiveHidden = hidden
+    }
+
     /// Hides the hosted controls while the create-Space form covers the bottom
     /// bar. The outer AppKit wrapper stays mounted so its stack height remains
     /// unchanged, while SwiftUI hover and native help tracking are deactivated.
     func setCreateSpaceOverlayInteractionSuppressed(_ suppressed: Bool) {
         hostingView?.isHidden = suppressed
-        if !suppressed {
+        if suppressed {
+            dismissArrangeTip()
+        } else {
             scheduleArrangeTip()
         }
     }

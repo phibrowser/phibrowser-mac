@@ -10,6 +10,8 @@ import SwiftUI
 /// buttons kept at the window's edge from those beside the page.
 enum SidebarBottomBarItem: String, CaseIterable {
     case profile
+    case library
+    case archive
     case downloads
     case memory
     case cardEntry
@@ -21,6 +23,8 @@ enum SidebarBottomBarItem: String, CaseIterable {
     var visibilitySetting: PhiPreferences.GeneralSettings? {
         switch self {
         case .profile: return .sidebarBottomBarShowsProfile
+        case .library: return .sidebarBottomBarShowsLibrary
+        case .archive: return .sidebarBottomBarShowsArchive
         case .downloads: return .sidebarBottomBarShowsDownloads
         case .memory: return .sidebarBottomBarShowsMemory
         case .feedback: return .sidebarBottomBarShowsFeedback
@@ -71,6 +75,22 @@ extension View {
             )
         })
         .opacity(draggedItem == item ? 0 : 1)
+        .background {
+            // The spacer's blank area still moves the window; only its grip opts out.
+            if item != .spacer { WindowDragExclusion() }
+        }
+    }
+}
+
+/// Keeps a press on the content from moving the window. The window server
+/// moves the window by its background on its own, so handling the mouse-down
+/// cannot stop it, and before macOS 27 SwiftUI controls count as background.
+private struct WindowDragExclusion: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView { ExclusionView() }
+    func updateNSView(_ nsView: NSView, context: Context) {}
+
+    private final class ExclusionView: NSView {
+        override var mouseDownCanMoveWindow: Bool { false }
     }
 }
 
@@ -90,6 +110,7 @@ struct SidebarBottomBarSpacerHandle: View {
             .frame(width: 2, height: 12)
             .opacity(isHovering ? 0.45 : isArranging ? 0.2 : 0)
             .frame(width: Self.grabWidth, height: SidebarBottomBarState.singleRowHeight)
+            .background(WindowDragExclusion())
             .contentShape(Rectangle())
             .onHover { hovering in
                 withAnimation(.easeInOut(duration: 0.15)) {
@@ -154,7 +175,12 @@ final class SidebarBottomBarItemDrag {
         guard let hostingView, let window = hostingView.window, event.window === window,
               !event.modifierFlags.contains(.control),
               let item = item(at: event.locationInWindow, in: window),
-              let dragEvent = waitForDragStart(from: event, in: window) else { return event }
+              let frame = state.itemFrames[item] else { return event }
+        // A small slip inside a button is still a click. The spacer grip has no click action.
+        let buttonBounds = item == .spacer ? NSRect.zero : hostingView.convert(frame, to: nil)
+        guard let dragEvent = waitForDragStart(from: event, in: window, buttonBounds: buttonBounds) else {
+            return event
+        }
         drag(item, mouseDown: event, firstDrag: dragEvent, in: window)
         return nil
     }
@@ -179,17 +205,21 @@ final class SidebarBottomBarItemDrag {
         return CGRect(x: frame.midX - width / 2, y: frame.minY, width: width, height: frame.height)
     }
 
-    /// Holds the mouse-down until the pointer moves far enough to drag. A
-    /// mouse-up stays queued, so the button still receives the whole click.
-    private func waitForDragStart(from mouseDown: NSEvent, in window: NSWindow) -> NSEvent? {
+    /// Holds the mouse-down until the pointer moves far enough to drag. For a
+    /// click every later event stays queued: dequeuing a drag event before the
+    /// button got its mouse-down lost SwiftUI button clicks on macOS 26.7.3.
+    private func waitForDragStart(from mouseDown: NSEvent, in window: NSWindow, buttonBounds: NSRect) -> NSEvent? {
         let start = mouseDown.locationInWindow
-        while let next = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp], until: .distantFuture,
-                                          inMode: .eventTracking, dequeue: false),
-              next.type == .leftMouseDragged {
-            _ = window.nextEvent(matching: .leftMouseDragged)
-            let location = next.locationInWindow
-            if hypot(location.x - start.x, location.y - start.y) >= Self.dragThreshold {
-                return next
+        let firstEvent = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp], until: .distantFuture,
+                                          inMode: .eventTracking, dequeue: false)
+        guard firstEvent?.type == .leftMouseDragged else { return nil }
+        // The queued drag event would end every wait at once, so follow the pointer instead.
+        while window.nextEvent(matching: .leftMouseUp, until: Date(timeIntervalSinceNow: 1 / 120),
+                               inMode: .eventTracking, dequeue: false) == nil {
+            let location = window.mouseLocationOutsideOfEventStream
+            if !buttonBounds.contains(location),
+               hypot(location.x - start.x, location.y - start.y) >= Self.dragThreshold {
+                return window.nextEvent(matching: .leftMouseDragged)
             }
         }
         return nil

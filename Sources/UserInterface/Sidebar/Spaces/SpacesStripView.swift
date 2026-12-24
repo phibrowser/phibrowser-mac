@@ -274,19 +274,52 @@ struct SpaceListResetDropDelegate: DropDelegate {
     }
 }
 
-/// Click-vs-drag surface over the Spaces strip row's whole pips. A plain
-/// press switches Spaces at once; a drag past the hysteresis opens a
-/// dragging session that reorders them. `SpacesStripRowView` lays this view
-/// over its pip grid and takes the drop.
+/// Both strips preview the full order, including agent Spaces hosted by
+/// other windows. Only the presented Spaces get a slot in this window.
+struct SpacesStripOrder {
+    private(set) var ids: [String]
+
+    init(_ spaces: [Space] = []) {
+        ids = spaces.map(\.spaceId)
+    }
+
+    func displaying(_ presented: [Space]) -> [Space] {
+        guard !ids.isEmpty else { return presented }
+        let byId = Dictionary(presented.map { ($0.spaceId, $0) }, uniquingKeysWith: { first, _ in first })
+        var result = ids.compactMap { byId[$0] }
+        let known = Set(ids)
+        result.append(contentsOf: presented.filter { !known.contains($0.spaceId) })
+        return result
+    }
+
+    mutating func move(_ spaceId: String, over target: String) -> Bool {
+        guard spaceId != target, let from = ids.firstIndex(of: spaceId),
+              let to = ids.firstIndex(of: target) else { return false }
+        ids.move(fromOffsets: IndexSet(integer: from), toOffset: to > from ? to + 1 : to)
+        return true
+    }
+}
+
+/// Shared click and drag source for the header grid and footer viewport.
+/// The header switches on press. The footer switches on release, so dragging
+/// an inactive Space there keeps the current Space selected.
 final class SpacesStripReorderView: NSView {
+    // A cancelled drag must not drop an internal Space ID into a text field.
+    static let pasteboardType = NSPasteboard.PasteboardType("com.phibrowser.spaceReorder")
+
     weak var slot: SpaceWindowSlot?
-    var orderedSpaceIds: [String] = []
+    var orderedSpaceIds: [String] = [] {
+        didSet {
+            if oldValue != orderedSpaceIds { pressedIndex = nil }
+        }
+    }
+    var bottomLayout: (pagination: SidebarSpacePagination, scrollOffset: CGFloat)?
     var visibleRange: Range<Int> = 0..<0
     var allowsReordering = false
     var onActivate: (String) -> Void = { _ in }
     var onDragBegan: (String) -> Void = { _ in }
     var onDragEnded: (String, Bool) -> Void = { _, _ in }
-    var dragImage: (String) -> NSImage? = { _ in nil }
+    var dragIcon: (String) -> NSImage? = { _ in nil }
     /// Whether the row's viewport shows the point at `x` on the pip grid.
     var isSlotVisible: (CGFloat) -> Bool = { _ in true }
 
@@ -305,13 +338,14 @@ final class SpacesStripReorderView: NSView {
 
     // MARK: - Slot geometry
 
-    /// This surface overlays the pip row itself — inside the viewport's offset,
-    /// outside its clip — so a slot is just its index on the row's uniform
-    /// grid, with no scroll position to fold in. `visibleRange` is what keeps
-    /// the clipped-away slots out of reach.
+    /// The header surface moves with its grid while the footer surface stays
+    /// fixed and resolves hits against the scrolled Space centers.
     private static let slotStride = SpacesStripRowLayout.step
 
     private func slotIndex(atX x: CGFloat) -> Int? {
+        if let bottomLayout {
+            return bottomLayout.pagination.index(at: x, scrollOffset: bottomLayout.scrollOffset)
+        }
         guard x >= 0 else { return nil }
         let index = Int(x / Self.slotStride)
         guard index < orderedSpaceIds.count,
@@ -321,13 +355,17 @@ final class SpacesStripReorderView: NSView {
         return index
     }
 
-    private func slotRect(at index: Int) -> NSRect {
-        NSRect(x: CGFloat(index) * Self.slotStride, y: 0,
-               width: SpacesStripRowLayout.itemWidth, height: bounds.height)
+    func slotRect(at index: Int) -> NSRect {
+        if let bottomLayout {
+            return bottomLayout.pagination.frame(at: index, scrollOffset: bottomLayout.scrollOffset, height: bounds.height)
+        }
+        return NSRect(x: CGFloat(index) * Self.slotStride, y: 0,
+                      width: SpacesStripRowLayout.itemWidth, height: bounds.height)
     }
 
     private func claimableIndex(atX x: CGFloat) -> Int? {
-        guard allowsReordering, let index = slotIndex(atX: x), visibleRange.contains(index) else {
+        guard allowsReordering, slot?.isCreatingSpace != true,
+              let index = slotIndex(atX: x), visibleRange.contains(index) else {
             return nil
         }
         return index
@@ -339,16 +377,19 @@ final class SpacesStripReorderView: NSView {
     /// view it hit-tests whether a drag there moves the window. Over a claimed
     /// pip that view is this one (TabItemView precedent for the pairing).
     override var mouseDownCanMoveWindow: Bool { false }
-    override var acceptsFirstResponder: Bool { true }
 
-    /// Claim left-mouse over reorderable pips only. Hover, right-clicks (the
-    /// agent pip's context menu), the peeking pips, the "+" and "…"
+    // A footer drag keeps the current Space, so there is no switch to restore page focus.
+    override var acceptsFirstResponder: Bool { bottomLayout == nil }
+
+    /// Claim left-mouse over reorderable pips only. Hover, context clicks,
+    /// the peeking pips, the "+" and "…"
     /// affordances and the read-only create-form strip are all left to the
     /// row. `visibleRange` excludes clipped slots only for a window that
     /// slides by whole pips; the control row slides continuously, so the
     /// viewport is checked too.
     override func hitTest(_ point: NSPoint) -> NSView? {
-        guard super.hitTest(point) != nil else { return nil }
+        guard !ContextMenuEvent.isControlClick(NSApp.currentEvent),
+              super.hitTest(point) != nil else { return nil }
         let x = convert(point, from: superview).x
         guard isSlotVisible(x) else { return nil }
         switch NSApp.currentEvent?.type {
@@ -364,13 +405,13 @@ final class SpacesStripReorderView: NSView {
         mouseDownPoint = local
         pressedIndex = claimableIndex(atX: local.x)
         hasCrossedHysteresis = false
-        // A plain press switches at once, not on release: the press-to-
+        // A plain header press switches at once. The press-to-
         // release of a click is 60–100 ms, which would all be dead time
         // before the switch's first frame. Same rule as tab rows
         // (`HoverableView.shouldClickOnMouseDown`): single click, no
         // modifiers; a drag past the hysteresis still reorders.
         activatedOnMouseDown = false
-        if event.clickCount == 1,
+        if bottomLayout == nil, event.clickCount == 1,
            event.modifierFlags.intersection([.command, .shift, .option, .control]).isEmpty,
            let index = pressedIndex, orderedSpaceIds.indices.contains(index) {
             activatedOnMouseDown = true
@@ -444,10 +485,9 @@ final class SpacesStripReorderView: NSView {
     }
 
     override func mouseUp(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
         if !hasCrossedHysteresis, !activatedOnMouseDown,
-           let index = pressedIndex,
-           orderedSpaceIds.indices.contains(index),
-           slotRect(at: index).contains(convert(event.locationInWindow, from: nil)) {
+           let index = pressedIndex, bounds.contains(point), slotIndex(atX: point.x) == index {
             onActivate(orderedSpaceIds[index])
         }
         mouseDownPoint = nil
@@ -459,14 +499,30 @@ final class SpacesStripReorderView: NSView {
 
     // MARK: - Dragging session
 
+    static func animateDrop(_ sender: NSDraggingInfo, into destination: NSRect, in view: NSView) {
+        sender.animatesToDestination = true
+        sender.enumerateDraggingItems(options: [], for: view, classes: [NSPasteboardItem.self],
+                                      searchOptions: [:]) { item, _, _ in
+            item.draggingFrame = destination
+        }
+    }
+
     fileprivate func beginReorderDrag(spaceId: String, at index: Int, grabbedAt grab: CGPoint, with event: NSEvent) {
         let item = NSPasteboardItem()
-        item.setString(spaceId, forType: .string)
+        item.setString(spaceId, forType: Self.pasteboardType)
         let draggingItem = NSDraggingItem(pasteboardWriter: item)
         let pointer = convert(event.locationInWindow, from: nil)
         var frame = slotRect(at: index)
         frame.origin = CGPoint(x: pointer.x - grab.x, y: pointer.y - grab.y)
-        draggingItem.setDraggingFrame(frame, contents: dragImage(spaceId))
+        // Center the icon at its natural size even in a narrow dot slot.
+        let image = dragIcon(spaceId).map { icon in
+            NSImage(size: frame.size, flipped: false) { rect in
+                icon.draw(in: NSRect(x: rect.midX - icon.size.width / 2, y: rect.midY - icon.size.height / 2,
+                                     width: icon.size.width, height: icon.size.height))
+                return true
+            }
+        }
+        draggingItem.setDraggingFrame(frame, contents: image)
         draggedSpaceId = spaceId
         // Publish the dragged id before the session opens: the row's first
         // `draggingEntered` can land immediately, and it reads that id to

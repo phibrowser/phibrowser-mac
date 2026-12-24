@@ -245,6 +245,17 @@ final class ExtensionMessageRouter {
             }
         }
 
+        // The new tab page's search box got Cmd-Z with nothing of its own to undo.
+        register(type: "sidecar.performUndo") { context in
+            guard context.senderId == SidecarAIOutputStateStore.extensionId,
+                  let request = try? JSONDecoder().decode([String: Bool].self, from: Data(context.payload.utf8)),
+                  let redo = request["redo"] else { return "{}" }
+            MainActor.assumeIsolated {
+                _ = SpaceUndoCenter.shared.performInKeyWindow(redo: redo, newTabPageDeferred: true)
+            }
+            return "{}"
+        }
+
         register(type: "sidecar.chat.profiles") { context in
             MainActor.assumeIsolated {
                 guard context.senderId == SidecarAIOutputStateStore.extensionId,
@@ -479,6 +490,12 @@ final class ExtensionMessageRouter {
         registerUserSpaceManaged(type: "agentSpace.profiles.rename") { context in
             AgentSpaceRouter.handleProfilesRename(context: context)
             return nil  // async reply via ExtensionMessaging
+        }
+        registerUserSpaceManaged(type: "agentSpace.profiles.markAgent") { context in
+            return AgentSpaceRouter.handleProfilesMark(context: context, agentOnly: true)
+        }
+        registerUserSpaceManaged(type: "agentSpace.profiles.markUser") { context in
+            return AgentSpaceRouter.handleProfilesMark(context: context, agentOnly: false)
         }
         registerUserSpaceManaged(type: "agentSpace.profiles.delete") { context in
             AgentSpaceRouter.handleProfilesDelete(context: context)

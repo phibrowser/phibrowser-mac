@@ -1104,6 +1104,26 @@ final class SyncKeyController {
     private var resolveTask: Task<Void, Never>?
     private var resolvePending = false
 
+    enum AgentProfileEligibility: Equatable {
+        /// No account identity: marking it is a local change.
+        case local
+        /// Registered with the account: it can leave sync only by being removed from the account.
+        case synced
+        /// A mapping pass or a creation could still register it: ask again shortly.
+        case busy
+    }
+
+    /// Whether a local profile may leave sync eligibility, and how (PHI-2627).
+    func agentProfileEligibility(profileId: String) -> AgentProfileEligibility {
+        guard resolveTask == nil, !profileIdsBeingCreated.contains(profileId) else { return .busy }
+        return profileKeys.mappedGlobalUuid(forProfileId: profileId) == nil ? .local : .synced
+    }
+
+    /// The account profile uuid the local profile is mapped to, if any.
+    func mappedGlobalUuid(profileId: String) -> String? {
+        profileKeys.mappedGlobalUuid(forProfileId: profileId)
+    }
+
     /// Removes the keys of Profiles being deleted, and of every Profile withdrawn during or after
     /// the pass that started at `passStartedAt`, from the resolved cache after a pass merged its result.
     private func dropWithdrawnKeys(passStartedAt: UInt64) {

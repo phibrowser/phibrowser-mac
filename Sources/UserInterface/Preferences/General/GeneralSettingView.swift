@@ -149,6 +149,8 @@ private struct AppearanceSectionView: View {
     @AppStorage(PhiPreferences.GeneralSettings.interfaceTextSizeKey)
     private var interfaceTextSize: InterfaceTextSize = .standard
 
+    @State private var showAdaptiveDarkModeSites = false
+
     private var interfaceTitleSize: Binding<Double> {
         Binding(
             get: { Double(interfaceTextSize.titleSize) },
@@ -197,6 +199,32 @@ private struct AppearanceSectionView: View {
                                 title: choice.localizedName
                             )
                         }
+                    }
+                }
+
+                Divider()
+
+                GeneralRowView(
+                    title: NSLocalizedString(
+                        "settings.general.appearance.adaptiveDarkMode",
+                        value: "Adaptive Tint",
+                        comment: "General settings - Row title for the feature that darkens websites without a dark appearance of their own while Phi is dark"
+                    ),
+                    subtitle: NSLocalizedString(
+                        "settings.general.appearance.adaptiveDarkMode.description",
+                        value: "When Phi is dark, tint websites that don't have a dark appearance of their own to match. Choose which websites, or change it for a site from the address bar menu.",
+                        comment: "General settings - Description below the Adaptive Tint row"
+                    )
+                ) {
+                    Button(NSLocalizedString(
+                        "settings.general.appearance.adaptiveDarkMode.websites",
+                        value: "Websites…",
+                        comment: "General settings - Button that opens the list of websites Adaptive Tint applies to"
+                    )) {
+                        showAdaptiveDarkModeSites = true
+                    }
+                    .sheet(isPresented: $showAdaptiveDarkModeSites) {
+                        AdaptiveDarkModeSitesSheet()
                     }
                 }
 

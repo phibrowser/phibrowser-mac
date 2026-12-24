@@ -308,7 +308,6 @@ extension AppController {
     static let uninstallPhiItemTag = 500026
     static let browserMigrationItemTag = 500038
     static let fileSaveForLaterLibraryItemTag = 500039
-    static let viewLibraryItemTag = 500040
     /// Every File menu row rendered from `PageActionRegistry`.
     static let filePageActionItemTag = 500041
     static let viewAppearanceParentItemTag = 500042
@@ -357,7 +356,7 @@ extension AppController {
         }
     }
 
-    /// Reserve Tab Search's default chord within Phi, without changing the
+    /// Reserve Tab Search's and Library's default chords within Phi, without changing the
     /// user's Services preferences or removing the service's menu action.
     func startObservingServiceShortcuts() {
         let center = NotificationCenter.default
@@ -395,8 +394,11 @@ extension AppController {
             ? (item.copy() as? NSMenuItem ?? item) : item
         let key = ShortcutsKey(characters: declared.keyEquivalent,
                                modifiers: declared.keyEquivalentModifierMask)
-        let reserved = ShortcutsKey(characters: "a", modifiers: [.command, .shift])
-        guard key.menuKeyEquivalent == reserved.menuKeyEquivalent else { return }
+        // Safari's "Search With…" service declares Command-Shift-L.
+        let isReserved = [CommandWrapper.IDC_TAB_SEARCH, .PHI_TOGGLE_LIBRARY].contains {
+            Shortcuts.DefaultShortcuts[$0]?.menuKeyEquivalent == key.menuKeyEquivalent
+        }
+        guard isReserved else { return }
         // Explicitly clear the declared key too, so detached inventory copies
         // cannot restore it. Reentrant change notifications see an empty key.
         item.keyEquivalent = ""
@@ -446,7 +448,7 @@ extension AppController {
                     item.tag == CommandWrapper.PHI_TOGGLE_CHATBAR.rawValue ||
                     item.tag == CommandWrapper.PHI_NEW_CONVERSATION.rawValue ||
                     item.tag == CommandWrapper.PHI_TOGGLE_READER.rawValue ||
-                    item.tag == AppController.viewLibraryItemTag ||
+                    item.tag == CommandWrapper.PHI_TOGGLE_LIBRARY.rawValue ||
                     item.tag == AppController.viewAppearanceParentItemTag ||
                     item.tag == AppController.viewMenuPhiSectionSeparatorTag ||
                     item.tag == CommandWrapper.IDC_SHOW_BOOKMARK_BAR.rawValue ||
@@ -477,7 +479,8 @@ extension AppController {
                 let libraryItem = NSMenuItem(title: LibraryViewModule.title,
                                              action: #selector(openLibrary(_:)),
                                              keyEquivalent: "")
-                libraryItem.tag = AppController.viewLibraryItemTag
+                libraryItem.tag = CommandWrapper.PHI_TOGGLE_LIBRARY.rawValue
+                Shortcuts.updateShortcut(for: libraryItem)
                 libraryItem.target = self
                 submenu.addItem(libraryItem)
 
@@ -1396,7 +1399,7 @@ extension AppController {
     /// The window's Undo history first, then the responder chain's own Undo (text fields, editors).
     @MainActor
     private func validateSpaceUndoItem(_ item: NSValidatedUserInterfaceItem, redo: Bool) -> Bool {
-        if let window = SpaceUndoCenter.keyWindow(),
+        if let window = SpaceUndoCenter.keyWindow(redo: redo),
            let title = SpaceUndoCenter.shared.menuTitle(redo: redo, in: window) {
             (item as? NSMenuItem)?.title = title
             return window.shownSpaceId.flatMap(window.browserState(forSpace:))?.isRestoringClosedTabs != true
@@ -2258,10 +2261,106 @@ extension AppController {
         }
     }
 
-    /// Populates the Spaces submenu from `SpaceManager.shared`. Called from
-    /// `installOrUpdateSpacesMenu` after a main-menu swap and from
-    /// `menuWillOpen` so each open reflects the current Spaces list and the
-    /// active Space of the focused window.
+    private enum SpaceMenuTitle {
+        static let rename = NSLocalizedString("app.activeSpaceContextMenu.renameSpaceAction", value: "Rename Space\u{2026}", comment: "Active Space context menu - Rename the active Space")
+        static let changeIcon = NSLocalizedString("app.tabAreaMenu.changeIcon", value: "Change Space Icon\u{2026}", comment: "Tab-area menu - opens the icon/emoji picker below the active Space's icon")
+        static let editTheme = NSLocalizedString("app.activeSpaceContextMenu.themeSubmenuTitle", value: "Edit Theme\u{2026}", comment: "Active Space context menu - opens the theme editor for the active Space")
+        static let changeProfile = NSLocalizedString("app.activeSpaceContextMenu.profileSubmenuTitle", value: "Change Profile", comment: "Active Space context menu - Submenu to re-bind the active Space to another profile")
+        static let delete = NSLocalizedString("app.activeSpaceContextMenu.deleteSpaceAction", value: "Delete Space\u{2026}", comment: "Active Space context menu - Delete the active Space")
+    }
+
+    /// A pip can belong to a background Space with no window yet. Bind the
+    /// actions and profile checkmark to that Space throughout menu tracking.
+    @MainActor
+    func makeSpacePipMenu(for space: Space, in slot: SpaceWindowSlot, manager: SpaceManager,
+                          triggerScreenPoint: NSPoint, delegate: NSMenuDelegate,
+                          changeIcon: @escaping () -> Void) -> NSMenu? {
+        guard !slot.isCreatingSpace, let store = space.storeIdentifier,
+              manager.acceptsStoreAction(from: store) else { return nil }
+        let id = space.spaceId
+        let incognito = SpaceManager.isIncognitoSpaceId(id)
+        let agent = AgentSpaceManager.shared
+        let locked = agent.isAgentOwned(id)
+        let menu = NSMenu()
+        menu.identifier = NSUserInterfaceItemIdentifier(id)
+        menu.delegate = delegate
+        menu.autoenablesItems = false
+
+        func editableSpace(in slot: SpaceWindowSlot) -> Space? {
+            guard !slot.isCreatingSpace, manager.acceptsStoreAction(from: store),
+                  !agent.isAgentOwned(id) else { return nil }
+            return slot.presentedSpaces.first { $0.spaceId == id && $0.storeIdentifier == store }
+        }
+
+        func addAction(_ title: String, enabled: Bool = true, action: @escaping (Space) -> Void) {
+            let item = menu.addItem(withTitle: title, action: #selector(runSpaceMenuAction(_:)), keyEquivalent: "")
+            item.target = self
+            item.isEnabled = enabled && !locked
+            item.representedObject = {
+                guard enabled, let target = editableSpace(in: slot) else { return }
+                action(target)
+            }
+        }
+
+        // Theme previews and inline folder naming need the target Space on screen.
+        func addPresentedAction(_ title: String, enabled: Bool = true,
+                                action: @escaping (SpaceSessionWindowController) -> Void) {
+            addAction(title, enabled: enabled) { [slot] _ in
+                let perform = { [weak slot] in
+                    // Reversing a slide also settles the interrupted switch.
+                    guard let slot, slot.activeSpaceId == id, let controller = slot.visibleController,
+                          controller.browserState.spaceId == id, controller.browserState.localStore.identifier == store,
+                          editableSpace(in: slot) != nil else { return }
+                    action(controller)
+                }
+                if slot.activeSpaceId == id {
+                    perform()
+                } else {
+                    slot.activate(spaceId: id, userInitiated: true, onSwapSettled: perform)
+                }
+            }
+        }
+
+        if let task = agent.tasksBySpaceId[id] {
+            let item = menu.addItem(
+                withTitle: NSLocalizedString("sidebar.agentContextMenu.showTranscriptAction", value: "Show Transcript",
+                    comment: "Agent pip context menu - open the agent console for this task"),
+                action: #selector(runSpaceMenuAction(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = { AgentTranscriptPanelController.shared.show(focusTaskId: task.taskId) }
+            menu.addItem(.separator())
+        }
+        addAction(SpaceMenuTitle.rename, enabled: !incognito) { self.renameSpace($0) }
+        addAction(SpaceMenuTitle.changeIcon) { _ in changeIcon() }
+        addPresentedAction(SpaceMenuTitle.editTheme) { controller in
+            guard let window = controller.window else { return }
+            SpaceThemeEditorPanelPresenter.shared.present(
+                spaceId: id, from: window, placement: .nearTrigger(triggerScreenPoint),
+                themeSource: controller.browserState.themeContext)
+        }
+        let profile = menu.addItem(withTitle: SpaceMenuTitle.changeProfile, action: nil, keyEquivalent: "")
+        profile.submenu = makeSpacesProfileSubmenu(for: space) { profileId in
+            guard let target = editableSpace(in: slot), !target.isAnyAgentSpace, !agent.isAgentSpace(id) else { return }
+            self.confirmSpaceProfileChange(target, to: profileId)
+        }
+        profile.isEnabled = !locked && !incognito && id != LocalStore.defaultSpaceId
+            && !space.isAnyAgentSpace && !agent.isAgentSpace(id)
+
+        menu.addItem(.separator())
+        addPresentedAction(TabAreaContextMenuHelper.newFolderTitle, enabled: !incognito) { controller in
+            TabAreaContextMenuHelper.newSidebarFolder(in: controller.browserState)
+        }
+        menu.addItem(.separator())
+        addAction(SpaceMenuTitle.delete, enabled: manager.canDeleteSpace(spaceId: id)) {
+            self.confirmSpaceDeletion($0)
+        }
+        return menu
+    }
+
+    @objc private func runSpaceMenuAction(_ sender: NSMenuItem) {
+        (sender.representedObject as? () -> Void)?()
+    }
+
     /// Appends the active-Space actions (Rename, Edit Theme, Change Profile,
     /// plus Change Icon when multiple Spaces exist) to `menu`, so other context
     /// menus — e.g. the sidebar / tab-area menu — can offer the same Space
@@ -2287,7 +2386,7 @@ extension AppController {
         menu.addItem(newSpaceItem)
 
         let renameItem = NSMenuItem(
-            title: NSLocalizedString("app.activeSpaceContextMenu.renameSpaceAction", value: "Rename Space\u{2026}", comment: "Active Space context menu - Rename the active Space"),
+            title: SpaceMenuTitle.rename,
             action: #selector(renameActiveSpace(_:)),
             keyEquivalent: ""
         )
@@ -2297,7 +2396,7 @@ extension AppController {
         let changeIconItem: NSMenuItem?
         if showsChangeIconItem {
             let item = NSMenuItem(
-                title: NSLocalizedString("app.tabAreaMenu.changeIcon", value: "Change Space Icon\u{2026}", comment: "Tab-area menu - opens the icon/emoji picker below the active Space's icon"),
+                title: SpaceMenuTitle.changeIcon,
                 action: #selector(requestActiveSpaceIconPicker(_:)),
                 keyEquivalent: ""
             )
@@ -2311,7 +2410,7 @@ extension AppController {
         let editThemeItem: NSMenuItem?
         if includesEditTheme {
             let item = NSMenuItem(
-                title: NSLocalizedString("app.activeSpaceContextMenu.themeSubmenuTitle", value: "Edit Theme\u{2026}", comment: "Active Space context menu - opens the theme editor for the active Space"),
+                title: SpaceMenuTitle.editTheme,
                 action: #selector(requestActiveSpaceThemeEditor(_:)),
                 keyEquivalent: ""
             )
@@ -2328,7 +2427,7 @@ extension AppController {
         }
 
         let changeProfileParent = NSMenuItem(
-            title: NSLocalizedString("app.activeSpaceContextMenu.profileSubmenuTitle", value: "Change Profile", comment: "Active Space context menu - Submenu to re-bind the active Space to another profile"),
+            title: SpaceMenuTitle.changeProfile,
             action: nil,
             keyEquivalent: ""
         )
@@ -2336,7 +2435,7 @@ extension AppController {
         menu.addItem(changeProfileParent)
 
         let deleteSpaceItem = NSMenuItem(
-            title: NSLocalizedString("app.activeSpaceContextMenu.deleteSpaceAction", value: "Delete Space\u{2026}", comment: "Active Space context menu - Delete the active Space"),
+            title: SpaceMenuTitle.delete,
             action: #selector(deleteActiveSpace(_:)),
             keyEquivalent: ""
         )
@@ -2459,6 +2558,7 @@ extension AppController {
             action: #selector(openBookmarkManager(_:)), target: self)
         add(NSLocalizedString("profile.menu.extensions", value: "Manage Extensions", comment: "Profile menu - Manage Extensions action"),
             action: #selector(commandDispatch(_:)), command: .IDC_MANAGE_EXTENSIONS, target: nil)
+        add(LibraryViewModule.title, action: #selector(openLibrary(_:)), command: .PHI_TOGGLE_LIBRARY, target: self)
         menu.addItem(.separator())
         add(NSLocalizedString("profile.menu.newTab", value: "New Tab", comment: "Profile menu - New Tab action"),
             action: #selector(commandDispatch(_:)), command: .IDC_NEW_TAB, target: nil)
@@ -2690,18 +2790,24 @@ extension AppController {
         rebuildDeleteProfileSubmenu(deleteSubmenu)
     }
 
-    private func makeSpacesProfileSubmenu(for space: Space?) -> NSMenu {
+    private func makeSpacesProfileSubmenu(for space: Space?, onSelect: ((String) -> Void)? = nil) -> NSMenu {
         let menu = NSMenu(title: NSLocalizedString("app.spacesMenu.profileSubmenu.title", value: "Change Profile", comment: "Spaces menu - Profile submenu title for the active Space"))
+        // Active-Space validation would overwrite a pip's checkmark.
+        menu.autoenablesItems = onSelect == nil
         // The agent's fallback profile belongs to the agent — the user can't
         // re-bind a normal Space to it (matches the create-Space pickers).
         for profile in ProfileManager.shared.userAssignableProfiles {
             let item = NSMenuItem(
                 title: profile.displayName,
-                action: #selector(selectSpaceProfile(_:)),
+                action: onSelect == nil ? #selector(selectSpaceProfile(_:)) : #selector(runSpaceMenuAction(_:)),
                 keyEquivalent: ""
             )
             item.target = self
-            item.representedObject = profile.profileId
+            if let onSelect {
+                item.representedObject = { onSelect(profile.profileId) }
+            } else {
+                item.representedObject = profile.profileId
+            }
             item.state = (profile.profileId == space?.profileId) ? .on : .off
             menu.addItem(item)
         }
@@ -2790,6 +2896,10 @@ extension AppController {
 
     @objc func renameActiveSpace(_ sender: Any?) {
         guard let space = currentActiveSpace() else { return }
+        renameSpace(space)
+    }
+
+    private func renameSpace(_ space: Space) {
         let name = MainActor.assumeIsolated { NSApp.runPhiTextInputAlert(
             title: NSLocalizedString("app.renameSpaceDialog.title", value: "Rename Space", comment: "Title of the rename-Space dialog"),
             message: NSLocalizedString("app.renameSpaceDialog.message", value: "Enter a new name for this Space.", comment: "Body of the rename-Space dialog"),

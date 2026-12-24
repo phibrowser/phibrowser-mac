@@ -90,6 +90,62 @@ enum ExtensionPopupAnchor {
     }
 }
 
+/// The views one window draws its extension icons and Extensions button with.
+/// Chromium asks for a popup's anchor when no click supplied one (the
+/// extension's keyboard shortcut, `chrome.action.openPopup()`), so each surface
+/// registers its views here and the popup opens where a click would open it.
+@MainActor
+final class ExtensionPopupAnchorRegistry {
+    private struct Entry {
+        weak var view: NSView?
+        /// `nil` for the Extensions button.
+        let extensionId: String?
+        weak var hoverContainer: NSView?
+    }
+
+    private var entries: [Entry] = []
+
+    nonisolated init() {}
+
+    /// Registers `view` as the icon of `extensionId`, or as the Extensions
+    /// button when `nil`. A view stands for its latest registration only.
+    /// `hoverContainer` is an ancestor hidden just because the pointer is
+    /// elsewhere: its buttons keep their place, so they still anchor a popup.
+    func register(_ view: NSView, extensionId: String?, hoverContainer: NSView? = nil) {
+        entries.removeAll { $0.view == nil || $0.view === view }
+        entries.append(Entry(view: view, extensionId: extensionId, hoverContainer: hoverContainer))
+    }
+
+    /// The popup anchor for `extensionId` in Chromium screen coordinates: its
+    /// icon, else the Extensions button, else `nil` when neither is shown.
+    func anchorRect(forExtensionId extensionId: String) -> NSRect? {
+        shownRect(for: extensionId) ?? shownRect(for: nil)
+    }
+
+    private func shownRect(for extensionId: String?) -> NSRect? {
+        for entry in entries where entry.extensionId == extensionId {
+            if let view = entry.view, Self.isShown(view, hoverContainer: entry.hoverContainer) {
+                return ExtensionPopupAnchor.rectOfView(view)
+            }
+        }
+        return nil
+    }
+
+    /// Whether `view` is in a visible window, not hidden, and not clipped away
+    /// (a collapsed sidebar, an icon scrolled out of the shelf).
+    private static func isShown(_ view: NSView, hoverContainer: NSView?) -> Bool {
+        guard view.window?.isVisible == true else { return false }
+        var current = view
+        var visible = view.bounds
+        while true {
+            if visible.isEmpty || (current.isHidden && current !== hoverContainer) { return false }
+            guard let parent = current.superview else { return true }
+            visible = parent.convert(visible, from: current).intersection(parent.bounds)
+            current = parent
+        }
+    }
+}
+
 extension PhiChromiumBridgeProtocol {
     /// Triggers an extension's action popup anchored to the clicked icon's
     /// rect (Chromium screen coordinates, from `ExtensionPopupAnchor`). An

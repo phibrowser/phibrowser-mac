@@ -27,8 +27,9 @@ disallowed rather than retrying.
 ### Agent-only profiles
 
 Some profiles belong to agents, not the user: they never appear in the user's
-Settings, profile pickers, or menus, are never synced, and hold none of the
-user's logins. `listProfiles()` marks them `agentOnly: true`. Use them when a
+ordinary profile pickers or menus and are never synced. They can be revealed
+in Settings ▸ Profiles. Newly created agent profiles start without the user's
+logins; converted profiles retain their existing browser data. `listProfiles()` marks them `agentOnly: true`. Use them when a
 task needs an isolated browsing environment rather than the user's own
 session — instead of creating a user profile the user never asked for and
 leaving it in their profile list.
@@ -40,6 +41,13 @@ leaving it in their profile list.
   its own (e.g. one per account the task juggles); pass its `profileId` as
   `{profile}` afterwards. Reuse it on later runs (find it in
   `listProfiles()` by name) instead of creating another.
+- `markProfileAsAgent(profileId)` converts an existing unused, unsynced local
+  profile on the user’s explicit request. Its browser data is preserved. A
+  synced profile is refused (`profile_synced`); the user can convert it in
+  Settings ▸ Profiles, which removes it from their other synced devices.
+- `markProfileAsUser(profileId)` makes an unused agent-only profile available
+  to the user again, preserving its data. Rename a reserved or duplicate name
+  first; the profile becomes eligible for sync.
 - `deleteProfile(profileId)` deletes an agent-only profile and all its data.
   Delete a profile you created once the task no longer needs it (a one-off
   isolated run); keep one you will reuse (per-account logins). Finish the

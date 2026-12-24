@@ -183,11 +183,14 @@ class PinnedTabItem: NSCollectionViewItem, NSMenuDelegate {
     private static let unreadDotInset: CGFloat = 6
     private var iconImageView: TabFaviconImageView!
     private var backgroundView: PinnedTabCardBackgroundView!
-    private var openIndicatorHost: TabDecorativeHostingView!
     private var peekBadge: PinnedPeekBadgeView!
-    private var discardedOutlineHost: TabDecorativeHostingView!
-    private var statusBadgeHost: TabDecorativeHostingView!
-    private var captureBadgeHost: TabRecordingIconHostingView!
+    // Created when first shown: most pins never show them, and every hosting
+    // view in a window makes moving any other in or out of it slower.
+    private var openIndicatorHost: TabDecorativeHostingView?
+    private var discardedOutlineHost: TabDecorativeHostingView?
+    private var statusBadgeHost: TabDecorativeHostingView?
+    private var captureBadgeHost: TabRecordingIconHostingView?
+    private var isStatusBadgeSuppressed = false
     private let unreadDot = SitePreviewUnreadDot()
     private let statusModel = TabStatusModel()
     private var tab: Tab?
@@ -240,9 +243,9 @@ class PinnedTabItem: NSCollectionViewItem, NSMenuDelegate {
         peekBadge.faviconImage = nil
         statusModel.prepareForReuse()
         updateStatusBadge(isSuppressed: false)
-        openIndicatorHost.isHidden = true
-        openIndicatorHost.alphaValue = 1
-        captureBadgeHost.isHidden = true
+        openIndicatorHost?.isHidden = true
+        openIndicatorHost?.alphaValue = 1
+        captureBadgeHost?.isHidden = true
         unreadDot.bind(url: nil, browserState: nil)
         tab = nil
         browserState = nil
@@ -297,19 +300,6 @@ class PinnedTabItem: NSCollectionViewItem, NSMenuDelegate {
         view.addSubview(backgroundView)
         backgroundView.addSubview(iconImageView)
 
-        openIndicatorHost = TabDecorativeHostingView(rootView: TabOpenIndicatorView())
-        openIndicatorHost.isHidden = true
-        backgroundView.addSubview(openIndicatorHost)
-
-        discardedOutlineHost = TabDecorativeHostingView(
-            rootView: TabDiscardedFaviconOutline(
-                model: statusModel,
-                faviconSize: Self.faviconSize,
-                faviconCornerRadius: Self.faviconCornerRadius
-            )
-        )
-        backgroundView.addSubview(discardedOutlineHost)
-
         // Layout.
         backgroundView.snp.makeConstraints { make in
             make.edges.equalToSuperview()
@@ -323,58 +313,11 @@ class PinnedTabItem: NSCollectionViewItem, NSMenuDelegate {
             ))
         }
 
-        openIndicatorHost.snp.makeConstraints { make in
-            make.centerX.equalTo(iconImageView)
-            make.top.equalTo(iconImageView.snp.bottom)
-                .offset(TabOpenIndicatorMetrics.pinnedSpacing)
-            make.size.equalTo(CGSize(
-                width: TabOpenIndicatorMetrics.diameter,
-                height: TabOpenIndicatorMetrics.diameter
-            ))
-        }
-
-        discardedOutlineHost.snp.makeConstraints { make in
-            make.center.equalTo(iconImageView)
-            make.size.equalTo(CGSize(
-                width: TabCornerBadgeMetrics.discardedOutlineSize(
-                    for: Self.faviconSize,
-                    cornerRadius: Self.faviconCornerRadius
-                ),
-                height: TabCornerBadgeMetrics.discardedOutlineSize(
-                    for: Self.faviconSize,
-                    cornerRadius: Self.faviconCornerRadius
-                )
-            ))
-        }
-
-        captureBadgeHost = .combiningCaptureState { [weak self] in
-            self?.tab.map { [$0] } ?? []
-        }
-        backgroundView.addSubview(captureBadgeHost)
-        captureBadgeHost.snp.makeConstraints { make in
-            make.trailing.equalTo(iconImageView).offset(3)
-            make.top.equalTo(iconImageView).offset(-3)
-            make.size.equalTo(TabCaptureBadgeMetrics.recordingDotSize)
-        }
-
         // In the card's corner, clear of the favicon, whose own badges can be red.
         backgroundView.addSubview(unreadDot)
         unreadDot.snp.makeConstraints { make in
             make.trailing.bottom.equalToSuperview().inset(Self.unreadDotInset)
             make.size.equalTo(SitePreviewUnreadDot.diameter)
-        }
-
-        statusBadgeHost = TabDecorativeHostingView(
-            rootView: TabCornerBadgeView(model: statusModel)
-        )
-        view.addSubview(statusBadgeHost)
-        statusBadgeHost.snp.makeConstraints { make in
-            make.top.trailing.equalTo(backgroundView)
-                .inset(-TabCornerBadgeMetrics.overhang)
-            make.size.equalTo(CGSize(
-                width: TabCornerBadgeMetrics.visualSize,
-                height: TabCornerBadgeMetrics.visualSize
-            ))
         }
 
         // Peek badge: straddling the top-right corner, above everything
@@ -397,6 +340,77 @@ class PinnedTabItem: NSCollectionViewItem, NSMenuDelegate {
         view.menu = contextMenu
     }
 
+    private func installOpenIndicatorIfNeeded() {
+        guard openIndicatorHost == nil else { return }
+        let host = TabDecorativeHostingView(rootView: TabOpenIndicatorView())
+        backgroundView.addSubview(host, positioned: .above, relativeTo: iconImageView)
+        host.snp.makeConstraints { make in
+            make.centerX.equalTo(iconImageView)
+            make.top.equalTo(iconImageView.snp.bottom)
+                .offset(TabOpenIndicatorMetrics.pinnedSpacing)
+            make.size.equalTo(CGSize(
+                width: TabOpenIndicatorMetrics.diameter,
+                height: TabOpenIndicatorMetrics.diameter
+            ))
+        }
+        openIndicatorHost = host
+    }
+
+    private func installDiscardedOutlineIfNeeded() {
+        guard discardedOutlineHost == nil else { return }
+        let host = TabDecorativeHostingView(
+            rootView: TabDiscardedFaviconOutline(
+                model: statusModel,
+                faviconSize: Self.faviconSize,
+                faviconCornerRadius: Self.faviconCornerRadius
+            )
+        )
+        backgroundView.addSubview(host, positioned: .above, relativeTo: iconImageView)
+        let size = TabCornerBadgeMetrics.discardedOutlineSize(
+            for: Self.faviconSize,
+            cornerRadius: Self.faviconCornerRadius
+        )
+        host.snp.makeConstraints { make in
+            make.center.equalTo(iconImageView)
+            make.size.equalTo(CGSize(width: size, height: size))
+        }
+        discardedOutlineHost = host
+    }
+
+    private func installStatusBadgeIfNeeded() {
+        guard statusBadgeHost == nil, !isStatusBadgeSuppressed,
+              statusModel.cornerBadgeStatus != nil else { return }
+        let host = TabDecorativeHostingView(
+            rootView: TabCornerBadgeView(model: statusModel)
+        )
+        view.addSubview(host, positioned: .below, relativeTo: peekBadge)
+        host.snp.makeConstraints { make in
+            make.top.trailing.equalTo(backgroundView)
+                .inset(-TabCornerBadgeMetrics.overhang)
+            make.size.equalTo(CGSize(
+                width: TabCornerBadgeMetrics.visualSize,
+                height: TabCornerBadgeMetrics.visualSize
+            ))
+        }
+        statusBadgeHost = host
+    }
+
+    private func updateCaptureBadge(isCapturing: Bool) {
+        if captureBadgeHost == nil, isCapturing {
+            let host = TabRecordingIconHostingView.combiningCaptureState { [weak self] in
+                self?.tab.map { [$0] } ?? []
+            }
+            backgroundView.addSubview(host, positioned: .below, relativeTo: unreadDot)
+            host.snp.makeConstraints { make in
+                make.trailing.equalTo(iconImageView).offset(3)
+                make.top.equalTo(iconImageView).offset(-3)
+                make.size.equalTo(TabCaptureBadgeMetrics.recordingDotSize)
+            }
+            captureBadgeHost = host
+        }
+        captureBadgeHost?.showCaptureState(isCapturing)
+    }
+
     func configure(
         with tab: Tab,
         browserState: BrowserState?,
@@ -410,10 +424,16 @@ class PinnedTabItem: NSCollectionViewItem, NSMenuDelegate {
         faviconLoadHandle = nil
         statusModel.configure(with: tab, in: browserState)
         updateStatusBadge(isSuppressed: false)
-        captureBadgeHost.bindCaptureState(of: [tab], into: &cancellables)
+        statusModel.objectWillChange
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] in self?.installStatusBadgeIfNeeded() }
+            .store(in: &cancellables)
+        TabRecordingIconHostingView.captureStatePublisher(of: [tab])
+            .sink { [weak self] in self?.updateCaptureBadge(isCapturing: $0) }
+            .store(in: &cancellables)
 
         setupFavicon()
-        updateOpenIndicatorOpacity()
+        updateReclaimedAppearance()
         unreadDot.bind(url: tab.pinnedUrl ?? tab.url, browserState: browserState)
         if let browserState {
             tabPreviewRegistration.configure(
@@ -436,9 +456,9 @@ class PinnedTabItem: NSCollectionViewItem, NSMenuDelegate {
 
         // Selection state is driven by the view controller.
         self.isSelected = tab.isActive
-        if let menu = view.menu {
-            if let populateContextMenu { populateContextMenu(menu) }
-            else { tab.makeContextMenu(on: menu) }
+        // Library's menu reads the store for every Space, so it waits for `menuNeedsUpdate`.
+        if let menu = view.menu, populateContextMenu == nil {
+            tab.makeContextMenu(on: menu)
         }
         
         // The pin whose icon picker is open stays highlighted while the
@@ -461,7 +481,9 @@ class PinnedTabItem: NSCollectionViewItem, NSMenuDelegate {
             }
             .store(in: &cancellables)
 
+        // `setupFavicon()` above already used the current values.
         tab.$liveFaviconData
+            .dropFirst()
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
                 self?.setupFavicon()
@@ -469,6 +491,7 @@ class PinnedTabItem: NSCollectionViewItem, NSMenuDelegate {
             .store(in: &cancellables)
 
         tab.$cachedFaviconData
+            .dropFirst()
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
                 self?.setupFavicon()
@@ -477,12 +500,14 @@ class PinnedTabItem: NSCollectionViewItem, NSMenuDelegate {
 
         tab.$customIcon
             .removeDuplicates()
+            .dropFirst()
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.setupFavicon() }
             .store(in: &cancellables)
 
         tab.$url
             .removeDuplicates()
+            .dropFirst()
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
                 self?.setupFavicon()
@@ -528,8 +553,8 @@ class PinnedTabItem: NSCollectionViewItem, NSMenuDelegate {
             }
             .removeDuplicates()
             .receive(on: DispatchQueue.main)
-            .sink { [weak self] opacity in
-                self?.openIndicatorHost.alphaValue = opacity
+            .sink { [weak self] _ in
+                self?.updateReclaimedAppearance()
             }
             .store(in: &cancellables)
 
@@ -585,24 +610,36 @@ class PinnedTabItem: NSCollectionViewItem, NSMenuDelegate {
         backgroundView.isSelected = isSelected
         backgroundView.layer?.borderWidth = 0
         backgroundView.layer?.borderColor = NSColor.clear.cgColor
-        openIndicatorHost.isHidden = !TabFaviconPresentation.showsOpenIndicator(
+        let showsOpenIndicator = TabFaviconPresentation.showsOpenIndicator(
             isOpened: tab?.hasWebContent == true,
             isActive: isSelected
         )
+        if showsOpenIndicator {
+            installOpenIndicatorIfNeeded()
+            updateReclaimedAppearance()
+        }
+        openIndicatorHost?.isHidden = !showsOpenIndicator
     }
 
-    private func updateOpenIndicatorOpacity() {
-        let opacity = TabFaviconPresentation.opacity(
-            isDiscarded: tab?.isDiscarded == true,
-            isUnloaded: tab?.isUnloaded == true
+    /// A discarded or unloaded tab gets a dashed outline and a dimmed open indicator.
+    private func updateReclaimedAppearance() {
+        let isDiscarded = tab?.isDiscarded == true
+        let isUnloaded = tab?.isUnloaded == true
+        openIndicatorHost?.alphaValue = TabFaviconPresentation.opacity(
+            isDiscarded: isDiscarded,
+            isUnloaded: isUnloaded
         )
-        openIndicatorHost.alphaValue = opacity
+        if TabFaviconPresentation.showsDashedOutline(isDiscarded: isDiscarded, isUnloaded: isUnloaded) {
+            installDiscardedOutlineIfNeeded()
+        }
     }
 
     private func updateStatusBadge(isSuppressed: Bool) {
+        isStatusBadgeSuppressed = isSuppressed
         statusBadgeHost?.setThemedContent(
             TabCornerBadgeView(model: statusModel, isSuppressed: isSuppressed)
         )
+        installStatusBadgeIfNeeded()
     }
 
     private func setupFavicon() {

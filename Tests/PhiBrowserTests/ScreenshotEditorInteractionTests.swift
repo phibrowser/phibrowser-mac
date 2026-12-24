@@ -448,11 +448,96 @@ final class ScreenshotEditorInteractionTests: XCTestCase {
         m.isEditingText = false; m.select(nil); canvas.synchronize(); XCTAssertTrue(viewport.annotationPopover.isHidden)
     }
 
-    private func historyKey(in window: NSWindow, semantic: String, characters: String = "z",
-                            flags: NSEvent.ModifierFlags = .command, code: UInt16 = 6) throws -> NSEvent {
+    private func shortcutEvent(in window: NSWindow, semantic: String, characters: String = "z",
+                               flags: NSEvent.ModifierFlags = .command, code: UInt16 = 6) throws -> NSEvent {
         try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0,
             windowNumber: window.windowNumber, context: nil, characters: characters,
             charactersIgnoringModifiers: semantic, isARepeat: false, keyCode: code))
+    }
+
+    func testSelectAllShortcutAndEditMenuSelectBothAnnotationsForCopyAndPaste() throws {
+        let editor = ScreenshotEditorWindowController(canvas: model().source, fileName: "Fixture.jpg")
+        let window = try XCTUnwrap(editor.window as? ScreenshotEditorWindow)
+        let canvas = ScreenshotCanvasView()
+        canvas.model = editor.model; window.contentView = canvas
+        let board = NSPasteboard.withUniqueName()
+        canvas.annotationPasteboard = board
+        defer { window.close(); board.releaseGlobally() }
+        XCTAssertTrue(window.makeFirstResponder(canvas))
+        let m = editor.model
+        let event = try shortcutEvent(in: window, semantic: "a", characters: "a", code: 0)
+        let item = NSMenuItem(title: "Select All", action: #selector(NSTextView.selectAll(_:)), keyEquivalent: "a")
+        XCTAssertTrue(window.performKeyEquivalent(with: event))
+        XCTAssertFalse(window.validateUserInterfaceItem(item))
+        draw(m, .rectangle, CGPoint(x: 100, y: 100), CGPoint(x: 300, y: 200))
+        draw(m, .ellipse, CGPoint(x: 400, y: 300), CGPoint(x: 550, y: 500))
+        let original = m.annotations
+        XCTAssertEqual(m.selectedIDs.count, 1)
+        XCTAssertTrue(window.performKeyEquivalent(with: event))
+        XCTAssertEqual(m.selectedObjects, original)
+        canvas.copy(nil)
+        canvas.paste(nil)
+        XCTAssertEqual(m.annotations.count, 4)
+        XCTAssertEqual(m.selectedIDs.count, 2)
+        m.undo()
+        m.select(original.first?.id)
+        XCTAssertTrue(window.validateUserInterfaceItem(item))
+        XCTAssertTrue(canvas.tryToPerform(#selector(NSTextView.selectAll(_:)), with: item))
+        XCTAssertEqual(m.selectedObjects, original)
+    }
+
+    func testCommandDDuplicatesSelectionBeforeTheBookmarkMenuCanHandleIt() throws {
+        let editor = ScreenshotEditorWindowController(canvas: model().source, fileName: "Fixture.jpg")
+        let window = try XCTUnwrap(editor.window as? ScreenshotEditorWindow)
+        defer { window.close() }
+        let m = editor.model
+        let ids = twoObjects(m)
+        let original = m.annotations
+        for (semantic, selectedIDs) in [("d", [ids[0]]), ("в", ids)] {
+            m.select(ids: Set(selectedIDs))
+            let selection = m.selectedObjects
+            let event = try shortcutEvent(in: window, semantic: semantic, characters: "d", code: 2)
+            XCTAssertTrue(window.performKeyEquivalent(with: event))
+            XCTAssertEqual(m.annotations.count, original.count + selection.count)
+            XCTAssertEqual(m.selectedObjects, Array(m.annotations.dropFirst(original.count)))
+            for (source, copy) in zip(selection, m.selectedObjects) {
+                XCTAssertNotEqual(copy.id, source.id)
+                XCTAssertEqual(copy.frame, source.frame.offsetBy(dx: 12, dy: 12))
+                XCTAssertEqual(copy.style, source.style)
+            }
+            m.undo()
+            XCTAssertEqual(m.annotations, original)
+            XCTAssertEqual(m.selectedObjects, selection)
+        }
+    }
+
+    func testDuplicateWithoutSelectionAndTextEditingShortcutsStayInEditor() throws {
+        let editor = ScreenshotEditorWindowController(canvas: model().source, fileName: "Fixture.jpg")
+        let window = try XCTUnwrap(editor.window as? ScreenshotEditorWindow)
+        let canvas = ScreenshotCanvasView()
+        canvas.model = editor.model; window.contentView = canvas
+        defer { window.close() }
+        let m = editor.model
+        draw(m, .rectangle, CGPoint(x: 100, y: 100), CGPoint(x: 300, y: 200))
+        let original = m.annotations
+        let event = try shortcutEvent(in: window, semantic: "d", characters: "d", code: 2)
+        let shifted = try shortcutEvent(in: window, semantic: "d", characters: "D", flags: [.command, .shift], code: 2)
+        XCTAssertFalse(window.performKeyEquivalent(with: shifted))
+        XCTAssertEqual(m.annotations, original)
+        m.select(nil)
+        XCTAssertTrue(window.performKeyEquivalent(with: event))
+        XCTAssertEqual(m.annotations, original)
+        m.select(original.first?.id)
+        canvas.beginText(at: CGPoint(x: 400, y: 300))
+        let entry = try XCTUnwrap(canvas.textEntry)
+        entry.insertText("Draft", replacementRange: NSRange(location: NSNotFound, length: 0))
+        let selectAll = try shortcutEvent(in: window, semantic: "a", characters: "a", code: 0)
+        XCTAssertTrue(window.performKeyEquivalent(with: selectAll))
+        XCTAssertEqual(entry.selectedRange(), NSRange(location: 0, length: 5))
+        XCTAssertTrue(window.performKeyEquivalent(with: event))
+        XCTAssertTrue(m.isEditingText)
+        XCTAssertEqual(entry.string, "Draft")
+        XCTAssertEqual(m.annotations, original)
     }
 
     func testHistoryShortcutsUseASCIICommandEquivalentForNonLatinEvents() throws {
@@ -464,14 +549,14 @@ final class ScreenshotEditorInteractionTests: XCTestCase {
         let original = m.annotations
         // Synthetic event pairs cover kana, Hangul, Cyrillic, and an empty IME semantic value.
         for semantic in ["つ", "ㅋ", "я", "", "z"] {
-            XCTAssertTrue(window.performKeyEquivalent(with: try historyKey(in: window, semantic: semantic)))
+            XCTAssertTrue(window.performKeyEquivalent(with: try shortcutEvent(in: window, semantic: semantic)))
             XCTAssertTrue(m.annotations.isEmpty, semantic)
-            XCTAssertTrue(window.performKeyEquivalent(with: try historyKey(in: window, semantic: semantic,
+            XCTAssertTrue(window.performKeyEquivalent(with: try shortcutEvent(in: window, semantic: semantic,
                 characters: "Z", flags: [.command, .shift])))
             XCTAssertEqual(m.annotations, original, semantic)
         }
         // A semantic Z on a different physical key must still work (for example, QWERTZ).
-        XCTAssertTrue(window.performKeyEquivalent(with: try historyKey(in: window, semantic: "z", code: 16)))
+        XCTAssertTrue(window.performKeyEquivalent(with: try shortcutEvent(in: window, semantic: "z", code: 16)))
         XCTAssertTrue(m.annotations.isEmpty)
     }
 
@@ -486,10 +571,10 @@ final class ScreenshotEditorInteractionTests: XCTestCase {
         canvas.beginText(at: CGPoint(x: 400, y: 300))
         let entry = try XCTUnwrap(canvas.textEntry)
         entry.insertText("Text", replacementRange: NSRange(location: NSNotFound, length: 0))
-        XCTAssertTrue(window.performKeyEquivalent(with: try historyKey(in: window, semantic: "ㅋ")))
+        XCTAssertTrue(window.performKeyEquivalent(with: try shortcutEvent(in: window, semantic: "ㅋ")))
         XCTAssertEqual(entry.string, "")
         XCTAssertEqual(editor.model.annotations, original)
-        XCTAssertTrue(window.performKeyEquivalent(with: try historyKey(in: window, semantic: "ㅋ",
+        XCTAssertTrue(window.performKeyEquivalent(with: try shortcutEvent(in: window, semantic: "ㅋ",
             characters: "Z", flags: [.command, .shift])))
         XCTAssertEqual(entry.string, "Text")
         XCTAssertEqual(editor.model.annotations, original)
@@ -502,10 +587,10 @@ final class ScreenshotEditorInteractionTests: XCTestCase {
         defer { window.close() }
         draw(editor.model, .rectangle, CGPoint(x: 100, y: 100), CGPoint(x: 300, y: 200))
         let original = editor.model.annotations
-        _ = window.performKeyEquivalent(with: try historyKey(in: window, semantic: ";", characters: ";"))
+        _ = window.performKeyEquivalent(with: try shortcutEvent(in: window, semantic: ";", characters: ";"))
         XCTAssertEqual(editor.model.annotations, original)
         for flags: NSEvent.ModifierFlags in [[], .shift, [.command, .option], [.command, .control], [.command, .function]] {
-            _ = window.performKeyEquivalent(with: try historyKey(in: window, semantic: "ㅋ", flags: flags))
+            _ = window.performKeyEquivalent(with: try shortcutEvent(in: window, semantic: "ㅋ", flags: flags))
             XCTAssertEqual(editor.model.annotations, original)
         }
     }

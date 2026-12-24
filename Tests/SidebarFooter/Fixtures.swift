@@ -7,7 +7,7 @@ import Combine
 enum SidebarPosition { static let isOnRight = false }
 enum PhiPreferences {
     enum GeneralSettings: String {
-        case sidebarBottomBarShowsProfile, sidebarBottomBarShowsDownloads
+        case sidebarBottomBarShowsProfile, sidebarBottomBarShowsLibrary, sidebarBottomBarShowsArchive, sidebarBottomBarShowsDownloads
         case sidebarBottomBarShowsMemory, sidebarBottomBarShowsFeedback, sidebarBottomBarShowsChat
         var defaultValue: Bool { true }
         static let sidebarBottomBarOrderKey = "sidebarBottomBarOrder"
@@ -17,6 +17,17 @@ class ApplicationState { static let shared = ApplicationState(); let isGuest = f
 class DownloadButtonViewModel: ObservableObject { let downloadsManager: Int? = nil }
 class NotificationCardManager: ObservableObject { @Published var latestCard: Int? = 1 }
 enum WebContentConstant { static let edgesSpacing: CGFloat = 8 }
+enum LibraryViewModule { static let title = "Library" }
+struct HeaderControlAnchorView: View {
+    let onResolve: (NSView) -> Void
+    var body: some View { EmptyView() }
+}
+enum CommandWrapper { case PHI_TOGGLE_LIBRARY }
+struct CommandShortcutTooltipContent: View {
+    let title: String; let command: CommandWrapper
+    var body: some View { EmptyView() }
+}
+extension View { func customTooltip<Content: View>(@ViewBuilder content: () -> Content) -> some View { self } }
 struct ProfileButton: View {
     enum Surface { case sidebar }; let surface: Surface
     var body: some View { Button {} label: { Image(systemName: "person.crop.circle.fill").resizable().frame(width: 24, height: 24) }.buttonStyle(.plain) }

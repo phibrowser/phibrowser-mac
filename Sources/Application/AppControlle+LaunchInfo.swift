@@ -491,6 +491,10 @@ extension AppController {
         if let tabAutoArchive = UserDefaults.standard.object(forKey: TabArchiveCoordinator.autoArchiveEnabledMirrorKey) as? Bool {
             properties["tab_auto_archive_enabled"] = tabAutoArchive
         }
+        // Chromium owns this switch; read the mirror. Unknown until the first launch that writes it.
+        if let adaptiveTint = UserDefaults.standard.object(forKey: AdaptiveDarkModePreference.enabledMirrorKey) as? Bool {
+            properties["adaptive_tint_enabled"] = adaptiveTint
+        }
         // Chromium owns these switches and is not up yet; read the Mac-side mirror.
         properties.merge(ContentBlockingAnalytics.snapshotProperties()) { current, _ in current }
         // The account and its keys are not loaded yet; read the sync layer's mirror.

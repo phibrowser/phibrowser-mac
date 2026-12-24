@@ -36,13 +36,15 @@ extension SpaceSessionWindowController {
     }
 
     func handleCloseTab() -> Bool {
-        if dismissLibraryIfVisible() { return true }
         if searchTabsContainerViewController?.hasShown ?? false {
             searchTabsContainerViewController?.hideSearchTabs()
             return true
         }
         if omniBoxContainerViewController?.hasShown ?? false {
             omniBoxContainerViewController?.hideOmniBox()
+            return true
+        }
+        if closeLibraryForCloseTab() {
             return true
         }
         // In multi-select mode Cmd+W closes the whole selection instead of

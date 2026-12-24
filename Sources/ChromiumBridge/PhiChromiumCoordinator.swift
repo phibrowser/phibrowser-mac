@@ -560,6 +560,7 @@ import SwiftUI
         // subscribe time — the startup path's own silent unlock covers that;
         // this only reacts to a *later* load/create.
         profilesCancellable = ProfileManager.shared.$profiles
+            .map { ProfileManager.userAssignableProfiles(in: $0) }
             .removeDuplicates { $0.map(\.profileId) == $1.map(\.profileId) }
             .dropFirst()
             .sink { [weak self] profiles in
@@ -2687,6 +2688,10 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
             || ApplicationState.shared.isGuest
     }
 
+    func isMemoryCollectionEnabled(forProfileId profileId: String) -> Bool {
+        MainActor.assumeIsolated { ProfileMemoryCollection.isEnabled(profileID: profileId) }
+    }
+
     /// Returns the current Phi account identity from the same per-account
     /// profile cache used by the Mac account settings page. The ID-token
     /// identity covers the short window before the init prefetch completes.
@@ -3768,6 +3773,16 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
         ) { _ in
             Task { @MainActor in PhiChromiumCoordinator.shared.invalidateSyncKeyController() }
         }
+        // Another account has its own memory switches: Lexington must not keep
+        // the previous account's answer until its next re-read.
+        NotificationCenter.default.addObserver(
+            forName: .mainAccountChanged, object: nil, queue: .main
+        ) { _ in
+            Task { @MainActor in
+                ProfileMemoryCollection.notifyChanged(
+                    profileIDs: ProfileManager.shared.profiles.map(\.profileId))
+            }
+        }
 
         NotificationCenter.default.addObserver(
             forName: .loginStatusRefreshCompleted, object: nil, queue: .main
@@ -4086,6 +4101,27 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
                             windowId: windowId)
     }
 
+    @objc(showBrowserFullscreenExitHint:toastId:message:keycap:)
+    func showBrowserFullscreenExitHint(_ windowId: Int64, toastId: String,
+                                       message: String, keycap: String) -> Bool {
+        guard Thread.isMainThread, !message.isEmpty, let id = UUID(uuidString: toastId),
+              let controller = BrowserWindowControllersManager.shared.controller(for: Int(windowId))
+        else { return false }
+        // A background Space must not present a hint over the current one.
+        guard controller.isPresentedOrLegacy else { return true }
+        return OverlayToastCenter.shared.showBrowserFullscreenExitHint(
+            message: message, keycap: keycap, id: id, windowId: controller.windowId)
+    }
+
+    @objc(showContentFullscreenExitHint:message:keycap:)
+    func showContentFullscreenExitHint(_ windowId: Int64, message: String, keycap: String) -> (() -> Void)? {
+        guard Thread.isMainThread, !message.isEmpty, !keycap.isEmpty,
+              let controller = BrowserWindowControllersManager.shared.controller(for: Int(windowId)),
+              let window = controller.window else { return nil }
+        guard controller.isPresentedOrLegacy else { return {} }
+        return ContentFullscreenHintPanel.present(over: window, message: message, keycap: keycap)
+    }
+
     @objc(showToast:windowId:toastId:message:shareURL:duration:)
     func showToast(_ tabId: Int64, windowId: Int64, toastId: String,
                    message: String, shareURL: String, duration: TimeInterval) -> Bool {
@@ -4344,6 +4380,19 @@ extension PhiChromiumCoordinator {
         BrowserWindowControllersManager.shared
             .getBrowserState(for: windowId.intValue)?
             .opensAutoPeek(forLinkFrom: sourceTabId.intValue, urlString: url) ?? false
+    }
+
+    // Synchronous query from Chromium as it opens an extension popup no click
+    // asked for: where this window shows the extension's icon.
+    func extensionPopupAnchorRect(forExtensionId extensionId: String,
+                                  windowId: Int64) -> NSValue? {
+        MainActor.assumeIsolated {
+            BrowserWindowControllersManager.shared
+                .getBrowserState(for: windowId.intValue)?
+                .extensionManager.popupAnchors
+                .anchorRect(forExtensionId: extensionId)
+                .map(NSValue.init(rect:))
+        }
     }
 
     // Content blocking of a profile published a new rule generation or

@@ -258,7 +258,96 @@ final class ShellFullscreenOwnerTests: XCTestCase {
         userTab.isInContentFullscreen = false
     }
 
+    // MARK: - Key after a restored fullscreen
+
+    func testOnlyAVisibleShellTakesKeyFromAWindowOutOfView() {
+        XCTAssertTrue(keyLeftOnAnotherSpace.takesKey, "key is on a window in a Space off screen")
+        var state = keyLeftOnAnotherSpace
+        state.keyWindowIsOnActiveSpace = nil
+        XCTAssertTrue(state.takesKey, "no window is key")
+
+        let refusals: [(String, (inout SpaceWindowSlot.RestoredFullScreenKeyState) -> Void)] = [
+            ("another app is active", { $0.isAppActive = false }),
+            ("a modal window is up", { $0.hasModalWindow = true }),
+            ("the user moved to another Space", { $0.isOnActiveSpace = false }),
+            ("the shell or its find bar is key", { $0.groupOwnsKey = true }),
+            ("the key window is in view", { $0.keyWindowIsOnActiveSpace = true }),
+        ]
+        for (reason, change) in refusals {
+            var state = keyLeftOnAnotherSpace
+            change(&state)
+            XCTAssertFalse(state.takesKey, reason)
+        }
+    }
+
+    /// Reopening with a fullscreen window that was not the last active one
+    /// left key on the other window, in a Space off screen: Cmd-F did nothing
+    /// in the window on screen (feedback #565).
+    func testARestoredFullscreenTakesKeyOnceOneTurnAfterItSettles() async throws {
+        let (slot, keyTakes) = try await makeSlotReenteringRestoredFullscreen()
+        transition(slot, toFullScreen: true)
+        XCTAssertEqual(keyTakes(), 0, "nothing takes key from inside the settle")
+        await drainMainQueue()
+        XCTAssertEqual(keyTakes(), 1, "the shell takes key one turn after the settle")
+
+        slot.shellFullScreenDidSettle()
+        await drainMainQueue()
+        XCTAssertEqual(keyTakes(), 1, "a later settle does not take key again")
+    }
+
+    func testAFullscreenTheUserOrAPageEntersLeavesKeyAlone() async throws {
+        let (slot, sessions) = try makeSlot(spaceIds: ["first"])
+        var keyTakes = 0
+        slot.toggleShellFullScreenForTesting = {}
+        slot.restoredFullScreenKeyStateForTesting = keyLeftOnAnotherSpace
+        slot.takeKeyForRestoredFullScreenForTesting = { keyTakes += 1 }
+
+        transition(slot, toFullScreen: true)
+        await drainMainQueue()
+        transition(slot, toFullScreen: false)
+        slot.sessionRequestedShellFullscreen(sessions[0], fullscreen: true)
+        transition(slot, toFullScreen: true)
+        await drainMainQueue()
+        XCTAssertEqual(keyTakes, 0)
+    }
+
+    func testARestoredFullscreenThatFailsOrIsLeftDropsItsClaimToKey() async throws {
+        let (failed, failedTakes) = try await makeSlotReenteringRestoredFullscreen()
+        failed.shellFullScreenWillChange(isFullScreen: true)
+        failed.shellFullScreenDidFail()
+        transition(failed, toFullScreen: true)
+        await drainMainQueue()
+        XCTAssertEqual(failedTakes(), 0, "the user's enter after a failed re-entry is not the restore's")
+
+        let (left, leftTakes) = try await makeSlotReenteringRestoredFullscreen()
+        transition(left, toFullScreen: true)
+        left.shellFullScreenWillChange(isFullScreen: false)
+        await drainMainQueue()
+        XCTAssertEqual(leftTakes(), 0, "a shell already leaving fullscreen does not take key")
+    }
+
     // MARK: - Helpers
+
+    /// What the restore leaves behind in the reported case.
+    private let keyLeftOnAnotherSpace = SpaceWindowSlot.RestoredFullScreenKeyState(
+        isAppActive: true, hasModalWindow: false, isOnActiveSpace: true,
+        groupOwnsKey: false, keyWindowIsOnActiveSpace: false)
+
+    /// A slot whose restore has just sent the toggle back into fullscreen,
+    /// and how often it has taken key since.
+    private func makeSlotReenteringRestoredFullscreen() async throws -> (SpaceWindowSlot, () -> Int) {
+        let (slot, sessions) = try makeSlot(spaceIds: ["first"])
+        var toggles = 0
+        var keyTakes = 0
+        slot.toggleShellFullScreenForTesting = { toggles += 1 }
+        slot.restoredFullScreenKeyStateForTesting = keyLeftOnAnotherSpace
+        slot.takeKeyForRestoredFullScreenForTesting = { keyTakes += 1 }
+        slot.markPendingRestoreFullScreen()
+        slot.presentRequestedSession(sessions[0], activate: false)
+        await drainMainQueue()
+        XCTAssertEqual(toggles, 1, "precondition: the restored slot re-enters fullscreen")
+        return (slot, { keyTakes })
+    }
 
     /// A shell presenting the first of `spaceIds`, each Space with one
     /// focused tab.

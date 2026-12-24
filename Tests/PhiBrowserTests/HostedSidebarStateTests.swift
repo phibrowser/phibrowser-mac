@@ -345,6 +345,136 @@ final class HostedSidebarStateTests: XCTestCase {
         host.finishSpaceSwitch()
     }
 
+    func testFirstPinDropBelowExtensionsKeepsGridAndAcceptsTab() async throws {
+        try await checkFirstPinDrop(style: .docked, extensions: 2, gridHeight: 39)
+    }
+
+    func testFirstPinDropBelowTwoExtensionRowsInFloatingSidebar() async throws {
+        try await checkFirstPinDrop(style: .floating, extensions: 7, gridHeight: 75)
+    }
+
+    func testFirstPinDropWithoutExtensionsStillOpensFromHeader() async throws {
+        try await checkFirstPinDrop(style: .docked, extensions: 0, gridHeight: 0)
+    }
+
+    func testCrossWindowDragOverExtensionsDoesNotStartDestinationSession() async throws {
+        let source = makeState(spaceId: "drag-source")
+        let target = makeState(spaceId: "drag-target")
+        let tab = Tab(guid: 902, url: "https://example.test/drag", isActive: true, index: 0)
+        source.tabs = [tab]
+        target.extensionManager.extensionChanged([["id": "ext", "name": "Extension", "isPinned": true]])
+        target.extensionManager.shouldDisplayExtensionsWithinSidebar = true
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 192, height: 39),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        let controller = PinnedTabViewController(state: target)
+        window.contentView = controller.view
+        controller.setActive(true)
+        defer { controller.setActive(false) }
+        await drainPresentationUpdates()
+        controller.view.layoutSubtreeIfNeeded()
+        let grid = try XCTUnwrap(controller.view.subviews.compactMap { $0 as? ReorderingCollectionView }.first)
+        let location = grid.convert(NSPoint(x: 96, y: 19), to: nil)
+        let drag = SidebarTabDrop(window: window, location: location, tabID: tab.guid)
+        defer { drag.draggingPasteboard.releaseGlobally() }
+        drag.draggingPasteboard.setString(String(source.windowId), forType: .sourceWindowId)
+
+        source.tabDraggingSession.begin(draggingItem: tab, screenLocation: window.convertPoint(toScreen: location))
+        XCTAssertEqual(grid.draggingEntered(drag), .move)
+        XCTAssertEqual(grid.draggingUpdated(drag), .move)
+        XCTAssertFalse(controller.isEmptyDropZoneRevealed)
+        grid.draggingExited(drag)
+        source.tabDraggingSession.cancel()
+        grid.draggingEnded(drag)
+        await drainPresentationUpdates()
+
+        XCTAssertFalse(target.tabDraggingSession.snapshot.isDragging)
+        XCTAssertFalse(target.isDraggingTab)
+        XCTAssertEqual(controller.displayedHeight, 39)
+    }
+
+    private func checkFirstPinDrop(style: SidebarSpacePageViewController.Style,
+                                   extensions: Int, gridHeight: CGFloat) async throws {
+        let cacheKey = "Sidebar.pinnedTabsContainerHeight.v1"
+        let previousHeight = UserDefaults.standard.object(forKey: cacheKey)
+        defer { UserDefaults.standard.set(previousHeight, forKey: cacheKey) }
+        UserDefaults.standard.removeObject(forKey: cacheKey)
+        let state = makeState(spaceId: "first-pin")
+        let tab = Tab(guid: 901, url: "https://example.test/first", isActive: true, index: 0)
+        state.tabs = [tab]
+        state.updateNormalTabs()
+        state.extensionManager.extensionChanged((0..<extensions).map {
+            ["id": "ext-\($0)", "name": "Extension \($0)", "isPinned": true, "pinnedIndex": $0]
+        })
+        state.extensionManager.shouldDisplayExtensionsWithinSidebar = extensions > 0
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 192, height: 600),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        let page = SidebarSpacePageViewController(state: state, style: style)
+        page.view.frame = NSRect(x: 0, y: 0, width: 192, height: 500)
+        window.contentView?.addSubview(page.view)
+        page.setContentActive(true)
+        defer { page.setContentActive(false) }
+        let band = page.spaceSwitchPinnedStrip
+        let grid = try XCTUnwrap(descendants(of: band).compactMap { $0 as? ReorderingCollectionView }.first)
+        let root = try XCTUnwrap(grid.superview as? DragAwareView)
+        let hint = try XCTUnwrap(root.subviews.compactMap { $0 as? DragAwareView }.first)
+        func waitForHeight(_ height: CGFloat) async throws {
+            let deadline = Date().addingTimeInterval(2)
+            while band.frame.height != height && Date() < deadline {
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            XCTAssertEqual(band.frame.height, height)
+        }
+
+        try await waitForHeight(gridHeight)
+        await drainPresentationUpdates()
+        let originalGrid = grid.convert(grid.bounds, to: nil)
+        let overGap = window.convertPoint(toScreen: NSPoint(x: originalGrid.midX, y: originalGrid.midY))
+        let header = window.convertPoint(toScreen: NSPoint(x: 96, y: 550))
+        let below = window.convertPoint(toScreen: NSPoint(x: originalGrid.midX, y: originalGrid.minY - 20))
+        let session = state.tabDraggingSession
+        session.begin(draggingItem: tab, screenLocation: below)
+        session.update(screenLocation: below)
+        XCTAssertTrue(hint.isHidden)
+        session.update(screenLocation: extensions > 0 ? overGap : header)
+        try await waitForHeight(gridHeight + 100)
+        if extensions > 0 {
+            XCTAssertFalse(grid.isHidden)
+            XCTAssertEqual(grid.convert(grid.bounds, to: nil), originalGrid)
+        }
+        XCTAssertFalse(hint.isHidden)
+        XCTAssertEqual(hint.convert(hint.bounds, to: nil).midY, band.convert(band.bounds, to: nil).minY + 50, accuracy: 1)
+        XCTAssertEqual(UserDefaults.standard.double(forKey: cacheKey), style == .docked ? gridHeight : 0)
+        session.cancel()
+        try await waitForHeight(gridHeight)
+        XCTAssertTrue(hint.isHidden)
+
+        session.begin(draggingItem: tab, screenLocation: below)
+        session.update(screenLocation: header)
+        try await waitForHeight(gridHeight + 100)
+        let location = NSPoint(x: originalGrid.midX, y: hint.convert(hint.bounds, to: nil).midY)
+        var target = window.contentView?.hitTest(location)
+        while let view = target, !view.registeredDraggedTypes.contains(.normalTab) {
+            target = view.superview
+        }
+        XCTAssertTrue(target === root)
+        let drag = SidebarTabDrop(window: window, location: location, tabID: tab.guid)
+        defer { drag.draggingPasteboard.releaseGlobally() }
+        XCTAssertEqual(root.draggingEntered(drag), .copy)
+        XCTAssertTrue(root.prepareForDragOperation(drag))
+        XCTAssertTrue(root.performDragOperation(drag))
+        let pinnedHeight = extensions > 0 ? gridHeight + 8 + 45 : 5 + 45 + 6
+        try await waitForHeight(pinnedHeight)
+        XCTAssertEqual(state.pinnedTabs.first?.guidInLocalDB, try XCTUnwrap(tab.guidInLocalDB))
+        XCTAssertEqual(grid.numberOfItems(inSection: 1), 1)
+        XCTAssertTrue(hint.isHidden)
+        XCTAssertEqual(UserDefaults.standard.double(forKey: cacheKey), style == .docked ? pinnedHeight : 0)
+
+        session.begin(draggingItem: tab, screenLocation: below)
+        session.update(screenLocation: header)
+        XCTAssertTrue(hint.isHidden, "The grid already has a pinned tab")
+        session.cancel()
+    }
+
     func testPinnedPreparationReconcilesChangesBeforePublisherDelivery() throws {
         let state = makeState(spaceId: "pinned-prepare")
         let controller = PinnedTabViewController(state: state)
@@ -481,6 +611,75 @@ final class HostedSidebarStateTests: XCTestCase {
         let root = try XCTUnwrap(page.view as? BackdropContainerView)
         XCTAssertFalse(root.paintsBackdrop)
         XCTAssertNil(root.backdrop)
+    }
+
+    func testNativeFullscreenEscapePairsThePressWithReleaseOrCancellation() throws {
+        // Deliver the native cancel action to the fixture's own window.
+        // NSApp's key window can belong to the test host during startup.
+        final class Button: NSButton {
+            override func keyDown(with event: NSEvent) {
+                window?.cancelOperation(self)
+            }
+        }
+
+        final class Session: SpaceSessionWindowController {
+            var presses = 0
+            var releases = 0
+            var postPasses = 0
+
+            override func beginFullscreenEscape() -> (() -> Void)? {
+                presses += 1
+                return { [weak self] in self?.releases += 1 }
+            }
+
+            override func postHandleKeyEquivalent(_ event: NSEvent) -> PhiKeyEquivalentHandling {
+                postPasses += 1
+                return .unhandled
+            }
+        }
+
+        let slot = makeSlot()
+        let window = try XCTUnwrap(slot.shell?.window)
+        let state = makeState(spaceId: "first")
+        let session = Session(window: window, windowId: state.windowId,
+            profileId: state.profileId, spaceId: state.spaceId, account: store.account,
+            slot: slot, browserState: state, dormant: true)
+        fixtureSessions.append(session)
+        session.presentInShell(completing: false, deferringChromium: true)
+        let button = Button(title: "Focus", target: nil, action: nil)
+        window.contentView?.addSubview(button)
+        window.orderFront(nil)
+        XCTAssertTrue(window.makeFirstResponder(button))
+        state.toggleFullScreenMode(true)
+
+        func escape(_ type: NSEvent.EventType, repeatKey: Bool = false) throws {
+            let event = try XCTUnwrap(NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}",
+                isARepeat: repeatKey, keyCode: 53))
+            window.sendEvent(event)
+        }
+
+        try escape(.keyDown)
+        try escape(.keyDown, repeatKey: true)
+        XCTAssertEqual(session.presses, 1)
+        XCTAssertEqual(session.postPasses, 0, "The accelerator pass must not start a second hold")
+        try escape(.keyUp)
+        XCTAssertEqual(session.releases, 1)
+        XCTAssertTrue(window.firstResponder === button)
+
+        state.toggleFullScreenMode(false)
+        try escape(.keyDown)
+        try escape(.keyUp)
+        XCTAssertEqual(session.presses, 1, "Windowed Esc must keep its regular shortcut path")
+        XCTAssertEqual(session.postPasses, 1)
+
+        state.toggleFullScreenMode(true)
+        try escape(.keyDown)
+        window.resignKey()
+        XCTAssertEqual(session.releases, 2, "The release can go to another window")
+        try escape(.keyUp)
+        XCTAssertEqual(session.releases, 2)
     }
 
     func testConcealingASessionDropsItsLiftedFullscreenPage() async throws {
@@ -2054,6 +2253,35 @@ final class HostedSidebarStateTests: XCTestCase {
             DispatchQueue.main.async { continuation.resume() }
         }
     }
+}
+
+private final class SidebarTabDrop: NSObject, NSDraggingInfo {
+    let draggingDestinationWindow: NSWindow?
+    let draggingLocation: NSPoint
+    let draggingPasteboard = NSPasteboard.withUniqueName()
+    let draggingSourceOperationMask: NSDragOperation = [.move, .copy]
+    let draggingSource: Any? = NSOutlineView()
+    let draggingSequenceNumber = 1
+    var draggedImageLocation: NSPoint { draggingLocation }
+    var draggedImage: NSImage? { nil }
+    var draggingFormation: NSDraggingFormation = .none
+    var animatesToDestination = false
+    var numberOfValidItemsForDrop = 1
+    var springLoadingHighlight: NSSpringLoadingHighlight { .none }
+
+    @MainActor init(window: NSWindow, location: NSPoint, tabID: Int) {
+        draggingDestinationWindow = window
+        draggingLocation = location
+        super.init()
+        draggingPasteboard.setString(String(tabID), forType: .normalTab)
+    }
+
+    func resetSpringLoading() {}
+    func slideDraggedImage(to screenPoint: NSPoint) {}
+    override func namesOfPromisedFilesDropped(atDestination dropDestination: URL) -> [String]? { nil }
+    func enumerateDraggingItems(options: NSDraggingItemEnumerationOptions, for view: NSView?,
+                                classes: [AnyClass], searchOptions: [NSPasteboard.ReadingOptionKey: Any],
+                                using block: (NSDraggingItem, Int, UnsafeMutablePointer<ObjCBool>) -> Void) {}
 }
 
 final class SidebarCaptureProbe: NSView {

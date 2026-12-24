@@ -237,6 +237,13 @@ class OmniBoxTextField: NSView {
         ])
     }
     
+    /// Whether `editor` is editing an omnibox that has no typing left to undo or redo.
+    static func hasNothingToReplay(in editor: NSTextView, redo: Bool) -> Bool {
+        guard editor.delegate is OmniBoxInputTextField, !editor.hasMarkedText(),
+              let history = editor.undoManager else { return false }
+        return redo ? !history.canRedo : !history.canUndo
+    }
+
     func selectAll() {
         if let fieldEditor = textFiled.currentEditor() {
             fieldEditor.selectAll(nil)

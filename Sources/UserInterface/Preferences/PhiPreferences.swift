@@ -159,11 +159,15 @@ extension PhiPreferences {
         case sidebarHeaderShowsForward
         case sidebarHeaderShowsReload
         case sidebarBottomBarShowsProfile // Sidebar bottom bar entries the user can toggle from the sidebar context menu
+        case sidebarBottomBarShowsLibrary
+        case sidebarBottomBarShowsArchive
         case sidebarBottomBarShowsDownloads
         case sidebarBottomBarShowsMemory
         case sidebarBottomBarShowsFeedback
         case sidebarBottomBarShowsChat
         case topBarShowsProfile // Comfortable layout top bar entries the user can toggle from the tab strip context menu
+        case topBarShowsLibrary
+        case topBarShowsArchive
         case topBarShowsDownloads
         case topBarShowsMemory
         case topBarShowsFeedback
@@ -173,6 +177,8 @@ extension PhiPreferences {
         case keepPinnedTabsLoaded // Keep opened Pinned tabs in memory instead of letting them be unloaded; per-Mac, not synced
         case shortHighlightLinksEnabled // Use the sharing service for Copy Link to Highlight
         case spacesFeatureEnabled // Master gate for Spaces + profile management UI; defaults on, no user-facing toggle
+        case suppressBrowserFullscreenExitHint // Local to this Mac, shared across windows
+        case suppressContentFullscreenExitHint // Page fullscreen has a different exit gesture
         case suppressCloseIncognitoSpaceWarning // "Do not ask again" on the close-Incognito-Space confirmation
         case peekViewEnabled // Master gate for Peek View: the context-menu item and the automatic cross-site diversion
         case autoPeekViewEnabled // Sub-gate under peekViewEnabled: the automatic cross-site diversion from pinned/bookmark-bound tabs; explicit peeks are unaffected
@@ -221,16 +227,21 @@ extension PhiPreferences {
                  .sidebarHeaderShowsForward,
                  .sidebarHeaderShowsReload,
                  .sidebarBottomBarShowsProfile,
+                 .sidebarBottomBarShowsLibrary,
                  .sidebarBottomBarShowsDownloads,
                  .sidebarBottomBarShowsMemory,
                  .sidebarBottomBarShowsFeedback,
                  .sidebarBottomBarShowsChat,
                  .topBarShowsProfile,
+                 .topBarShowsLibrary,
                  .topBarShowsDownloads,
                  .topBarShowsMemory,
                  .topBarShowsFeedback,
                  .topBarShowsChat:
                 return true
+            case .sidebarBottomBarShowsArchive,
+                 .topBarShowsArchive:
+                return false
             case .showOpenTabIndicators:
                 return false
             case .showUnloadedTabIndicators:
@@ -241,7 +252,8 @@ extension PhiPreferences {
                 return true
             case .spacesFeatureEnabled:
                 return true
-            case .suppressCloseIncognitoSpaceWarning:
+            case .suppressBrowserFullscreenExitHint, .suppressContentFullscreenExitHint,
+                 .suppressCloseIncognitoSpaceWarning:
                 return false
             case .peekViewEnabled:
                 return true
@@ -629,11 +641,11 @@ extension PhiPreferences {
         }
 
         /// Profiles that belong to agents rather than the user, by profileId:
-        /// the dedicated agent profile and every profile an agent created with
-        /// `agentSpace.profiles.create { agentOnly: true }`. They are hidden from
+        /// the dedicated agent profile and profiles created or marked as
+        /// agent-only. They are hidden from
         /// every user-facing profile list and never synced
         /// (`ProfileManager.userAssignableProfiles`). Keyed by profileId, so a
-        /// rename keeps the mark; the profile's deletion drops it.
+        /// rename keeps the mark; conversion to a user profile or deletion drops it.
         static var agentOnlyProfileIds: Set<String> {
             var ids = Set(UserDefaults.standard.stringArray(forKey: agentOnlyProfileIdsKey) ?? [])
             if let dedicated = agentFallbackProfileId { ids.insert(dedicated) }
@@ -648,7 +660,7 @@ extension PhiPreferences {
             UserDefaults.standard.set(Array(ids).sorted(), forKey: agentOnlyProfileIdsKey)
         }
 
-        /// Drops the agent-only mark once `profileId` no longer exists.
+        /// Drops the agent-only mark on conversion to a user profile or deletion.
         static func forgetAgentOnlyProfile(_ profileId: String) {
             if agentFallbackProfileId == profileId { agentFallbackProfileId = nil }
             var ids = Set(UserDefaults.standard.stringArray(forKey: agentOnlyProfileIdsKey) ?? [])

@@ -171,6 +171,61 @@ final class BrowserStateBookmarkLayoutTests: XCTestCase {
         XCTAssertEqual(wrapper.closeCount, 1)
     }
 
+    /// PHI-2538: a click sent straight to the window leaves an unrelated current
+    /// event in place, and reading `clickCount` from a non-mouse event throws.
+    func testBookmarkClicksIgnoreAnUnrelatedCurrentEvent() throws {
+        let state = try makeState()
+        let bookmark = try createBookmark(in: state, guid: "forwarded-click", url: "https://example.com")
+        let tab = Tab(guid: 101, url: bookmark.url, isActive: false, index: 0,
+                      webContentView: BookmarkLayoutTestWebContentWrapper(urlString: bookmark.url),
+                      customGuid: bookmark.guid)
+        state.tabs = [tab]
+        state.handleBookmarkTabOpened(tab)
+
+        let controller = SidebarTabListViewController(state: state)
+        controller.loadViewIfNeeded()
+        controller.view.frame = NSRect(x: 0, y: 0, width: 320, height: 400)
+        let window = NSWindow(contentRect: controller.view.frame, styleMask: [], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView?.addSubview(controller.view)
+        controller.setActive(true)
+        defer { controller.setActive(false); window.close() }
+        controller.view.layoutSubtreeIfNeeded()
+        let outline = try XCTUnwrap(controller.view.subviews.compactMap {
+            ($0 as? NSScrollView)?.documentView as? SideBarOutlineView
+        }.first)
+
+        func click(count: Int) throws {
+            let row = try XCTUnwrap((0..<outline.numberOfRows).first {
+                (outline.item(atRow: $0) as? Bookmark)?.guid == bookmark.guid
+            })
+            let rect = outline.rect(ofRow: row)
+            let point = outline.convert(NSPoint(x: rect.midX, y: rect.midY), to: nil)
+            func event(_ type: NSEvent.EventType) throws -> NSEvent {
+                try XCTUnwrap(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
+                                                 timestamp: ProcessInfo.processInfo.systemUptime,
+                                                 windowNumber: window.windowNumber, context: nil,
+                                                 eventNumber: 0, clickCount: count, pressure: 1))
+            }
+            let unrelated = try XCTUnwrap(NSEvent.otherEvent(
+                with: .applicationDefined, location: .zero, modifierFlags: [], timestamp: 0,
+                windowNumber: 0, context: nil, subtype: 0, data1: 0, data2: 0))
+            NSApp.postEvent(unrelated, atStart: true)
+            _ = NSApp.nextEvent(matching: .applicationDefined, until: .distantPast, inMode: .default, dequeue: true)
+            XCTAssertEqual(NSApp.currentEvent?.type, .applicationDefined)
+            // The outline's tracking loop consumes the queued mouseUp.
+            NSApp.postEvent(try event(.leftMouseUp), atStart: false)
+            outline.mouseDown(with: try event(.leftMouseDown))
+        }
+
+        try click(count: 1)
+        XCTAssertTrue(waitUntil { state.focusingTab?.guid == tab.guid })
+        XCTAssertFalse(bookmark.isEditing)
+
+        try click(count: 2)
+        XCTAssertTrue(waitUntil { bookmark.isEditing })
+    }
+
     func testTabTracksWebContentUnloadedState() {
         let wrapper = BookmarkLayoutTestWebContentWrapper(urlString: "https://example.com")
         wrapper.isUnloaded = true
@@ -735,7 +790,6 @@ final class BookmarkLayoutTestWebContentWrapper: NSObject, WebContentWrapper {
     @objc dynamic var securityInfo: [String: Any]?
     @objc dynamic var isCurrentlyAudible = false
     @objc dynamic var isAudioMuted = false
-    @objc dynamic var isMediaSessionMuted = false
     @objc dynamic var isCapturingAudio = false
     @objc dynamic var isCapturingVideo = false
     @objc dynamic var isCapturingWindow = false
@@ -749,6 +803,14 @@ final class BookmarkLayoutTestWebContentWrapper: NSObject, WebContentWrapper {
     @objc dynamic var isDistillable = false
     @objc dynamic var pageColor: NSColor?
     @objc dynamic var devToolsTargetId: String? = nil
+
+    func checkPageLacksDarkAppearance(completion: @escaping (Bool) -> Void) {
+        completion(false)
+    }
+
+    func checkPageIsDarkened(completion: @escaping (Bool) -> Void) {
+        completion(false)
+    }
 
     func requestAccessibilityTreeSnapshot(
         withMinimumPages minimumPages: Int,

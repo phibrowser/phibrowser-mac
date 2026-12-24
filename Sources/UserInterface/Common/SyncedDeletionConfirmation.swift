@@ -30,13 +30,15 @@ enum SyncedDeletionNotice {
     }
 }
 
-/// The single delete-Space confirmation shared by Settings, the sidebar strip
-/// and the app menu. Callers keep their own guards, the deletion and analytics.
+/// Shared by Settings, the sidebar strip, the app menu and Redo.
 @MainActor
 enum SpaceDeletionConfirmation {
-    /// Returns true when the user confirmed the deletion.
     static func run(space: Space) -> Bool {
-        let configuration = PhiAlertAppKitConfiguration(
+        NSApp.runPhiAlert(configuration(space: space)) == .alertFirstButtonReturn
+    }
+
+    static func configuration(space: Space) -> PhiAlertAppKitConfiguration {
+        PhiAlertAppKitConfiguration(
             title: String(
                 format: NSLocalizedString("settings.spaces.deleteConfirmation.title", value: "Delete \u{201C}%@\u{201D}?", comment: "Title of the delete-Space confirmation"),
                 space.name
@@ -56,18 +58,17 @@ enum SpaceDeletionConfirmation {
                 response: .alertFirstButtonReturn
             )
         )
-        return NSApp.runPhiAlert(configuration) == .alertFirstButtonReturn
     }
 
     static func informativeText(pinnedTabScope: PinnedTabScope?, showsSyncedDevicesNote: Bool) -> String {
         var text: String
         if pinnedTabScope == .space {
-            text = NSLocalizedString("settings.spaces.deleteConfirmation.spaceScopedMessage", value: "Bookmarks and pinned tabs belonging to this Space will also be removed. This action cannot be undone.",
-                comment: "Body of the delete-Space confirmation with Space-scoped pinned tabs"
+            text = NSLocalizedString("settings.spaces.deleteConfirmation.bookmarksPinsAndUndoLimit", value: "Bookmarks and pinned tabs belonging to this Space will also be removed. Undoing this action won’t restore open tabs.",
+                comment: "Delete-Space confirmation when pinned tabs belong to the Space. Undo does not reopen pages."
             )
         } else {
-            text = NSLocalizedString("settings.spaces.deleteConfirmation.message", value: "Bookmarks belonging to this Space will also be removed. This action cannot be undone.",
-                comment: "Body of the delete-Space confirmation"
+            text = NSLocalizedString("settings.spaces.deleteConfirmation.bookmarksAndUndoLimit", value: "Bookmarks belonging to this Space will also be removed. Undoing this action won’t restore open tabs.",
+                comment: "Delete-Space confirmation when pinned tabs are shared. Undo does not reopen pages."
             )
         }
         if showsSyncedDevicesNote {

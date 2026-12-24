@@ -81,17 +81,24 @@ struct SpaceSnapshot {
     }
 }
 
-/// Deleting a Space. Undo creates a new Space from the snapshot, without
-/// switching to it; redo deletes that Space again. The entry belongs to the
-/// Space the front window shows after the deletion.
+/// Undo shows the recreated Space in the window that invoked it. Redo deletes
+/// that Space and leaves the next Undo in the Space the window retreated to.
 @MainActor
 final class SpaceDeletionUndoCommand: SpaceUndoCommand {
+    private weak var manager: SpaceManager?
     private var snapshot: SpaceSnapshot
     /// The recreated Space while the deletion is undone.
     private var spaceId: String?
+    private var retreatSpaceId: String?
 
-    init(snapshot: SpaceSnapshot) {
+    init(snapshot: SpaceSnapshot, manager: SpaceManager = .shared) {
         self.snapshot = snapshot
+        self.manager = manager
+    }
+
+    var restoredSpace: Space? {
+        guard let spaceId, let manager, manager.acceptsStoreAction(from: snapshot.storeIdentifier) else { return nil }
+        return manager.userSpaces.first { $0.spaceId == spaceId }
     }
 
     var actionName: String {
@@ -99,17 +106,31 @@ final class SpaceDeletionUndoCommand: SpaceUndoCommand {
     }
 
     func undo(in context: SpaceUndoContext) async -> SpaceUndoOutcome {
-        guard let spaceId = SpaceManager.shared.recreateSpace(from: snapshot) else { return .invalid }
+        guard let spaceId = manager?.recreateSpace(from: snapshot) else { return .invalid }
         self.spaceId = spaceId
+        // The Space already exists. Retrying Undo on a failed switch would duplicate it.
+        _ = await context.window?.show(spaceId: spaceId)
         return .applied
     }
 
     func redo(in context: SpaceUndoContext) async -> SpaceUndoOutcome {
-        guard let spaceId, let snapshot = SpaceManager.shared.snapshot(ofSpace: spaceId) else { return .invalid }
-        self.snapshot = snapshot
+        guard let manager, let spaceId, manager.acceptsStoreAction(from: snapshot.storeIdentifier),
+              let current = manager.snapshot(ofSpace: spaceId) else { return .invalid }
+        let deleted = await withCheckedContinuation { continuation in
+            manager.deleteSpace(spaceId: spaceId, expectedStoreIdentifier: current.storeIdentifier,
+                                recordingUndo: false) { committed in
+                continuation.resume(returning: committed)
+            }
+        }
+        guard deleted else { return .failed }
+        snapshot = current
         self.spaceId = nil
-        SpaceManager.shared.deleteSpace(spaceId: spaceId, recordingUndo: false)
+        retreatSpaceId = context.window?.shownSpaceId
         return .applied
+    }
+
+    func landingSpaceId(redo: Bool) -> String? {
+        redo ? retreatSpaceId : spaceId
     }
 }
 

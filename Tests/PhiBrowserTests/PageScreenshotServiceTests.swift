@@ -216,6 +216,7 @@ final class PageScreenshotServiceTests: XCTestCase {
         var infoCount = 0
         var onScroll: (() -> Void)?
         var scrollFails = false
+        var hitResponse: [String: Any] = ["result": ["value": NSNull()]]
         var onScreenshot: (() -> Void)?
         var onViewportInfo: ((Int) -> Void)?
         var metricsCount = 0
@@ -251,6 +252,7 @@ final class PageScreenshotServiceTests: XCTestCase {
                             "cssVisualViewport": self.metricsCount == 1 ? self.viewport : (self.afterViewport ?? self.viewport)]
                 case "Runtime.evaluate":
                     if params["contextId"] as? Int == 42 {
+                        if (params["expression"] as? String)?.contains("elementsFromPoint") == true { return self.hitResponse }
                         self.onScroll?()
                         return self.scrollFails ? ["exceptionDetails": [:]] : ["result": ["value": true]]
                     }
@@ -289,6 +291,30 @@ final class PageScreenshotServiceTests: XCTestCase {
         XCTAssertEqual(fixture.calls[2].params["expression"] as? String, "window.devicePixelRatio")
         XCTAssertEqual(fixture.calls[2].params["returnByValue"] as? Bool, true)
         XCTAssertTrue(fixture.calls.allSatisfy { $0.timeout > 0 && $0.timeout <= 15 })
+    }
+
+    func testCDPCaptureConvertsCSSClipToZoomedDIPs() async throws {
+        let fixture = CDPFixture(data: try png().base64EncodedString())
+        fixture.size = ["x": 0, "y": 0, "width": 1000, "height": 2000]
+        fixture.viewport["zoom"] = 0.9
+        fixture.dpr = 1.8
+        _ = try await capture(fixture)
+        let clip = try XCTUnwrap(fixture.calls.first { $0.method == "Page.captureScreenshot" }?.params["clip"] as? [String: Double])
+        XCTAssertEqual(clip, ["x": 0, "y": 0, "width": 900, "height": 1800, "scale": 1])
+    }
+
+    func testRoundingCornersClearsCornersAndKeepsTheRest() throws {
+        let rounded = try XCTUnwrap(PageScreenshotService.roundingCorners(ofPNG: try png(size: 100).base64EncodedString(), radius: 24))
+        let data = try XCTUnwrap(PageScreenshotService.validatedPNG(rounded))
+        let bitmap = try XCTUnwrap(NSBitmapImageRep(data: data))
+        XCTAssertEqual(bitmap.pixelsWide, 100)
+        XCTAssertEqual(bitmap.pixelsHigh, 100)
+        for (x, y) in [(0, 0), (99, 0), (0, 99), (99, 99)] {
+            XCTAssertEqual(try XCTUnwrap(bitmap.colorAt(x: x, y: y)).alphaComponent, 0, accuracy: 0.01)
+        }
+        for (x, y) in [(50, 0), (0, 50), (50, 50), (30, 30)] {
+            XCTAssertEqual(try XCTUnwrap(bitmap.colorAt(x: x, y: y)).alphaComponent, 1, accuracy: 0.01)
+        }
     }
 
     func testCDPCaptureFitsRetinaLongPagesInBothOrientations() async throws {
@@ -475,7 +501,7 @@ final class PageScreenshotServiceTests: XCTestCase {
         let fixture = CDPFixture(data: try png().base64EncodedString())
         fixture.size = ["x": 0, "y": 0, "width": 1904, "height": 90000]
         fixture.dpr = 2.5 // Retina at 125% page zoom.
-        _ = try await PageScreenshotService.capturePage(targetId: "area", timeout: 60, selectRegion: { viewport, _ in
+        _ = try await PageScreenshotService.capturePage(targetId: "area", timeout: 60, selectRegion: { viewport, _, _ in
             let bounds = CGRect(x: 0, y: 0, width: 1000, height: 750)
             let start = viewport.pagePoint(from: CGPoint(x: 100, y: 150), in: bounds)
             let end = viewport.pagePoint(from: CGPoint(x: 300, y: 250), in: bounds)
@@ -496,7 +522,7 @@ final class PageScreenshotServiceTests: XCTestCase {
             let fixture = CDPFixture(data: try png().base64EncodedString())
             let region = try XCTUnwrap(PageScreenshotRegion(selection: CGRect(x: 10, y: 500, width: 30, height: 40)))
             do {
-                _ = try await PageScreenshotService.capturePage(targetId: "area", timeout: 60, selectRegion: { _, _ in
+                _ = try await PageScreenshotService.capturePage(targetId: "area", timeout: 60, selectRegion: { _, _, _ in
                     if scenario == 0 { throw CancellationError() }
                     if scenario == 1 { fixture.afterFrame = ["id": "frame-1", "loaderId": "reload", "url": "https://example.invalid/"] }
                     if scenario == 2 { fixture.afterViewport = ["pageX": 10, "pageY": 501, "clientWidth": 800, "clientHeight": 600] }
@@ -528,7 +554,7 @@ final class PageScreenshotServiceTests: XCTestCase {
         let fixture = CDPFixture(data: try png().base64EncodedString())
         fixture.viewport = ["pageX": 10, "pageY": 500, "clientWidth": 400, "clientHeight": 300]
         fixture.viewportInfo = ["scrollbarWidth": 16, "scrollbarHeight": 12, "scale": 2]
-        _ = try await PageScreenshotService.capturePage(targetId: "area", timeout: 60, selectRegion: { viewport, _ in
+        _ = try await PageScreenshotService.capturePage(targetId: "area", timeout: 60, selectRegion: { viewport, _, _ in
             let bounds = CGRect(x: 0, y: 0, width: 1000, height: 750)
             let start = viewport.pagePoint(from: CGPoint(x: 100, y: 150), in: bounds)
             let end = viewport.pagePoint(from: CGPoint(x: 300, y: 250), in: bounds)
@@ -546,7 +572,7 @@ final class PageScreenshotServiceTests: XCTestCase {
         let region = try XCTUnwrap(PageScreenshotRegion(selection: CGRect(x: 20, y: 510, width: 100, height: 100)))
         fixture.onScreenshot = { fixture.afterViewportInfo = ["scrollbarWidth": 0, "scrollbarHeight": 0, "scale": 1.25] }
         do {
-            _ = try await PageScreenshotService.capturePage(targetId: "area", timeout: 60, selectRegion: { _, _ in region }, openSession: fixture.open)
+            _ = try await PageScreenshotService.capturePage(targetId: "area", timeout: 60, selectRegion: { _, _, _ in region }, openSession: fixture.open)
             XCTFail("Accepted a changed viewport")
         } catch is CancellationError {}
         XCTAssertEqual(fixture.closeCount, 1)
@@ -560,7 +586,7 @@ final class PageScreenshotServiceTests: XCTestCase {
             if count == 3 { fixture.afterFrame = ["id": "frame-1", "loaderId": "new-loader", "url": "https://example.invalid/"] }
         }
         do {
-            _ = try await PageScreenshotService.capturePage(targetId: "area", timeout: 60, selectRegion: { _, _ in region }, openSession: fixture.open)
+            _ = try await PageScreenshotService.capturePage(targetId: "area", timeout: 60, selectRegion: { _, _, _ in region }, openSession: fixture.open)
             XCTFail("Accepted a navigation during final viewport validation")
         } catch AppDevToolsPageSession.SessionError.commandFailed(let message) {
             XCTAssertEqual(message, "Page navigated while taking the screenshot")
@@ -573,7 +599,7 @@ final class PageScreenshotServiceTests: XCTestCase {
         fixture.onScroll = {
             fixture.afterViewport = ["pageX": 10, "pageY": 1500, "clientWidth": 800, "clientHeight": 600]
         }
-        _ = try await PageScreenshotService.capturePage(targetId: "area", timeout: 60, selectRegion: { initial, scroll in
+        _ = try await PageScreenshotService.capturePage(targetId: "area", timeout: 60, selectRegion: { initial, scroll, _ in
             let bounds = CGRect(x: 0, y: 0, width: 800, height: 600)
             let anchor = initial.pagePoint(from: CGPoint(x: 100, y: 100), in: bounds)
             let moved = try await scroll(CGSize(width: 0, height: 1000))
@@ -601,7 +627,7 @@ final class PageScreenshotServiceTests: XCTestCase {
                 if scenario == 4 { fixture.scrollFails = true }
             }
             do {
-                _ = try await PageScreenshotService.capturePage(targetId: "area", timeout: 60, selectRegion: { _, scroll in
+                _ = try await PageScreenshotService.capturePage(targetId: "area", timeout: 60, selectRegion: { _, scroll, _ in
                     _ = try await scroll(CGSize(width: 0, height: 200))
                     return try XCTUnwrap(PageScreenshotRegion(selection: CGRect(x: 20, y: 510, width: 100, height: 800)))
                 }, openSession: fixture.open)
@@ -616,7 +642,7 @@ final class PageScreenshotServiceTests: XCTestCase {
         let fixture = CDPFixture(data: try png().base64EncodedString())
         fixture.onScreenshot = { fixture.afterViewport = ["pageX": 10, "pageY": 900, "clientWidth": 800, "clientHeight": 600] }
         do {
-            _ = try await PageScreenshotService.capturePage(targetId: "area", timeout: 60, selectRegion: { _, _ in
+            _ = try await PageScreenshotService.capturePage(targetId: "area", timeout: 60, selectRegion: { _, _, _ in
                 try XCTUnwrap(PageScreenshotRegion(selection: CGRect(x: 20, y: 510, width: 100, height: 800)))
             }, openSession: fixture.open)
             XCTFail("Accepted post-selection scrolling")
@@ -628,7 +654,7 @@ final class PageScreenshotServiceTests: XCTestCase {
         let fixture = CDPFixture(data: try png().base64EncodedString())
         fixture.afterFrame = ["id": "frame-1", "loaderId": "new-loader", "url": "https://example.invalid/"]
         do {
-            _ = try await PageScreenshotService.capturePage(targetId: "area", timeout: 60, selectRegion: { _, _ in
+            _ = try await PageScreenshotService.capturePage(targetId: "area", timeout: 60, selectRegion: { _, _, _ in
                 XCTFail("Opened selection on a replacement document")
                 throw CancellationError()
             }, openSession: fixture.open)
@@ -642,7 +668,7 @@ final class PageScreenshotServiceTests: XCTestCase {
         for delta in [CGSize.zero, CGSize(width: 0, height: 100)] {
             let fixture = CDPFixture(data: try png().base64EncodedString())
             do {
-                _ = try await PageScreenshotService.capturePage(targetId: "area", timeout: 60, selectRegion: { _, scroll in
+                _ = try await PageScreenshotService.capturePage(targetId: "area", timeout: 60, selectRegion: { _, scroll, _ in
                     // The page moved after the initial snapshot, before the user began dragging.
                     fixture.afterViewport = ["pageX": 10, "pageY": 900, "clientWidth": 800, "clientHeight": 600]
                     _ = try await scroll(delta)
@@ -651,6 +677,44 @@ final class PageScreenshotServiceTests: XCTestCase {
                 XCTFail("Accepted a stale selection anchor")
             } catch is CancellationError {}
             XCTAssertFalse(fixture.calls.contains { $0.method == "Page.captureScreenshot" || $0.params["contextId"] != nil })
+            XCTAssertEqual(fixture.closeCount, 1)
+        }
+    }
+
+    func testSelectionHitTestRunsInTheIsolatedWorldAndCapturesTheElementRect() async throws {
+        let fixture = CDPFixture(data: try png().base64EncodedString())
+        fixture.hitResponse = ["result": ["value": ["x": 40, "y": 620.5, "width": 300, "height": 900, "pageX": 10, "pageY": 500]]]
+        _ = try await PageScreenshotService.capturePage(targetId: "area", timeout: 60, selectRegion: { _, _, hitTest in
+            let rect = try await hitTest(CGPoint(x: 100, y: 700))
+            return try XCTUnwrap(rect.flatMap { PageScreenshotRegion(selection: $0) })
+        }, openSession: fixture.open)
+        let hitCall = try XCTUnwrap(fixture.calls.first { ($0.params["expression"] as? String)?.contains("elementsFromPoint") == true })
+        XCTAssertEqual(hitCall.params["contextId"] as? Int, 42)
+        XCTAssertEqual(hitCall.params["returnByValue"] as? Bool, true)
+        XCTAssertTrue((hitCall.params["expression"] as? String)?.hasSuffix("(100.0, 700.0)") == true)
+        let clip = try XCTUnwrap(fixture.calls.first { $0.method == "Page.captureScreenshot" }?.params["clip"] as? [String: Double])
+        XCTAssertEqual(clip, ["x": 40, "y": 620.5, "width": 300, "height": 900, "scale": 1])
+        XCTAssertEqual(fixture.closeCount, 1)
+    }
+
+    func testSelectionHitTestIgnoresMissingFailedAndScrolledResults() async throws {
+        let responses: [[String: Any]] = [
+            ["result": ["value": NSNull()]],
+            ["exceptionDetails": [:]],
+            ["result": ["value": ["x": 40, "y": 620, "width": 300, "height": 200, "pageX": 10, "pageY": 800]]],
+            ["result": ["value": ["x": 40, "y": 620, "width": 0, "height": 200, "pageX": 10, "pageY": 500]]],
+        ]
+        for response in responses {
+            let fixture = CDPFixture(data: try png().base64EncodedString())
+            fixture.hitResponse = response
+            do {
+                _ = try await PageScreenshotService.capturePage(targetId: "area", timeout: 60, selectRegion: { _, _, hitTest in
+                    let rect = try await hitTest(CGPoint(x: 100, y: 700))
+                    XCTAssertNil(rect)
+                    throw CancellationError()
+                }, openSession: fixture.open)
+                XCTFail("Selection should have been cancelled")
+            } catch is CancellationError {}
             XCTAssertEqual(fixture.closeCount, 1)
         }
     }

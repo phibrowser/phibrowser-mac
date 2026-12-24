@@ -54,6 +54,7 @@ class PinnedTabViewController: NSViewController {
                                      icon: manager?.iconImage(extensionId: model.id,
                                                               staticIcon: model.icon),
                                      manager: manager)
+                manager?.popupAnchors.register(pinnedItem.view, extensionId: model.id)
                 pinnedItem.setContextMenuClickRoutingEnabled(self.contextMenuClickRoutingEnabled)
                 pinnedItem.itemClicked = { [weak self] model, view in
                     self?.handleExtensionClicked(model, anchor: view)
@@ -322,14 +323,19 @@ class PinnedTabViewController: NSViewController {
     /// affected items so the icons follow the rendered pane order.
     private var lastSplitItemPairs: [String: String] = [:]
 
-    @Published var contentHeight: CGFloat = 0
+    private var gridHeightConstraint: Constraint?
+    @Published private(set) var contentHeight: CGFloat = 0 {
+        didSet { gridHeightConstraint?.update(offset: contentHeight) }
+    }
 
-    /// With nothing pinned the band stays collapsed when a drag starts, so the
-    /// tab rows below it keep their place under the cursor. It opens as a
-    /// drop zone once the dragged item is carried above the band, over the
-    /// sidebar header, and stays open until the drag ends. Hosts size the
-    /// band from this.
+    /// Keep the rows in place until the drag reaches the extensions or header.
+    /// The first tab's drop zone opens below any extensions for this drag only.
+    private static let emptyDropZoneHeight: CGFloat = 100
     @Published private(set) var isEmptyDropZoneRevealed = false
+
+    var displayedHeight: CGFloat {
+        contentHeight + (isEmptyDropZoneRevealed ? Self.emptyDropZoneHeight : 0)
+    }
     
     init(state: BrowserState?, hostVC: NSViewController? = nil) {
         self.browserState = state
@@ -364,12 +370,15 @@ class PinnedTabViewController: NSViewController {
         view.addSubview(collectionView)
         view.addSubview(emptyView)
 
+        // Keep the drop zone outside the grid so the root DragAwareView
+        // receives drops even where AppKit cannot infer a collection item.
         collectionView.snp.makeConstraints { make in
-            make.edges.equalToSuperview()
+            make.top.leading.trailing.equalToSuperview()
+            gridHeightConstraint = make.height.equalTo(contentHeight).constraint
         }
 
         emptyView.snp.makeConstraints { make in
-            make.center.equalToSuperview()
+            make.centerY.equalTo(collectionView.snp.bottom).offset(Self.emptyDropZoneHeight / 2)
             make.leading.equalToSuperview().offset(16)
             make.trailing.equalToSuperview().offset(-16)
         }
@@ -480,7 +489,7 @@ class PinnedTabViewController: NSViewController {
         browserState.tabDraggingSession.events
             .sink { [weak self] event in
                 guard case .moved(let snapshot) = event else { return }
-                self?.revealEmptyDropZoneIfDragIsAboveBand(at: snapshot.screenLocation)
+                self?.revealEmptyDropZoneIfNeeded(at: snapshot.screenLocation)
             }
             .store(in: &cancellables)
 
@@ -985,27 +994,28 @@ class PinnedTabViewController: NSViewController {
     }
 
     private func updateEmptyViewVisibility() {
-        let isEmpty = pinnedTabs.isEmpty && pinnedExtensionItems.isEmpty
-        let showEmptyView = isEmpty && isEmptyDropZoneRevealed
-        emptyView.isHidden = !showEmptyView
-        collectionView.isHidden = showEmptyView
+        if isEmptyDropZoneRevealed && !pinnedTabs.isEmpty {
+            isEmptyDropZoneRevealed = false
+        }
+        emptyView.isHidden = !isEmptyDropZoneRevealed
+        collectionView.isHidden = isEmptyDropZoneRevealed && pinnedExtensionItems.isEmpty
     }
 
-    private func revealEmptyDropZoneIfDragIsAboveBand(at screenLocation: CGPoint?) {
+    private func revealEmptyDropZoneIfNeeded(at screenLocation: CGPoint?) {
         guard !isEmptyDropZoneRevealed,
-              pinnedTabs.isEmpty, pinnedExtensionItems.isEmpty,
+              pinnedTabs.isEmpty,
               let screenLocation,
               let window = view.window,
               !view.isHiddenOrHasHiddenAncestor else {
             return
         }
-        // Window coordinates grow upward, so the header is everything from
-        // the band's top edge to the top of the window.
+        // Window coordinates grow upward. With no extensions the band has
+        // zero height, so only the header triggers the reveal.
         let point = window.convertPoint(fromScreen: screenLocation)
         let band = view.convert(view.bounds, to: nil)
         guard band.width > 1,
               point.x >= band.minX, point.x <= band.maxX,
-              point.y >= band.maxY, point.y <= window.frame.height else {
+              point.y >= band.minY, point.y <= window.frame.height else {
             return
         }
         isEmptyDropZoneRevealed = true
@@ -1985,13 +1995,15 @@ extension PinnedTabViewController: NSDraggingDestination {
 // MARK: - Drag session helpers
 extension PinnedTabViewController {
     private func updateDraggingSession(from info: NSDraggingInfo) {
-        guard let browserState else { return }
+        // Only the source window receives the drag's cancellation. Calling
+        // update on an idle destination would start a session it cannot end.
+        guard let session = browserState?.tabDraggingSession, session.snapshot.isDragging else { return }
         let windowPoint = info.draggingLocation
         let screenPoint: CGPoint? = view.window.map { window in
             let sp = window.convertPoint(toScreen: windowPoint)
             return CGPoint(x: sp.x, y: sp.y)
         }
-        browserState.tabDraggingSession.update(screenLocation: screenPoint)
+        session.update(screenLocation: screenPoint)
     }
 
     private func updateMultiSelectionPlaceholderDragImage(for info: NSDraggingInfo) {

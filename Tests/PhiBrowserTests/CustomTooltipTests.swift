@@ -1789,6 +1789,16 @@ final class CustomTooltipTests: XCTestCase {
         XCTAssertNotNil(registration)
     }
 
+    func testLibraryButtonsUseTheCustomTooltip() {
+        let fixture = makeWindow()
+        let headerButton = NSHostingView(rootView: LibraryButtonSwiftUI(action: { _ in }))
+        headerButton.frame = CGRect(x: 20, y: 20, width: 24, height: 24)
+        fixture.window.contentView?.addSubview(headerButton)
+        headerButton.layoutSubtreeIfNeeded()
+
+        XCTAssertEqual(allSubviews(of: headerButton).compactMap(\.customTooltipRegistration).count, 1)
+    }
+
     func testSwiftUICustomTooltipSuppressesAdjacentHelpInEitherOrder() {
         let helpBeforeCustom = Text("Host")
             .help("Native")

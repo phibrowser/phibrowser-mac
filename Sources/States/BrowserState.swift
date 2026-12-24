@@ -1084,7 +1084,9 @@ class BrowserState {
             }
             .store(in: &cancellables)
 
-        localStore.pinnedTabsPublisher(for: profileId, spaceId: spaceId)
+        localStore.pinnedTabsPublisher(for: profileId, spaceId: spaceId, onFaviconChange: { [weak self] rows in
+            self?.applyStoredPinnedFavicons(rows)
+        })
             .sink { [weak self] (localTabs: [TabDataModel]) in
                 guard let self else { return }
                 self.handlePinnedTabsChanged(localTabs.map { self.makePinnedTab(from: $0) })
@@ -1112,6 +1114,12 @@ class BrowserState {
             }
         }
         updateNormalTabs()
+    }
+
+    private func applyStoredPinnedFavicons(_ rows: [TabDataModel]) {
+        for row in rows {
+            pinnedTabs.first { $0.guidInLocalDB == row.guid }?.hydrateCachedFaviconData(row.favicon)
+        }
     }
 
     private func handlePinnedTabsChanged(_ localTabs: [Tab]) {

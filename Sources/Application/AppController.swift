@@ -167,6 +167,7 @@ import PostHog
         // warmed and Chromium has finished launching.
         if isPostHogConfigured {
             observeProfileSpaceCountsForAnalytics()
+            AdaptiveDarkModePreference.updateEnabledMirror()
         }
         #if PHI_DATA_CORE_IMPORT_CHECK
         // The background check of whether the signed-in account's legacy
@@ -251,6 +252,7 @@ import PostHog
                                                name: NSApplication.didBecomeActiveNotification,
                                                object: nil)
         PictureInPictureActivationHandOff.shared.install()
+        SharedFieldEditorUndoCleaner.install()
         NotificationCenter.default.addObserver(self,
                                                selector: #selector(refreshSpacesMenuVisibility),
                                                name: .activeBrowserWindowDidChange,
@@ -1646,5 +1648,34 @@ extension AppController {
         }
         allDownloadsWindowController?.showWindow(nil)
         allDownloadsWindowController?.window?.makeKeyAndOrderFront(nil)
+    }
+}
+
+/// Works around a system bug. SwiftUI text fields in every window edit through
+/// one shared field editor. A window that goes away mid-edit leaves its typing
+/// in that editor's undo history, and Undo in the next field replays it against
+/// text that is gone, which throws `NSRangeException`.
+@MainActor
+enum SharedFieldEditorUndoCleaner {
+    static func install() {
+        let center = NotificationCenter.default
+        center.addObserver(forName: NSWindow.willCloseNotification, object: nil, queue: nil) { notification in
+            guard let window = notification.object as? NSWindow else { return }
+            MainActor.assumeIsolated { removeTypingHistory(in: window) }
+        }
+        // Ending a sheet does not close it, and the notification names only its
+        // parent; the sheet is hidden by now.
+        center.addObserver(forName: NSWindow.didEndSheetNotification, object: nil, queue: nil) { _ in
+            MainActor.assumeIsolated {
+                for window in NSApp.windows where !window.isVisible && !window.isMiniaturized {
+                    removeTypingHistory(in: window)
+                }
+            }
+        }
+    }
+
+    private static func removeTypingHistory(in window: NSWindow) {
+        guard let editor = window.firstResponder as? NSTextView, editor.isFieldEditor else { return }
+        editor.undoManager?.removeAllActions()
     }
 }

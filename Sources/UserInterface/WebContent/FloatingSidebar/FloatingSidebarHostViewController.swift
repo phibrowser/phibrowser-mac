@@ -300,7 +300,9 @@ final class FloatingSidebarHostViewController: NSViewController {
                 }
             }
             state.sidebarWidthPublisher.sink { [weak self] width in
-                if width >= MainSplitViewController.leftItemMinWidth {
+                // Library in the column's place has a width of its own.
+                if width >= MainSplitViewController.leftItemMinWidth,
+                   self?.browserState?.sessionWindowController?.isLibraryVisible != true {
                     self?.lastExpandedWidthOutsideShell = width
                 }
                 self?.updateFloatingSidebarWidth()
@@ -1043,7 +1045,22 @@ final class FloatingSidebarHostViewController: NSViewController {
     func shouldEnableFloatingSidebar() -> Bool {
         guard let state = browserState else { return false }
         let layoutMode = PhiPreferences.GeneralSettings.loadLayoutMode()
-        return layoutMode != .comfortable && state.sidebarCollapsed
+        return layoutMode != .comfortable && state.sidebarCollapsed && !isLibraryOpen
+    }
+
+    /// Library is at the edge the panel slides out from.
+    private var isLibraryOpen = false
+
+    func setLibraryOpen(_ open: Bool) {
+        guard open != isLibraryOpen else { return }
+        isLibraryOpen = open
+        // The panel leaves as Library comes in, before being turned off for good.
+        if open, isVisible {
+            floatingSidebarTriggerView.isHidden = true
+            hideFloatingSidebar(animated: true)
+        } else {
+            updateFloatingSidebarAvailability()
+        }
     }
 
     func ensureFloatingSidebarIfNeeded() {

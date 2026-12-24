@@ -48,6 +48,18 @@ Space.
   ask. For an isolated environment the task itself needs, use
   `createProfile(name, {agentOnly: true})`: hidden from the user and never
   synced (see `references/lifecycle.md` ▸ "Agent-only profiles").
+  `markProfileAsAgent(profileId)` converts an existing unused, unsynced local
+  profile to agent-only, preserving its cookies and other browser data. Only
+  call it on the user’s explicit request. Default and in-use profiles are
+  refused (`profile_in_use`), as are synced profiles (`profile_synced`) and
+  profiles sync is still updating (`profile_syncing`, retry shortly). A synced
+  profile can be converted only by the user in Settings ▸ Profiles, which
+  removes it from their other synced devices. Delete a converted profile only
+  on the user’s explicit request.
+  `markProfileAsUser(profileId)` converts an unused agent-only profile back
+  to a user profile on the user’s explicit request. Rename reserved or
+  duplicate names first; existing browsing data is preserved and the profile
+  becomes eligible for sync. Repeating either conversion is safe.
   `createSpace` refuses an agent-only profile (`profile_agent_only`).
 - URL rules: `host` matches exact (`"github.com"`), subdomain wildcard
   (`"*.figma.com"`), or contains (`"*git*"`); optional `pathPrefix` narrows to

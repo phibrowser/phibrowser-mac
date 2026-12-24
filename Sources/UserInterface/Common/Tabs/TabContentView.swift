@@ -1036,20 +1036,22 @@ extension TabRecordingIconHostingView {
         }
     }
 
-    /// Keeps the host shown while any of `tabs` captures or is shared, and
-    /// rebuilds its dot whenever their capture flags change.
-    func bindCaptureState(of tabs: [Tab], into cancellables: inout Set<AnyCancellable>) {
+    /// Whether any of `tabs` captures or is shared, now and whenever their
+    /// capture flags change.
+    static func captureStatePublisher(of tabs: [Tab]) -> AnyPublisher<Bool, Never> {
         Publishers.MergeMany(tabs.map { tab in
             Publishers.CombineLatest3(tab.$isCapturingAudio, tab.$isCapturingVideo, tab.$isBeingMirrored)
                 .removeDuplicates { $0 == $1 }
                 .map { _ in () }
         })
         .receive(on: DispatchQueue.main)
-        .sink { [weak self] in
-            guard let self else { return }
-            self.isHidden = true
-            self.isHidden = !tabs.contains { $0.isCapturingMedia || $0.isBeingSharedRemotely }
-        }
-        .store(in: &cancellables)
+        .map { tabs.contains { $0.isCapturingMedia || $0.isBeingSharedRemotely } }
+        .eraseToAnyPublisher()
+    }
+
+    /// Hiding first rebuilds the dot for the current capture flags.
+    func showCaptureState(_ isCapturing: Bool) {
+        isHidden = true
+        isHidden = !isCapturing
     }
 }

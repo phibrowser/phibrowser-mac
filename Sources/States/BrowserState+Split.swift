@@ -796,8 +796,8 @@ extension BrowserState {
     /// drag-onto-page and bookmark "Open as Split" flows so a pinned or
     /// bookmark-bound source tab doesn't drag its binding into the split.
     /// A source tab already in a split with room gets the link as a new
-    /// pane right after it; when the pane can't be added (a full split, or
-    /// a pinned split that can't be demoted yet) the link opens in a new tab.
+    /// pane at the end of the split; when the pane can't be added (a full split,
+    /// or a pinned split that can't be demoted yet) the link opens in a new tab.
     @MainActor
     func handleOpenLinkAsSplitPartner(partnerTabId: Int, url: String) {
         // A link inside a peek or reader overlay: that page is no strip tab
@@ -806,8 +806,7 @@ extension BrowserState {
             return
         }
         if let group = splitGroup(forTabId: partnerTabId) {
-            if let slot = group.slot(of: partnerTabId),
-               openNewTabIntoSplit(splitId: group.id, slot: slot + 1, navigateURL: url) {
+            if openNewTabIntoSplit(splitId: group.id, slot: group.paneCount, navigateURL: url) {
                 return
             }
             AppLogInfo("[Split] openLinkAsSplitPartner: split \(group.id) can't take a pane " +

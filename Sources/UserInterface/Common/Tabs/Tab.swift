@@ -5,6 +5,7 @@
 
 import Foundation
 import Combine
+import PostHog
 import Security
 
 /// Tracks whether focus is in web content or the AI Chat sidebar.
@@ -72,17 +73,25 @@ class Tab: WebContentRepresentable {
     @Published private(set) var isDiscarded = false
     @Published private(set) var isUnloaded = false
     @Published private(set) var pageColor: NSColor?
+    @Published private(set) var adaptiveDarkMode: AdaptiveDarkModePageState = .inactive {
+        didSet {
+            if adaptiveDarkMode == .inactive { endAdaptiveDarkModeAnnouncement() }
+        }
+    }
+    /// For a few seconds after the tab's page is first darkened, the address
+    /// bar shows the dark mode button and says so in place of the URL.
+    @Published private(set) var isAnnouncingAdaptiveDarkMode = false
+    private var hasAnnouncedAdaptiveDarkMode = false
+    private var adaptiveDarkModeAnnouncementEnd: DispatchWorkItem?
     @Published private(set) var isLoading = false
     @Published private(set) var loadingProgress: CGFloat = 1
     @Published private(set) var canGoBack: Bool = false
     @Published private(set) var canGoForward: Bool = false
     @Published private(set) var isCurrentlyAudible: Bool = false
     @Published private(set) var isAudioMuted: Bool = false
-    @Published private(set) var isMediaSessionMuted: Bool = false
-    var isMuted: Bool { isAudioMuted || isMediaSessionMuted }
+    var isMuted: Bool { isAudioMuted }
     var audioMutePublisher: AnyPublisher<Bool, Never> {
-        $isAudioMuted.combineLatest($isMediaSessionMuted)
-            .map { $0 || $1 }.removeDuplicates().eraseToAnyPublisher()
+        $isAudioMuted.removeDuplicates().eraseToAnyPublisher()
     }
     @Published private(set) var isCapturingAudio: Bool = false
     @Published private(set) var isCapturingVideo: Bool = false
@@ -367,6 +376,85 @@ class Tab: WebContentRepresentable {
                     && extensionOfferedURLString == url))
     }
     
+    private func observeAdaptiveDarkMode() {
+        $url.removeDuplicates()
+            .sink { [weak self] url in
+                guard let self, let site = self.adaptiveDarkMode.site,
+                      url.flatMap(AdaptiveDarkModePreference.site(forURL:)) != site else { return }
+                self.adaptiveDarkMode = .inactive
+            }
+            .store(in: &cancellables)
+
+        // The delay lets Chromium apply a changed setting or appearance to the
+        // page before it is checked.
+        Publishers.MergeMany(
+            $isLoading.removeDuplicates().filter { !$0 }.map { _ in () }.eraseToAnyPublisher(),
+            $isActive.removeDuplicates().filter { $0 }.map { _ in () }.eraseToAnyPublisher(),
+            $pageColor.removeDuplicates().map { _ in () }.eraseToAnyPublisher(),
+            NotificationCenter.default.publisher(for: AdaptiveDarkModePreference.didChange)
+                .map { _ in () }.eraseToAnyPublisher(),
+            NSApplication.shared.publisher(for: \.effectiveAppearance).map { _ in () }.eraseToAnyPublisher()
+        )
+        .debounce(for: .milliseconds(300), scheduler: DispatchQueue.main)
+        .sink { [weak self] in self?.refreshAdaptiveDarkMode() }
+        .store(in: &cancellables)
+    }
+
+    private func refreshAdaptiveDarkMode() {
+        guard isActive else { return }
+        guard let wrapper = webContentWrapper,
+              NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua,
+              let site = url.flatMap(AdaptiveDarkModePreference.site(forURL:)) else {
+            adaptiveDarkMode = .inactive
+            return
+        }
+        // A page turned off for its site keeps the button to turn it back on,
+        // only while Adaptive Tint is on for other websites.
+        guard AdaptiveDarkModePreference.isEnabled(forSite: site) else {
+            let canTurnBackOn = AdaptiveDarkModePreference.isEnabled && adaptiveDarkMode.site == site
+            adaptiveDarkMode = canTurnBackOn ? .turnedOff(site: site) : .inactive
+            return
+        }
+        wrapper.checkPageIsDarkened { [weak self, weak wrapper] isDarkened in
+            guard let self, let wrapper, self.webContentWrapper === wrapper,
+                  self.url.flatMap(AdaptiveDarkModePreference.site(forURL:)) == site,
+                  AdaptiveDarkModePreference.isEnabled(forSite: site) else { return }
+            self.adaptiveDarkMode = isDarkened ? .darkened(site: site) : .inactive
+            if isDarkened { self.announceAdaptiveDarkMode() }
+        }
+    }
+
+    private func announceAdaptiveDarkMode() {
+        guard !hasAnnouncedAdaptiveDarkMode else { return }
+        hasAnnouncedAdaptiveDarkMode = true
+        isAnnouncingAdaptiveDarkMode = true
+        let end = DispatchWorkItem { [weak self] in self?.endAdaptiveDarkModeAnnouncement() }
+        adaptiveDarkModeAnnouncementEnd = end
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3, execute: end)
+    }
+
+    private func endAdaptiveDarkModeAnnouncement() {
+        adaptiveDarkModeAnnouncementEnd?.cancel()
+        adaptiveDarkModeAnnouncementEnd = nil
+        if isAnnouncingAdaptiveDarkMode { isAnnouncingAdaptiveDarkMode = false }
+    }
+
+    /// Turns Adaptive Tint off for the page's site, or back on by letting the
+    /// setting for other websites cover it again.
+    @MainActor
+    func toggleAdaptiveDarkMode() {
+        guard let site = adaptiveDarkMode.site else { return }
+        PostHogSDK.shared.capture("adaptive_tint_button_tapped", properties: ["enabled": !adaptiveDarkMode.isDarkened])
+        if adaptiveDarkMode.isDarkened {
+            adaptiveDarkMode = .turnedOff(site: site)
+            AdaptiveDarkModePreference.setEnabled(false, forSite: site)
+        } else {
+            adaptiveDarkMode = .darkened(site: site)
+            AdaptiveDarkModePreference.removeChoice(forSite: site)
+        }
+        AdaptiveDarkModePrompt.markHandled()
+    }
+
     private func setupObservers<Wrapper: WebContentWrapper & NSObject>(for wrapper: Wrapper?) {
         MainActor.assumeIsolated {
             chatCanvas = nil
@@ -377,9 +465,9 @@ class Tab: WebContentRepresentable {
         liveFaviconData = nil
         liveFaviconRevision = 0
         pageColor = nil
+        adaptiveDarkMode = .inactive
         isCurrentlyAudible = false
         isAudioMuted = false
-        isMediaSessionMuted = false
         // A pinned tab or bookmark outlives its WebContents; without a reset
         // its last capture state stays on screen after the contents close.
         isCapturingAudio = false
@@ -470,8 +558,13 @@ class Tab: WebContentRepresentable {
                 if !loading, self.wantsTransparentChatCanvas {
                     MainActor.assumeIsolated { self.enableTransparentChatCanvas() }
                 }
+                if !loading {
+                    MainActor.assumeIsolated { AdaptiveDarkModePrompt.tabDidFinishLoading(self) }
+                }
             }
             .store(in: &cancellables)
+
+        observeAdaptiveDarkMode()
 
         wrapper.publisher(for: \.isDiscarded)
             .removeDuplicates()
@@ -515,12 +608,6 @@ class Tab: WebContentRepresentable {
         wrapper.publisher(for: \.isCurrentlyAudible)
             .assign(to: \.isCurrentlyAudible, on: self)
             .store(in: &cancellables)
-
-        if wrapper.responds(to: NSSelectorFromString("isMediaSessionMuted")) {
-            wrapper.publisher(for: \.isMediaSessionMuted)
-                .assign(to: \.isMediaSessionMuted, on: self)
-                .store(in: &cancellables)
-        }
 
         wrapper.publisher(for: \.isAudioMuted)
             .assign(to: \.isAudioMuted, on: self)

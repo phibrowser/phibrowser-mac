@@ -59,6 +59,9 @@ class WebContentHeaderState: ObservableObject {
     @Published var showFeedbackButton: Bool = false
     @Published var showDownloadButton: Bool = false
     @Published var showMemoryButton: Bool = false
+    /// Comfortable only; the other layouts have Library in the sidebar.
+    @Published var showLibraryButton: Bool = false
+    @Published var showArchiveButton: Bool = false
     @Published var showSidebarButton: Bool = false
     @Published var canGoBack: Bool = false
     @Published var canGoForward: Bool = false
@@ -86,6 +89,10 @@ class WebContentHeaderState: ObservableObject {
             && PhiPreferences.GeneralSettings.topBarShowsDownloads.loadValue()
         self.showMemoryButton = traditionalLayout && phiAIEnabled
             && PhiPreferences.GeneralSettings.topBarShowsMemory.loadValue()
+        self.showLibraryButton = traditionalLayout
+            && PhiPreferences.GeneralSettings.topBarShowsLibrary.loadValue()
+        self.showArchiveButton = traditionalLayout
+            && PhiPreferences.GeneralSettings.topBarShowsArchive.loadValue()
         self.showFeedbackButton = traditionalLayout
             && !ApplicationState.shared.isGuest
             && PhiPreferences.GeneralSettings.topBarShowsFeedback.loadValue()
@@ -352,6 +359,13 @@ class WebContentHeader: NSView {
             }
             .store(in: &cancellables)
 
+        NotificationCenter.default.publisher(for: AdaptiveDarkModePreference.didChange)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                self?.updatePageColor()
+            }
+            .store(in: &cancellables)
+
         NotificationCenter.default.publisher(for: .browserAccessStateDidChange)
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
@@ -361,7 +375,9 @@ class WebContentHeader: NSView {
 
         NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
             .map { _ in
-                [PhiPreferences.GeneralSettings.topBarShowsDownloads,
+                [PhiPreferences.GeneralSettings.topBarShowsLibrary,
+                 .topBarShowsArchive,
+                 .topBarShowsDownloads,
                  .topBarShowsMemory,
                  .topBarShowsFeedback,
                  .topBarShowsChat].map { $0.loadValue() }
@@ -546,6 +562,11 @@ class WebContentHeader: NSView {
                 && showsTopBarDownloads
             self.state.showMemoryButton = (traditionalLayout || (navigationAtTop && isCollapsed)) && phiAIEnabled && !isIncognito && !isInPlaceholder
                 && showsTopBarMemory
+            self.state.showLibraryButton = traditionalLayout && !isInPlaceholder
+                && PhiPreferences.GeneralSettings.topBarShowsLibrary.loadValue()
+            // Incognito cannot show History, which holds the archived tabs.
+            self.state.showArchiveButton = traditionalLayout && !isIncognito && !isInPlaceholder
+                && PhiPreferences.GeneralSettings.topBarShowsArchive.loadValue()
             self.state.showSidebarButton = !traditionalLayout && navigationAtTop && isCollapsed
             self.state.isIncognito = isIncognito
             self.state.isInPlaceholderMode = isInPlaceholder
@@ -578,8 +599,14 @@ class WebContentHeader: NSView {
             || BookmarkManagerRoute.matches(tab?.url)
             || owningBrowserState?.isInPlaceholderMode == true
             || owningBrowserState?.groupOverviewState != nil
+        // The page color is the page's own; a page Phi darkens paints dark
+        // over a light reported color.
+        let pageColor = tab?.pageColor.flatMap { color in
+            fallbackAppearance == .dark && color.isLight()
+                && AdaptiveDarkModePreference.isEnabled(forURL: tab?.url) ? nil : color
+        }
         let pageBackground = canApplyPageStyle && !usesExtensionSurface
-            ? tab?.pageColor.map { Self.compositePageColor($0, over: fallback) }
+            ? pageColor.map { Self.compositePageColor($0, over: fallback) }
             : nil
         // Share the NTP/Chat surface when page colors are unavailable, including
         // the address bar and adjacent chrome that consume this presentation.

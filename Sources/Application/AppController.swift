@@ -243,6 +243,12 @@ extension ApplicationState {
         
         #if ATHENA_CANARY_TRIAL
         PhiPreferences.AthenaSettings.publishBrowserAI(PhiPreferences.AthenaSettings.browserAIEnabled)
+        #if !NIGHTLY_BUILD
+        // Requests for Athena queue behind this operation.
+        trialAthenaOperation = Task { @MainActor in
+            replacedSentinelStopped = await SentinelHelper.stopReplacedSentinel()
+        }
+        #endif
         #endif
         ChromiumLauncher.sharedInstance().bridge?.applicationDidFinishLaunching(notification)
         hasFinishedLaunching = true
@@ -435,7 +441,7 @@ extension ApplicationState {
                 try Task.checkCancellation()
                 stopped = try await stopTrialAthena()
                 let identifiers = [AthenaCanaryInstaller.identifier,
-                                   "com.phibrowser.canary.Mac.page-guest"]
+                                   AthenaPairIdentity.pageGuestIdentifier]
                 let deadline = ContinuousClock.now + .seconds(10)
                 while identifiers.contains(where: { id in
                     NSRunningApplication.runningApplications(withBundleIdentifier: id).contains { !$0.isTerminated }
@@ -464,6 +470,11 @@ extension ApplicationState {
     }
 
     private var trialAthenaOperation: Task<Void, Never>?
+    #if !NIGHTLY_BUILD
+    /// Whether the replaced 2.x's Sentinel is gone, as found at launch. Athena
+    /// never runs beside it on the same account.
+    private var replacedSentinelStopped = false
+    #endif
     private var trialAthenaPreparation: Task<AthenaCanaryInstaller.Prepared, Error>?
     private var trialAthenaSessionGeneration = 0
     @Published private(set) var preparingTrialAthena = false
@@ -554,6 +565,12 @@ extension ApplicationState {
                 return
             }
             guard generation == trialAthenaSessionGeneration, request.mayStart else { return }
+            #if !NIGHTLY_BUILD
+            guard replacedSentinelStopped else {
+                reportReplacedSentinel()
+                return
+            }
+            #endif
             let preparation = Task.detached(priority: .userInitiated) {
                 try await AthenaCanaryInstaller.prepare(runningInstance: {
                     await self.runningTrialAthena()
@@ -589,12 +606,13 @@ extension ApplicationState {
                 guard generation == trialAthenaSessionGeneration, request.mayStart else { return }
                 AppLogError("Athena preparation or launch failed: \(error)")
                 if case AthenaCanaryInstaller.Failure.newerIncompatibleCompanion = error {
-                    reportTrialAthenaError(NSLocalizedString("settings.athena.newerIncompatible",
-                        value: "A newer Athena Canary uses a different browser setup. Update Phi Canary before opening Athena.",
-                        comment: "Athena settings - Never overwrite a newer incompatible companion"))
+                    reportTrialAthenaError(String(format: NSLocalizedString("settings.athena.newerIncompatible",
+                        value: "A newer %1$@ uses a different browser setup. Update %2$@ before opening Athena.",
+                        comment: "Athena settings - Never overwrite a newer incompatible companion. %1$@ is the Athena app's name, %2$@ the browser's name"),
+                        AthenaPairIdentity.appName, AthenaPairIdentity.browserName))
                     return
                 }
-                reportTrialAthenaError(NSLocalizedString("settings.athena.openFailed", value: "Phi could not prepare or open Athena Canary. Choose Open Athena to try again.", comment: "Athena settings - Error after installation or launch fails, with a retry action"))
+                reportTrialAthenaError(String(format: NSLocalizedString("settings.athena.openFailed", value: "Phi could not prepare or open %@. Choose Open Athena to try again.", comment: "Athena settings - Error after installation or launch fails, with a retry action. %@ is the Athena app's name"), AthenaPairIdentity.appName))
             }
         }
     }
@@ -677,6 +695,19 @@ extension ApplicationState {
         reportTrialAthenaError(NSLocalizedString("settings.athena.quitFailed", value: "Athena is still running. Quit it from the Athena menu.", comment: "Athena settings - Error when Athena does not finish quitting"))
     }
 
+    #if !NIGHTLY_BUILD
+    /// Nothing else tells someone who never opens Settings why Athena is missing.
+    @MainActor
+    private func reportReplacedSentinel() {
+        let message = NSLocalizedString("settings.athena.replacedSentinelRunning", value: "Phi Sentinel from your previous version of Phi is still running, so Athena can’t start yet. Wait a few minutes, then quit and reopen Phi. If this keeps happening, restart your Mac.", comment: "Athena - Error when the background app of the replaced Phi 2.x does not quit; shown in a browser window, or in Settings when it is open")
+        reportTrialAthenaError(message)
+        guard settingsWindowController?.window?.isVisible != true else { return }
+        OverlayToastCenter.shared.show(
+            title: NSLocalizedString("settings.athena.notStarted", value: "Athena didn’t start", comment: "Athena - Title of the notice in a browser window when Athena could not be started"),
+            message: message, duration: 20)
+    }
+    #endif
+
     @MainActor
     private func reportTrialAthenaError(_ message: String) {
         AppLogError("Athena: \(message)")
@@ -697,6 +728,9 @@ extension ApplicationState {
         }
 
         #if ATHENA_CANARY_TRIAL
+        #if !NIGHTLY_BUILD
+        PhiPreferences.AthenaSettings.adoptSavedAIChoice(isGuest: ApplicationState.shared.isGuest)
+        #endif
         PhiPreferences.AthenaSettings.publishBrowserAI(false)
         #endif
 

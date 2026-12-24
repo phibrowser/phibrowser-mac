@@ -378,8 +378,8 @@ Phi process and avoids a second LaunchServices application identity.
 
 ### Paired updates (2026-12-19)
 
-In the Athena Canary trial, Sparkle can commit a download when the browser
-quits, including a Dock quit. Track installation intent separately from
+In the Athena Canary trial and the 3.0 RC, Sparkle can commit a download when
+the browser quits, including a Dock quit. Track installation intent separately from
 the download status. AppKit's final termination callback is insufficient
 because Chromium can finish the process first. The application gates
 forwarding to Chromium, serializes with companion installation, requests

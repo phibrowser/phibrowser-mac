@@ -13,13 +13,22 @@ swiftc -parse-as-library -warnings-as-errors -D EMBEDDED_BROWSER_TEST \
 # The trial extension and broker have their own host and test entry point.
 cd "$root"
 python3 -B Tests/AthenaSidebar/packaging.py
-for build in trial regular; do
-    flags=(-D NIGHTLY_BUILD)
-    if [[ "$build" == trial ]]; then flags+=(-D ATHENA_CANARY_TRIAL); fi
+for build in trial rc regular; do
+    flags=()
+    if [[ "$build" != rc ]]; then flags+=(-D NIGHTLY_BUILD); fi
+    if [[ "$build" != regular ]]; then flags+=(-D ATHENA_CANARY_TRIAL); fi
     swiftc -swift-version 5 -parse-as-library -module-cache-path "$work/modules" \
         "${flags[@]}" Sources/Networking/ServiceBroker/*.swift \
         Sources/Utilities/SharedAuthTokenStore.swift Sources/States/AthenaLaunchRole.swift Sources/States/ApplicationState.swift \
+        Sources/Application/AthenaPairIdentity.swift \
         Tests/AthenaSidebar/{Host,main}.swift \
         -o "$work/$build"
     "$work/$build"
+    if [[ "$build" == regular ]]; then continue; fi
+    # The mode lives in PhiPreferences, which needs the whole app to compile.
+    awk 'BEGIN { print "import Foundation" } /^    enum AthenaSettings: String \{$/ { copy = 1 } copy; copy && /^    \}$/ { exit }' \
+        Sources/UserInterface/Preferences/PhiPreferences.swift > "$work/AthenaSettings.swift"
+    swiftc -swift-version 5 -parse-as-library -module-cache-path "$work/modules" \
+        "${flags[@]}" "$work/AthenaSettings.swift" Tests/AthenaSidebar/Mode.swift -o "$work/mode-$build"
+    "$work/mode-$build"
 done

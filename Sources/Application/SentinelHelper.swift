@@ -288,9 +288,15 @@ enum AuthenticatedSentinelSessionLifecycle {
     static func containCredentialBoundaryFailure() {
         SentinelWatchdog.shared.stop()
         #if ATHENA_CANARY_TRIAL
-        for app in NSRunningApplication.runningApplications(withBundleIdentifier: "com.phibrowser.canary.athena") {
+        for app in NSRunningApplication.runningApplications(withBundleIdentifier: AthenaPairIdentity.bundleIdentifier) {
             app.terminate()
         }
+        #if !NIGHTLY_BUILD
+        // The Sentinel of the 2.x that the RC replaced can hold the token too.
+        if !SentinelHelper.requestReplacedSentinelTermination() {
+            AppLogError("Replaced Sentinel did not exit after credential boundary cleanup failure; it may still hold the previous account token")
+        }
+        #endif
         #else
         if SentinelHelper.requestTerminationForBrowserUpdate() {
             AppLogInfo("Stopped Sentinel after credential boundary cleanup failure")
@@ -404,24 +410,17 @@ enum SentinelHelper {
     @discardableResult
     static func requestTerminationForBrowserUpdate(timeout: TimeInterval = 8) -> Bool {
         guard !PhiBuildCapabilities.usesAthenaCanary else { return true }
+        return waitForBrowserUpdateTermination(timeout: timeout)
+    }
+
+    private static func waitForBrowserUpdateTermination(timeout: TimeInterval) -> Bool {
         let identifier = loginItemIdentifier()
         guard runningApplication(identifier: identifier) != nil else {
             AppLogInfo("Sentinel is not running; no browser update termination request needed")
             return true
         }
 
-        let request = SentinelBrowserUpdateTerminationRequest.make(
-            sentinelBundleID: identifier,
-            browserBundleID: Bundle.main.bundleIdentifier ?? ""
-        )
-        DistributedNotificationCenter.default().postNotificationName(
-            SentinelBrowserUpdateTerminationRequest.notificationName,
-            object: request.sentinelBundleID,
-            userInfo: request.userInfo,
-            deliverImmediately: true
-        )
-        AppLogInfo("Requested Sentinel termination for browser update (requestID \(request.requestID), bundleID \(identifier))")
-
+        let request = postBrowserUpdateTermination(identifier: identifier)
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
             if runningApplication(identifier: identifier) == nil {
@@ -434,6 +433,49 @@ enum SentinelHelper {
         AppLogWarn("Timed out waiting for Sentinel to exit before browser update installation (requestID \(request.requestID))")
         return false
     }
+
+    private static func postBrowserUpdateTermination(identifier: String) -> SentinelBrowserUpdateTerminationRequest {
+        let request = SentinelBrowserUpdateTerminationRequest.make(
+            sentinelBundleID: identifier,
+            browserBundleID: Bundle.main.bundleIdentifier ?? ""
+        )
+        DistributedNotificationCenter.default().postNotificationName(
+            SentinelBrowserUpdateTerminationRequest.notificationName,
+            object: request.sentinelBundleID,
+            userInfo: request.userInfo,
+            deliverImmediately: true
+        )
+        AppLogInfo("Requested Sentinel termination for browser update (requestID \(request.requestID), bundleID \(identifier))")
+        return request
+    }
+
+    #if ATHENA_CANARY_TRIAL && !NIGHTLY_BUILD
+    /// The RC replaces a Phi 2.x by hand, so no updater stopped its Sentinel,
+    /// which outlives the browser and refuses an ordinary quit while a Phi with
+    /// its bundle ID runs. Left alone it keeps its own Runner and database, and
+    /// the release Athena cannot copy an account's data from a live database.
+    /// Uses the request a 2.x browser sends before an update replaces it.
+    /// False when it still runs: Athena must not start.
+    @MainActor
+    static func stopReplacedSentinel() async -> Bool {
+        let identifier = loginItemIdentifier()
+        let storage = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent(identifier, isDirectory: true)
+        let outcome = await ReplacedSentinel(
+            isRunning: { runningApplication(identifier: identifier) != nil },
+            askToQuit: { _ = postBrowserUpdateTermination(identifier: identifier) },
+            runners: { ReplacedSentinel.runners(in: storage) }
+        ).stop()
+        AppLogInfo("Replaced Sentinel: \(outcome)")
+        return outcome != .stillRunning
+    }
+
+    /// For a credential boundary failure: the replaced Sentinel can hold the
+    /// previous account's token for as long as it runs.
+    static func requestReplacedSentinelTermination() -> Bool {
+        waitForBrowserUpdateTermination(timeout: 8)
+    }
+    #endif
 
     static func openDashboard(section: String) {
         guard !PhiBuildCapabilities.usesAthenaCanary else { return }

@@ -648,6 +648,17 @@ typedef NS_ENUM(NSInteger, PhiGhostMaterializeOutcome) {
                                   url:(NSString *)url
                              windowId:(int64_t)windowId;
 
+/// Where the client draws the icon of the extension `extensionId` in the window
+/// `windowId`, or the window's Extensions button when that icon is not shown:
+/// an NSRect in Chromium screen coordinates (top-left origin), the same rect a
+/// click there passes to triggerExtensionWithId:rectInScreen:windowId:. nil
+/// when the window shows neither. Chromium asks as it opens an action popup no
+/// click asked for (the extension's keyboard shortcut,
+/// chrome.action.openPopup()). Called synchronously on the UI thread. Callers
+/// must guard with respondsToSelector: (skew).
+- (NSValue * _Nullable)extensionPopupAnchorRectForExtensionId:(NSString *)extensionId
+                                                     windowId:(int64_t)windowId;
+
 /// Right-click "Open in Reading Mode" — Chromium asks Mac to show Reader View
 /// for the tab identified by `tabId`. Reader View is the Mac client's: it
 /// extracts the article and swaps a native surface over the tab's content, so

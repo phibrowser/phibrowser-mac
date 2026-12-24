@@ -54,6 +54,7 @@ class PinnedTabViewController: NSViewController {
                                      icon: manager?.iconImage(extensionId: model.id,
                                                               staticIcon: model.icon),
                                      manager: manager)
+                manager?.popupAnchors.register(pinnedItem.view, extensionId: model.id)
                 pinnedItem.setContextMenuClickRoutingEnabled(self.contextMenuClickRoutingEnabled)
                 pinnedItem.itemClicked = { [weak self] model, view in
                     self?.handleExtensionClicked(model, anchor: view)

@@ -2787,6 +2787,75 @@ final class PhiBrowserTests: XCTestCase {
         )
     }
 
+    @MainActor
+    func testExtensionPopupAnchorRegistryPrefersTheIconThenTheExtensionsButton() {
+        let (window, icon, menuButton, _) = makeExtensionAnchorWindow()
+        defer { window.close() }
+        let registry = ExtensionPopupAnchorRegistry()
+        registry.register(icon, extensionId: "pinned")
+        registry.register(menuButton, extensionId: nil)
+
+        XCTAssertEqual(registry.anchorRect(forExtensionId: "pinned"), ExtensionPopupAnchor.rectOfView(icon))
+        XCTAssertEqual(registry.anchorRect(forExtensionId: "unpinned"), ExtensionPopupAnchor.rectOfView(menuButton))
+
+        icon.isHidden = true
+        XCTAssertEqual(registry.anchorRect(forExtensionId: "pinned"), ExtensionPopupAnchor.rectOfView(menuButton))
+
+        icon.isHidden = false
+        registry.register(icon, extensionId: "other")
+        XCTAssertEqual(
+            registry.anchorRect(forExtensionId: "pinned"),
+            ExtensionPopupAnchor.rectOfView(menuButton),
+            "A reused view must stand for its latest extension only."
+        )
+    }
+
+    @MainActor
+    func testExtensionPopupAnchorRegistryIgnoresHiddenAndClippedSurfaces() {
+        let (window, icon, menuButton, bar) = makeExtensionAnchorWindow()
+        defer { window.close() }
+        let registry = ExtensionPopupAnchorRegistry()
+        registry.register(icon, extensionId: "pinned")
+        registry.register(menuButton, extensionId: nil)
+
+        bar.isHidden = true
+        XCTAssertNil(registry.anchorRect(forExtensionId: "pinned"))
+
+        bar.isHidden = false
+        bar.setFrameSize(NSSize(width: 0, height: 24))
+        XCTAssertNil(registry.anchorRect(forExtensionId: "pinned"))
+    }
+
+    @MainActor
+    func testExtensionPopupAnchorRegistryKeepsButtonsHiddenOnlyUntilHover() {
+        let (window, icon, _, bar) = makeExtensionAnchorWindow()
+        defer { window.close() }
+        let registry = ExtensionPopupAnchorRegistry()
+        registry.register(icon, extensionId: "pinned", hoverContainer: bar)
+
+        bar.isHidden = true
+        XCTAssertEqual(registry.anchorRect(forExtensionId: "pinned"), ExtensionPopupAnchor.rectOfView(icon))
+
+        window.contentView?.isHidden = true
+        XCTAssertNil(registry.anchorRect(forExtensionId: "pinned"))
+    }
+
+    /// A window with a bar holding an extension icon and the Extensions button.
+    @MainActor
+    private func makeExtensionAnchorWindow() -> (NSWindow, NSView, NSView, NSView) {
+        let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 300, height: 200),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let bar = NSView(frame: NSRect(x: 0, y: 150, width: 300, height: 24))
+        let icon = NSView(frame: NSRect(x: 200, y: 0, width: 24, height: 24))
+        let menuButton = NSView(frame: NSRect(x: 226, y: 0, width: 24, height: 24))
+        bar.addSubview(icon)
+        bar.addSubview(menuButton)
+        window.contentView?.addSubview(bar)
+        window.orderBack(nil)
+        return (window, icon, menuButton, bar)
+    }
+
     func testAuthFailureTraceBufferKeepsMostRecentEntries() {
         let baseDate = Date(timeIntervalSince1970: 1_713_600_000)
         var tick: TimeInterval = 0

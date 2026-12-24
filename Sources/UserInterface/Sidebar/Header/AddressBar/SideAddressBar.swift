@@ -330,6 +330,8 @@ class SideAddressBar: NSView {
             extensionManager: browserState.extensionManager,
             browserState: browserState
         )
+        browserState.extensionManager.popupAnchors.register(
+            extensionMenuHostingView, extensionId: nil, hoverContainer: rightStackView)
 
         // A presented peek covers the current tab, so the bar shows the peek's URL.
         $currentTab
@@ -645,6 +647,7 @@ class SideAddressBar: NSView {
         button.toolTip = ext.name
 
         button.identifier = NSUserInterfaceItemIdentifier(ext.id)
+        manager?.popupAnchors.register(button, extensionId: ext.id, hoverContainer: rightStackView)
         button.secondaryAction = { [weak self, weak button] in
             guard let self, let button else { return }
             guard let extensionId = button.identifier?.rawValue else { return }

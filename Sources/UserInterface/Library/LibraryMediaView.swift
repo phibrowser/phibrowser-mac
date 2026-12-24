@@ -37,7 +37,8 @@ struct LibraryMediaView: View {
     let openPage: (String) -> Void
     let preview: (UUID) -> Void
 
-    @State private var pendingDeletion: UUID?
+    /// Finds the window showing this page, for the delete confirmation.
+    @State private var windowAnchor: NSView?
     @Environment(\.phiTheme) private var theme
     @Environment(\.phiAppearance) private var appearance
 
@@ -81,16 +82,10 @@ struct LibraryMediaView: View {
         .onDisappear { sources.disappear() }
         // Media's buttons and menus stay system-styled, not in the Library's theme tint.
         .tint(nil)
-        .confirmationDialog(
-            NSLocalizedString("library.media.deleteTitle", value: "Delete this screenshot?", comment: "Library Media - Confirmation title before deleting a saved screenshot"),
-            isPresented: Binding(get: { pendingDeletion != nil }, set: { if !$0 { pendingDeletion = nil } })
-        ) {
-            Button(NSLocalizedString("library.media.delete", value: "Delete", comment: "Library Media - Deletes a saved screenshot and its annotations"), role: .destructive) {
-                if let pendingDeletion { store.delete(id: pendingDeletion) }
-                pendingDeletion = nil
+        .background {
+            HeaderControlAnchorView { view in
+                if windowAnchor !== view { windowAnchor = view }
             }
-        } message: {
-            Text(NSLocalizedString("library.media.deleteMessage", value: "The screenshot and its annotations will be removed from Media.", comment: "Library Media - Explanation in the delete confirmation"))
         }
     }
 
@@ -241,7 +236,22 @@ struct LibraryMediaView: View {
         #endif
         Divider()
         Button(NSLocalizedString("library.media.delete", value: "Delete", comment: "Library Media - Deletes a saved screenshot and its annotations"), role: .destructive) {
-            pendingDeletion = item.id
+            confirmDeletion(of: item.id)
+        }
+    }
+
+    private func confirmDeletion(of id: UUID) {
+        let configuration = PhiAlertAppKitConfiguration(
+            title: NSLocalizedString("library.media.deleteTitle", value: "Delete this screenshot?", comment: "Library Media - Confirmation title before deleting a saved screenshot"),
+            message: NSLocalizedString("library.media.deleteMessage", value: "The screenshot and its annotations will be removed from Media.", comment: "Library Media - Explanation in the delete confirmation"),
+            style: .critical,
+            defaultButton: .noButton,
+            secondaryAction: PhiAlertAppKitAction(NSLocalizedString("history.delete.cancelButton", value: "Cancel", comment: "History - Cancel deletion"),
+                                                  response: .alertSecondButtonReturn),
+            primaryAction: PhiAlertAppKitAction(NSLocalizedString("library.media.delete", value: "Delete", comment: "Library Media - Deletes a saved screenshot and its annotations"),
+                                                response: .alertFirstButtonReturn))
+        windowAnchor?.window?.presentPhiAlert(configuration) { response in
+            if response == .alertFirstButtonReturn { store.delete(id: id) }
         }
     }
 

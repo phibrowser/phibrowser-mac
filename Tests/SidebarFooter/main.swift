@@ -145,6 +145,16 @@ struct FooterTests {
         precondition(Probe.frames["library"]!.maxX <= Probe.frames["profile"]!.minX)
         precondition(Probe.frames["library"]!.minX >= Probe.frames["download"]!.maxX)
         state.isMirrored = false
+        // The attention mark is drawn inside the Chat button's own frame. The
+        // baseline is taken after the layout has left the mirrored order.
+        liveHost.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.03))
+        let unmarked = Probe.frames
+        ChatAttentionStore.shared.update(count: 2)
+        liveHost.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.03))
+        precondition(Probe.frames == unmarked, "The attention mark must not move a footer entry")
+        if !CommandLine.arguments.contains("--marked") { ChatAttentionStore.shared.clear() }
         print("PASS: \(cases) rendered layouts plus live resize/card updates; title \(NSLocalizedString("sidebar.chatButton.title", comment: "")); language \(Locale.preferredLanguages.first ?? "unknown")")
         if CommandLine.arguments.contains("--preview") {
             state.isMemoryHidden = false

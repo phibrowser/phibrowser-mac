@@ -8,7 +8,8 @@ import AppKit
 
 // MARK: - SwiftUI ChatButton
 
-/// Chat button that opens the AI Chat sidebar.
+/// Chat button that opens the AI Chat sidebar. It carries a mark while a
+/// conversation holds something for the person (`ChatAttentionStore`).
 struct ChatButton: View {
     let action: () -> Void
     /// Minimum width for contexts that reserve a fixed toolbar slot.
@@ -31,6 +32,7 @@ struct ChatButton: View {
     }
 
     @State private var isHovering = false
+    @ObservedObject private var attention = ChatAttentionStore.shared
     @Environment(\.phiAppearance) private var appearance
     
     // MARK: - Constants
@@ -54,6 +56,18 @@ struct ChatButton: View {
         static let spacing: CGFloat = 2
         /// Icon size.
         static let iconSize: CGFloat = 22
+        /// Diameter of the attention mark, ring included.
+        static let attentionSize: CGFloat = 8
+        /// The ring keeps the mark apart from a red or dark theme color.
+        static let attentionRingWidth: CGFloat = 1
+    }
+
+    private static var localizedAttention: String {
+        NSLocalizedString(
+            "sidebar.chatButton.newActivity",
+            value: "New activity",
+            comment: "Sidebar bottom chat button - Accessibility value read while a conversation has unread results or a request waiting for an answer"
+        )
     }
 
     private static var localizedTitle: String {
@@ -97,12 +111,28 @@ struct ChatButton: View {
                     .strokeBorder(Constants.borderColor, lineWidth: Constants.borderWidth)
                     .opacity(appearance.isDark ? 1 : 0)
             )
+            // Inside the button's own frame, so the mark never moves a
+            // neighbor and no hosting view clips it.
+            .overlay(alignment: .topTrailing) {
+                if attention.count > 0 {
+                    Circle()
+                        // Red, not the blue of the conversation list's unread dots:
+                        // blue was tried on 2026-12-23 and was hard to tell from a
+                        // blue theme color under it.
+                        .fill(Color(nsColor: .systemRed))
+                        .overlay(Circle().strokeBorder(Color.white, lineWidth: Constants.attentionRingWidth))
+                        .frame(width: Constants.attentionSize, height: Constants.attentionSize)
+                        .transition(.scale.combined(with: .opacity))
+                }
+            }
             .animation(.easeInOut(duration: 0.15), value: isHovering)
+            .animation(.easeInOut(duration: 0.15), value: attention.count > 0)
         }
         .buttonStyle(.plain)
         .fixedSize(horizontal: true, vertical: false)
         .help(Self.localizedTitle)
         .accessibilityLabel(Self.localizedTitle)
+        .accessibilityValue(attention.count > 0 ? Self.localizedAttention : "")
         .onHover { hovering in
             isHovering = hovering
         }

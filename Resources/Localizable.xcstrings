@@ -125929,6 +125929,18 @@
         }
       }
     },
+    "sidebar.libraryButton.tooltip" : {
+      "comment" : "Sidebar bottom bar and web content header - Tooltip of the button that opens Library, shown with its keyboard shortcut",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Show Library"
+          }
+        }
+      }
+    },
     "sidebar.media.dismiss" : {
       "comment" : "Sidebar media player - Hide this media source without changing playback",
       "localizations" : {

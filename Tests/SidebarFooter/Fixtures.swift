@@ -22,6 +22,12 @@ struct HeaderControlAnchorView: View {
     let onResolve: (NSView) -> Void
     var body: some View { EmptyView() }
 }
+enum CommandWrapper { case PHI_TOGGLE_LIBRARY }
+struct CommandShortcutTooltipContent: View {
+    let title: String; let command: CommandWrapper
+    var body: some View { EmptyView() }
+}
+extension View { func customTooltip<Content: View>(@ViewBuilder content: () -> Content) -> some View { self } }
 struct ProfileButton: View {
     enum Surface { case sidebar }; let surface: Surface
     var body: some View { Button {} label: { Image(systemName: "person.crop.circle.fill").resizable().frame(width: 24, height: 24) }.buttonStyle(.plain) }

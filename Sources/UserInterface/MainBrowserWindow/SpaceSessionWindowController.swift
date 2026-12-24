@@ -105,6 +105,7 @@ class SpaceSessionWindowController: BrowserWindowController {
     /// Library button does, toggles it.
     func showLibrary(from source: NSView, section: LibraryViewModule.Section? = nil) {
         guard let window, source.window === window else { return }
+        window.customTooltipController.dismissAll()
         if section == nil, dismissLibraryIfVisible() { return }
         if browserState.layoutMode.isTraditional {
             let controller = libraryOverlayController ?? LibraryOverlayController(parent: window, browserState: browserState)

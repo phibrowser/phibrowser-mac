@@ -458,6 +458,17 @@ private struct SidebarArchiveButton: View {
     }
 }
 
+private extension View {
+    func libraryTooltip() -> some View {
+        customTooltip {
+            CommandShortcutTooltipContent(
+                title: NSLocalizedString("sidebar.libraryButton.tooltip", value: "Show Library", comment: "Sidebar bottom bar and web content header - Tooltip of the button that opens Library, shown with its keyboard shortcut"),
+                command: .PHI_TOGGLE_LIBRARY
+            )
+        }
+    }
+}
+
 private struct SidebarLibraryButton: View {
     let action: (NSView) -> Void
     let state: SidebarBottomBarState
@@ -479,10 +490,11 @@ private struct SidebarLibraryButton: View {
 
     var body: some View {
         // Keep the same button tracking the press when a capture arrives or expires.
-        SidebarIconButton(icon: icon, title: LibraryViewModule.title) {
+        SidebarIconButton(icon: icon, title: LibraryViewModule.title, showsNativeHelp: false) {
             capture = nil
             if let anchor { action(anchor) }
         }
+        .libraryTooltip()
         .background(HeaderControlAnchorView { anchor = $0 })
         .accessibilityIdentifier("sidebar.libraryButton")
         .onReceive(state.libraryCaptures) { capture = $0 }
@@ -566,6 +578,7 @@ private struct SidebarIconButton<Icon: View>: View {
     let icon: Icon
     let title: String
     var useCircularHoverShape = false
+    var showsNativeHelp = true
     let action: () -> Void
 
     private let buttonSize: CGFloat = 24
@@ -584,7 +597,7 @@ private struct SidebarIconButton<Icon: View>: View {
                 )
         }
         .buttonStyle(.plain)
-        .help(title)
+        .help(showsNativeHelp ? title : "")
         .accessibilityLabel(title)
         .onHover { hovering in
             withAnimation(.easeInOut(duration: 0.15)) {

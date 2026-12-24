@@ -138,7 +138,10 @@ Core surface — full semantics in this file:
   events and IME/emoji as composed graphemes, verifies by readback, then uses
   a deterministic-setter fallback — a field that reformats the value returns
   `{done, verified: false}` instead of failing, and a real input hidden by its
-  own styling (Select2-style widgets) goes straight to the setter;
+  own styling (Select2-style widgets) goes straight to the setter; a native
+  `<select>` is set the same way, by option value or visible label — do not
+  `click` one to choose: its menu is a native macOS menu that no CDP input
+  can pick from or dismiss;
   `{instant: true}` sets in one shot),
   `uploadFile(target, ...paths)`, `typeText(text)`, `pressKey(key)`,
   `scroll({dy, dx, x, y})` (a paced wheel gesture under the remembered cursor;

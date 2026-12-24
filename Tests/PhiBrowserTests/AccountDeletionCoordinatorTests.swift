@@ -922,7 +922,7 @@ final class AccountDeletionCoordinatorTests: XCTestCase {
         XCTAssertEqual(receivedSubjects, [nil])
         XCTAssertEqual(
             destructiveEdgeEvents, Self.fullFinalizeOrder,
-            "A missing subject skips only the device key step, never the finalize"
+            "A missing subject never blocks the finalize"
         )
     }
 

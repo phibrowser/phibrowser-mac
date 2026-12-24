@@ -346,8 +346,7 @@ final class ApplicationState {
     /// Drops the persisted Guest choice without touching browser access or
     /// notifying observers. The account deletion calls this while arming its
     /// durable credential fence, so a Guest choice made before the deletion
-    /// cannot outlive it even when the finalize crashes before the local-data
-    /// removal drops the whole preferences domain.
+    /// cannot outlive it: the local-data removal keeps the app preferences.
     func clearPersistedGuestChoice() {
         stateLock.lock()
         defaults.set(!supportsAuthentication, forKey: Self.guestModeEnabledKey)

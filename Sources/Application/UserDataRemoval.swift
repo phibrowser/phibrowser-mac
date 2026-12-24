@@ -5,7 +5,9 @@
 
 import Foundation
 
-/// Removes all of Phi's on-disk data for the current product: the Chromium
+/// Removes all of Phi's on-disk data for the current product, every account
+/// included (the debug menu's clear; account deletion removes one account's
+/// data through `AccountDeletionLocalDataRemoval`): the Chromium
 /// user data root (which also holds the Mac-side `Phi/` subtree), the
 /// same-named caches directory, the app preferences plist, and — when the
 /// targets say so — the product's Time Machine upgrade-snapshot root.
@@ -42,7 +44,7 @@ enum UserDataRemoval {
     /// The on-disk locations the mechanism erases. Injected so tests can
     /// point the mechanism at a throwaway tree; production uses
     /// `.currentProduct` (debug menu) or `.currentProductIncludingTimeMachine`
-    /// (account deletion), which resolve the runtime bundle identifier and
+    /// (startup takeover), which resolve the runtime bundle identifier and
     /// therefore keep canary and release in their own directories.
     struct Targets {
         let dataRootURL: URL
@@ -54,10 +56,9 @@ enum UserDataRemoval {
         /// (`…/Application Support/com.phibrowser.TimeMachine/<bundleId>`),
         /// which holds copies of the Phi data subtree and the preferences
         /// plist. Nil keeps it: the snapshots are the upgrade safety net,
-        /// so the debug menu's clear leaves them alone; the account
-        /// deletion, which promises a machine with no Phi traces, removes
-        /// them. Each channel has its own subtree, so removal never
-        /// crosses into the sibling product's snapshots.
+        /// so the debug menu's clear leaves them alone. Each channel has
+        /// its own subtree, so removal never crosses into the sibling
+        /// product's snapshots.
         let timeMachineRootURL: URL?
 
         init(
@@ -78,9 +79,9 @@ enum UserDataRemoval {
             productTargets(timeMachineRootURL: nil)
         }
 
-        /// `currentProduct` plus the Time Machine snapshot root: the
-        /// account deletion's target set, and what the startup takeover
-        /// scans on every launch (see `UserDataRemovalBootstrap`).
+        /// `currentProduct` plus the Time Machine snapshot root, which
+        /// account deletion in earlier versions also moved aside: what the
+        /// startup takeover scans on every launch (see `UserDataRemovalBootstrap`).
         static var currentProductIncludingTimeMachine: Targets {
             productTargets(timeMachineRootURL: TimeMachinePaths.defaultRootURL())
         }
@@ -131,9 +132,7 @@ enum UserDataRemoval {
     /// paths are already empty when this returns, the cleaner waits for the
     /// process to exit before finishing the deletion, and any
     /// standard-defaults write from here on would resurrect the dropped
-    /// preferences domain. The debug menu quits right after this call; the
-    /// account deletion runs its remaining clears in between and re-drops
-    /// the domain on its way out (see `AccountDeletionLocalDataRemoval`).
+    /// preferences domain. The debug menu quits right after this call.
     static func beginRemoval(of targets: Targets) {
         UserDefaults.standard.removePersistentDomain(forName: targets.preferencesDomain)
         let movedAside = moveAsideForDeletion(targets)
@@ -311,11 +310,7 @@ enum UserDataRemoval {
         // The Time Machine root is deliberately not a residue target here:
         // nothing rewrites it during shutdown, so canonical content at this
         // point is a live root — after an interrupted debug-menu clear that
-        // is the user's snapshot store, which that flow's scope keeps. The
-        // account deletion moves the root aside with the others; should
-        // that rename have failed, the surviving root is the accepted
-        // rare-residue direction, with restore resurrection prevented by
-        // the cancellation below.
+        // is the user's snapshot store, which that flow's scope keeps.
         for url in [targets.dataRootURL, targets.cachesURL, targets.preferencesPlistURL]
         where fm.fileExists(atPath: url.path) {
             do {
@@ -347,9 +342,7 @@ enum UserDataRemoval {
     /// are left alone: the recovery gate cannot see them, so there is
     /// nothing to cancel. The check is file existence, not journal
     /// decodability — cancelling must keep working when the journal is
-    /// corrupt. On the account-deletion path the whole root normally left
-    /// the canonical location with the move-aside; this covers the corner
-    /// where that rename failed.
+    /// corrupt.
     private static func cancelPendingTimeMachineRestores(underRoot rootURL: URL) {
         let fm = FileManager.default
         let pendingRootURL = rootURL.appendingPathComponent(
@@ -443,12 +436,13 @@ enum UserDataRemoval {
 @objc(UserDataRemovalBootstrap)
 final class UserDataRemovalBootstrap: NSObject {
     @objc static func takeOverPendingRemovalIfNeeded() {
-        // Time Machine included: the takeover must sweep the account
-        // deletion's moved-aside Time Machine root and cancel pending
-        // restores before the recovery gate runs. For an interrupted
+        // Time Machine included: the takeover must sweep a Time Machine root
+        // moved aside by an earlier version's account deletion and cancel
+        // pending restores before the recovery gate runs. For an interrupted
         // debug-menu clear this adds nothing destructive — that flow never
         // moves the root aside, and cancellation touches journal files
         // only.
         UserDataRemoval.takeOverPendingRemovalIfNeeded(for: .currentProductIncludingTimeMachine)
+        AccountDeletionLocalDataRemoval.deleteMovedAsideData(in: .currentProduct)
     }
 }

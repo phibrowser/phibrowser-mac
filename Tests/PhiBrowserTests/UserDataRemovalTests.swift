@@ -48,8 +48,7 @@ final class UserDataRemovalTests: XCTestCase {
 
     func testCurrentProductKeepsTimeMachineOutOfTheDebugClear() {
         // Recorded decision: the debug menu's clear keeps the upgrade
-        // snapshots — they are the upgrade safety net. Only the account
-        // deletion targets them.
+        // snapshots — they are the upgrade safety net.
         XCTAssertNil(UserDataRemoval.Targets.currentProduct.timeMachineRootURL)
     }
 
@@ -560,8 +559,7 @@ final class UserDataRemovalTests: XCTestCase {
         parentURL.appendingPathComponent("com.phibrowser.TimeMachine", isDirectory: true)
     }
 
-    /// `targets` plus a Time Machine root inside the throwaway tree — the
-    /// account-deletion shape of the targets.
+    /// `targets` plus a Time Machine root inside the throwaway tree.
     private var targetsIncludingTimeMachine: UserDataRemoval.Targets {
         UserDataRemoval.Targets(
             dataRootURL: targets.dataRootURL,

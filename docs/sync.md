@@ -319,7 +319,10 @@ does not resurrect a previous account, and removal alone does not request startu
 Account deletion (Settings → Account, `AccountDeletionLocalDataRemoval`) is not
 a sync cleanup path. Its finalize deletes the account-scoped device key item
 (`device-x25519-v1:<sub>`) of the account that booked the deletion, and its
-mirror (see "Shared device item"), and makes no revoke or reset call. The booking's subject is captured before the request is
+mirror (see "Shared device item"), and makes no revoke or reset call. It also
+removes that account's directory under `Phi/users/`, its copies in Time
+Machine snapshots, the app-wide Bitwarden session and the agents' credential
+approvals; other accounts, Guest data and the shared Chromium profiles stay. The booking's subject is captured before the request is
 sent and re-checked when the response arrives, before a renewed token is
 reused, before the code is submitted and before the finalize. Under a different
 sign-in each of these refuses before acting and drops the booking; a finalize

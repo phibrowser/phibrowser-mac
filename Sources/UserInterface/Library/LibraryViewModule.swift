@@ -296,9 +296,9 @@ private struct LibraryContentView: View {
     @State private var floatingSidebarVisible = false
     @State private var hoveringFloatingSidebar = false
 
-    private static let minimumSidebarWidth: CGFloat = 80
+    private static let minimumSidebarWidth: CGFloat = 88
     private static let maximumSidebarWidth: CGFloat = 240
-    private static let compactSidebarThreshold: CGFloat = 108
+    private static let compactSidebarThreshold: CGFloat = 120
     static let titlebarClearance: CGFloat = 32
 
     private func color(_ value: ThemedColor) -> Color {
@@ -517,23 +517,23 @@ private struct LibraryContentView: View {
                     selectionAnimationTriggers[section, default: 0] += 1
                     selection = section
                 } label: {
-                    VStack(spacing: 9) {
+                    VStack(spacing: compact ? 4 : 9) {
                         Image(systemName: section.symbol)
-                            .font(.system(size: compact ? 22 : 25, weight: .regular))
-                            .frame(width: 30, height: 30)
+                            .font(.system(size: compact ? 20 : 25, weight: .regular))
+                            .frame(width: 30, height: compact ? 24 : 30)
                             .foregroundStyle(color(.themeColor))
                             .symbolEffect(.bounce, options: .speed(1.6),
                                           value: reduceMotion ? 0 : selectionAnimationTriggers[section, default: 0])
-                        if !compact {
-                            Text(section.title)
-                                .foregroundStyle(color(.textPrimary))
-                                .font(.system(size: 12, weight: .medium))
-                                .lineLimit(1)
-                        }
+                        Text(section.title)
+                            .foregroundStyle(color(.textPrimary))
+                            .font(.system(size: compact ? 11 : 12, weight: .medium))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
+                            .frame(height: compact ? 14 : 15)
                     }
-                    .padding(.horizontal, compact ? 0 : 10)
+                    .padding(.horizontal, compact ? 2 : 10)
                     .frame(maxWidth: .infinity)
-                    .frame(height: compact ? 48 : 88)
+                    .frame(height: compact ? 56 : 88)
                     .background {
                         RoundedRectangle(cornerRadius: 12)
                             .fill(selection == section
@@ -561,7 +561,7 @@ private struct LibraryContentView: View {
                 .accessibilityAddTraits(selection == section ? [.isSelected] : [])
             }
         }
-        .padding(.horizontal, 10)
+        .padding(.horizontal, compact ? 6 : 10)
         .padding(.vertical, 24)
         .frame(minWidth: Self.minimumSidebarWidth, maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
         .overlay(alignment: .bottom) {
@@ -765,7 +765,7 @@ private struct LibraryRailButton: View {
     let title: String
     var isSelected = false
     var bounces = 0
-    /// For the secondary actions at the bottom of the rail.
+    /// For the secondary actions at the bottom of the rail, which show no title.
     var isSmall = false
     let action: () -> Void
     @State private var isHovered = false
@@ -779,20 +779,31 @@ private struct LibraryRailButton: View {
 
     var body: some View {
         Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: isSmall ? 15 : 20, weight: isSmall ? .semibold : .regular))
-                .foregroundStyle(color(.bookmarkFolderStroke))
-                .symbolEffect(.bounce, options: .speed(1.6), value: reduceMotion ? 0 : bounces)
-                .frame(width: isSmall ? 36 : 64, height: isSmall ? 30 : 44)
-                .background {
-                    RoundedRectangle(cornerRadius: isSmall ? 8 : 11)
-                        .fill(isSelected ? color(.bookmarkFolderStroke).opacity(0.12) : Color.clear)
-                        .overlay {
-                            RoundedRectangle(cornerRadius: isSmall ? 8 : 11)
-                                .fill(color(.hover).opacity(isHovered ? 1 : 0))
-                        }
+            VStack(spacing: 4) {
+                Image(systemName: symbol)
+                    .font(.system(size: isSmall ? 15 : 20, weight: isSmall ? .semibold : .regular))
+                    .symbolEffect(.bounce, options: .speed(1.6), value: reduceMotion ? 0 : bounces)
+                    .frame(height: isSmall ? 30 : 24)
+                if !isSmall {
+                    Text(title)
+                        .font(.system(size: 11, weight: .medium))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                        .padding(.horizontal, 2)
+                        .frame(height: 14)
                 }
-                .contentShape(.rect)
+            }
+            .foregroundStyle(color(.bookmarkFolderStroke))
+            .frame(width: isSmall ? 36 : 76, height: isSmall ? 30 : 56)
+            .background {
+                RoundedRectangle(cornerRadius: isSmall ? 8 : 11)
+                    .fill(isSelected ? color(.bookmarkFolderStroke).opacity(0.12) : Color.clear)
+                    .overlay {
+                        RoundedRectangle(cornerRadius: isSmall ? 8 : 11)
+                            .fill(color(.hover).opacity(isHovered ? 1 : 0))
+                    }
+            }
+            .contentShape(.rect)
         }
         .buttonStyle(.plain)
         .help(title)

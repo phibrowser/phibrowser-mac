@@ -90,7 +90,7 @@ final class LibraryViewModule: NSViewController {
     let navigationState = NavigationState()
     private let browserState: BrowserState
     private let presentation: Presentation
-    private let downloadsManager = DownloadsManager(profileIds: [])
+    let downloadsManager = DownloadsManager(profileIds: [])
     private var keyMonitor: Any?
     /// The Library yields to its browser for a page it opened.
     var onDismiss: (() -> Void)?
@@ -260,7 +260,9 @@ private final class LibrarySidebarRootView: NSView {
 
 extension NSView {
     /// Beside a page, as in the Library sidebar, keyboard shortcuts belong to the page unless this view's Library has focus.
+    /// A section hidden behind the selected one has none.
     var ownsLibraryShortcuts: Bool {
+        guard !isHiddenOrHasHiddenAncestor else { return false }
         var ancestor = superview
         while let view = ancestor, view.identifier != LibraryViewModule.sidebarRootIdentifier {
             ancestor = view.superview
@@ -388,36 +390,10 @@ private struct LibraryContentView: View {
     }
 
     private var content: some View {
-        VStack(spacing: 0) {
-            if selection == .downloads {
-                AllDownloadsListView(downloadsManager: downloadsManager, compact: presentation == .sidebar)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if selection == .media {
-                LibraryMediaView(store: .shared, query: Bindable(navigationState).mediaQuery,
-                                 isPreviewing: navigationState.mediaPreview != nil,
-                                 compact: presentation == .sidebar,
-                                 open: openMedia, openPage: openMediaPage) { id in
-                    withAnimation(reduceMotion ? nil : .spring(duration: 0.24, bounce: 0.12)) {
-                        navigationState.mediaPreview = id
-                    }
-                }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .padding(.top, presentation == .standalone ? Self.titlebarClearance : 0)
-            } else if selection == .history {
-                Group {
-                    if presentation == .sidebar {
-                        LibraryHistoryView(browserState: browserState, dismiss: dismiss)
-                    } else {
-                        LibraryFullHistoryView(browserState: browserState, dismiss: dismiss)
-                    }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .padding(.top, presentation == .standalone ? Self.titlebarClearance : 0)
-            } else {
-                LibrarySpacesView(browserState: browserState)
-                    // Keep standalone cards below the window controls in both sidebar states.
-                    .padding(.top, presentation == .standalone ? Self.titlebarClearance : 0)
-            }
+        LibrarySections(selection: selection, navigationState: navigationState, themeSource: browserState.themeContext) { section in
+            LibrarySectionPage(section: section, navigationState: navigationState, browserState: browserState,
+                               presentation: presentation, downloadsManager: downloadsManager,
+                               openMedia: openMedia, openMediaPage: openMediaPage, dismiss: dismiss)
         }
         .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
         .background {
@@ -426,6 +402,10 @@ private struct LibraryContentView: View {
             }
         }
         .clipped()
+        .onChange(of: selection) { _, section in
+            // Files may have been moved or deleted since the list was last shown.
+            if section == .downloads { downloadsManager.refreshDownloads() }
+        }
     }
 
     /// A little wider than the window controls at its top.
@@ -619,6 +599,164 @@ private struct LibraryContentView: View {
         .help(title)
         .accessibilityLabel(title)
         .accessibilityIdentifier(isOverlay ? "library.openInNewWindow" : floating ? "library.showSidebar" : "library.hideSidebar")
+    }
+}
+
+private struct LibrarySectionPage: View {
+    let section: LibraryViewModule.Section
+    let navigationState: LibraryViewModule.NavigationState
+    let browserState: BrowserState
+    let presentation: LibraryViewModule.Presentation
+    let downloadsManager: DownloadsManager
+    let openMedia: (UUID) -> Void
+    let openMediaPage: (String) -> Void
+    let dismiss: () -> Void
+    @Environment(\.phiTheme) private var theme
+    @Environment(\.phiAppearance) private var appearance
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        page
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            // Keep standalone content below the window controls in both sidebar states.
+            .padding(.top, presentation == .standalone && section != .downloads ? LibraryContentView.titlebarClearance : 0)
+            .themedForeground(.textPrimary)
+            .tint(ThemedColor.themeColor.swiftUIColor(theme: theme, appearance: appearance))
+    }
+
+    @ViewBuilder
+    private var page: some View {
+        switch section {
+        case .spaces:
+            LibrarySpacesView(browserState: browserState)
+        case .history:
+            if presentation == .sidebar {
+                LibraryHistoryView(browserState: browserState, dismiss: dismiss)
+            } else {
+                LibraryFullHistoryView(browserState: browserState, dismiss: dismiss)
+            }
+        case .downloads:
+            AllDownloadsListView(downloadsManager: downloadsManager, compact: presentation == .sidebar)
+        case .media:
+            LibraryMediaView(store: .shared, query: Bindable(navigationState).mediaQuery,
+                             isPreviewing: navigationState.mediaPreview != nil,
+                             compact: presentation == .sidebar,
+                             open: openMedia, openPage: openMediaPage) { id in
+                withAnimation(reduceMotion ? nil : .spring(duration: 0.24, bounce: 0.12)) {
+                    navigationState.mediaPreview = id
+                }
+            }
+        }
+    }
+}
+
+private struct LibrarySections<Page: View>: NSViewControllerRepresentable {
+    /// Has SwiftUI update the controller when it changes.
+    let selection: LibraryViewModule.Section
+    let navigationState: LibraryViewModule.NavigationState
+    let themeSource: ThemeStateProvider
+    let page: (LibraryViewModule.Section) -> Page
+
+    func makeNSViewController(context: Context) -> LibrarySectionsController {
+        LibrarySectionsController(selection: { [navigationState] in navigationState.selection }) { [page, themeSource] section in
+            let host = ThemedHostingController(rootView: page(section), themeSource: themeSource)
+            host.sizingOptions = []
+            host.safeAreaRegions = []
+            return host
+        }
+    }
+
+    func updateNSViewController(_ controller: LibrarySectionsController, context: Context) {
+        controller.selectionDidChange()
+    }
+}
+
+/// Builds a section when it is first selected, keeps it hidden behind the others, and tears all of them down
+/// once Library has left its window.
+final class LibrarySectionsController: NSViewController {
+    private final class ContainerView: NSView {
+        var windowDidChange: (() -> Void)?
+        override var mouseDownCanMoveWindow: Bool { false }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            windowDidChange?()
+        }
+    }
+
+    private let makePage: (LibraryViewModule.Section) -> NSViewController
+    private(set) var pages: [LibraryViewModule.Section: NSViewController] = [:]
+    /// Read when needed: it can change while Library is closed, when SwiftUI does not update the controller.
+    private let selection: () -> LibraryViewModule.Section
+    private var shown: LibraryViewModule.Section?
+
+    init(selection: @escaping () -> LibraryViewModule.Section,
+         makePage: @escaping (LibraryViewModule.Section) -> NSViewController) {
+        self.selection = selection
+        self.makePage = makePage
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func loadView() {
+        let container = ContainerView()
+        container.clipsToBounds = true
+        container.windowDidChange = { [weak self] in self?.windowDidChange() }
+        view = container
+    }
+
+    func selectionDidChange() {
+        guard selection() != shown else { return }
+        // After Library's width changes for the section, so a page is laid out once, at its own width.
+        DispatchQueue.main.async { [weak self] in self?.showSelection() }
+    }
+
+    /// Only the shown page follows the size; a hidden one catches up when it is shown.
+    override func viewDidLayout() {
+        super.viewDidLayout()
+        guard let page = shown.flatMap({ pages[$0] })?.view, page.frame != view.bounds else { return }
+        page.frame = view.bounds
+    }
+
+    private func showSelection() {
+        let selection = selection()
+        guard let window = view.window, shown != selection else { return }
+        if let previous = shown.flatMap({ pages[$0] })?.view {
+            if (window.firstResponder as? NSView)?.isDescendant(of: previous) == true {
+                window.makeFirstResponder(nil)
+            }
+            previous.isHidden = true
+        }
+        shown = selection
+        if let page = pages[selection] {
+            page.view.isHidden = false
+        } else {
+            let page = makePage(selection)
+            pages[selection] = page
+            addChild(page)
+            page.view.autoresizingMask = []
+            page.view.frame = view.bounds
+            view.addSubview(page.view)
+        }
+        view.needsLayout = true
+    }
+
+    private func windowDidChange() {
+        guard view.window == nil else {
+            showSelection()
+            return
+        }
+        // Moving to another place in the window also takes the view out of it for a moment.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.view.window == nil else { return }
+            self.pages.values.forEach {
+                $0.view.removeFromSuperview()
+                $0.removeFromParent()
+            }
+            self.pages = [:]
+            self.shown = nil
+        }
     }
 }
 

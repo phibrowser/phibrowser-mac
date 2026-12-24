@@ -429,6 +429,63 @@ final class LibrarySidebarControllerTests: XCTestCase {
         XCTAssertFalse(controller.isLibraryOverlayVisible)
     }
 
+    func testReopeningAtAnotherSectionBuildsOnlyThatOne() throws {
+        let module = LibraryViewModule(browserState: try makeState(), presentation: .sidebar)
+        let window = makeWindow(showing: module)
+        defer { window.close() }
+        module.navigationState.selection = .spaces
+        settle()
+        let sections = try XCTUnwrap(sectionsController(in: module.view))
+        XCTAssertEqual(Set(sections.pages.keys), [.downloads, .spaces], "Precondition.")
+        module.view.removeFromSuperview()
+        settle()
+
+        // As the Downloads button does.
+        module.navigationState.selection = .downloads
+        window.contentView?.addSubview(module.view)
+        XCTAssertEqual(Set(sections.pages.keys), [.downloads])
+        settle()
+        XCTAssertEqual(Set(sections.pages.keys), [.downloads])
+    }
+
+    func testComingBackToDownloadsRefreshesThem() throws {
+        let module = LibraryViewModule(browserState: try makeState(), presentation: .sidebar)
+        let window = makeWindow(showing: module)
+        defer { window.close() }
+        module.navigationState.selection = .media
+        settle()
+        var refreshes = 0
+        let subscription = module.downloadsManager.$isLoading.dropFirst().filter { $0 }.sink { _ in refreshes += 1 }
+        defer { subscription.cancel() }
+
+        module.navigationState.selection = .history
+        settle()
+        XCTAssertEqual(refreshes, 0)
+        module.navigationState.selection = .downloads
+        settle()
+        XCTAssertEqual(refreshes, 1)
+    }
+
+    private func makeWindow(showing module: LibraryViewModule) -> NSWindow {
+        let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 900, height: 600),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        module.view.frame = NSRect(x: 0, y: 0, width: 360, height: 600)
+        window.contentView?.addSubview(module.view)
+        window.orderFront(nil)
+        settle()
+        return window
+    }
+
+    private func settle() {
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+    }
+
+    private func sectionsController(in view: NSView) -> LibrarySectionsController? {
+        if let controller = view.nextResponder as? LibrarySectionsController { return controller }
+        return view.subviews.lazy.compactMap { self.sectionsController(in: $0) }.first
+    }
+
     private func makeState() throws -> BrowserState {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

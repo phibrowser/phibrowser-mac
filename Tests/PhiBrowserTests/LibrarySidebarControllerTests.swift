@@ -260,7 +260,7 @@ final class LibrarySidebarControllerTests: XCTestCase {
         let plain = try searchFrame()
         XCTAssertEqual(window.frame.height - plain.midY, 26, accuracy: 1, "The title bar must not push Library down")
 
-        module.navigationState.windowControls = .leading
+        module.navigationState.hasWindowControls = true
         module.navigationState.searchRowOffset = -6
         let beside = try searchFrame()
         XCTAssertEqual(window.frame.height - beside.midY, 20, accuracy: 1)
@@ -268,8 +268,11 @@ final class LibrarySidebarControllerTests: XCTestCase {
         XCTAssertEqual(beside.minX, plain.minX, accuracy: 1, "The rail alone clears the window controls")
         XCTAssertEqual(beside.maxX, plain.maxX, accuracy: 1)
 
-        module.navigationState.windowControls = .trailing
-        XCTAssertEqual(window.frame.height - (try searchFrame()).midY, 66, accuracy: 1)
+        module.navigationState.railEdge = .trailing
+        let mirrored = try searchFrame()
+        XCTAssertEqual(window.frame.height - mirrored.midY, 20, accuracy: 1)
+        XCTAssertLessThanOrEqual(mirrored.maxX, 300 - 76, "The rail is on the right, under the window controls")
+        XCTAssertEqual(mirrored.width, beside.width, accuracy: 1)
         module.view.removeFromSuperview()
     }
 
@@ -448,6 +451,36 @@ final class LibrarySidebarControllerTests: XCTestCase {
 
         open()
         XCTAssertFalse(controller.isLibraryOverlayVisible)
+    }
+
+    func testRailIsOnTheSidebarsSide() throws {
+        let layoutMode = PhiPreferences.GeneralSettings.loadLayoutMode()
+        let position = PhiPreferences.GeneralSettings.loadSidebarPosition()
+        PhiPreferences.GeneralSettings.saveLayoutMode(.balanced)
+        defer {
+            PhiPreferences.GeneralSettings.saveLayoutMode(layoutMode)
+            PhiPreferences.GeneralSettings.saveSidebarPosition(position)
+        }
+        let state = try makeState()
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1200, height: 800),
+                              styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let session = SpaceSessionWindowController(
+            window: window, windowId: state.windowId, profileId: state.profileId, spaceId: state.spaceId,
+            account: try XCTUnwrap(store).account, browserState: state, dormant: true)
+        defer {
+            session.discardDormant()
+            window.close()
+        }
+        let library = LibrarySidebarController(session: session)
+        for (side, edge) in [(SidebarPosition.left, HorizontalEdge.leading), (.right, .trailing)] {
+            PhiPreferences.GeneralSettings.saveSidebarPosition(side)
+            library.show(section: .history)
+            XCTAssertEqual(library.placement, .coveringTabs)
+            XCTAssertEqual(library.module.navigationState.railEdge, edge)
+            XCTAssertTrue(library.module.navigationState.hasWindowControls)
+            library.dismiss(animated: false)
+        }
     }
 
     func testStandaloneSplitMovesWithAPushedPage() throws {

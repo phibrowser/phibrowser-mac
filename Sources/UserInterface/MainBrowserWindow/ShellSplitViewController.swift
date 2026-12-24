@@ -975,9 +975,9 @@ extension ShellSplitViewController: LibraryHost {
         let newWidth = effectiveLibraryWidth(width)
         self.library?.width = width
         self.library?.pushedPageInset = pushesPage ? library.pushedPageInset ?? oldWidth : nil
-        // On the left Library stays put and the page uncovers or covers it; on the right it follows the page's edge.
-        let offset = sidebarOnRight ? newWidth - oldWidth : max(0, newWidth - oldWidth)
-        slideLibrary(from: .init(pageEdge: oldWidth, paneOffset: offset, contentOffset: sidebarOnRight ? 0 : offset),
+        // Library stays put and the page uncovers or covers it.
+        let offset = max(0, newWidth - oldWidth)
+        slideLibrary(from: .init(pageEdge: oldWidth, paneOffset: offset, contentOffset: offset),
                      overTabs: false, movesPage: pushesPage || library.pushedPageInset != nil, timing: .resize, animated: animated && newWidth != oldWidth)
     }
 

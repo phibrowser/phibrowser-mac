@@ -115,16 +115,18 @@ final class LibrarySidebarController {
         updatePreviewPanel()
     }
 
-    /// The window controls are over Library when it takes the sidebar's place. Full screen hides them,
-    /// and with the sidebar on the right they are on its far side.
+    /// In the sidebar's place Library has its rail at the window's edge, under the window controls,
+    /// which full screen hides.
     private func updateWindowControls() {
         guard let state = session?.browserState else { return }
         let navigation = module.navigationState
         let covers = placement == .coveringTabs
-        let edge: HorizontalEdge? = covers && !state.isInFullScreenMode ? (SidebarPosition.isOnRight ? .trailing : .leading) : nil
+        let railEdge: HorizontalEdge = covers && SidebarPosition.isOnRight ? .trailing : .leading
+        let hasWindowControls = covers && !state.isInFullScreenMode
         // The row's center is 26 points below the top of its section.
         let offset = SpaceSessionWindowController.chromeRowCenter(for: state.layoutMode) - 26
-        if navigation.windowControls != edge { navigation.windowControls = edge }
+        if navigation.railEdge != railEdge { navigation.railEdge = railEdge }
+        if navigation.hasWindowControls != hasWindowControls { navigation.hasWindowControls = hasWindowControls }
         if navigation.searchRowOffset != offset { navigation.searchRowOffset = offset }
         pane.updatePageEdgeShadow(WebContentLayout(browserState: state), visible: covers)
     }

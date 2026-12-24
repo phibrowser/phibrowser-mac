@@ -75,8 +75,10 @@ final class LibraryViewModule: NSViewController {
         var sidebarCollapsed = false
         var mediaPreview: UUID?
         var mediaQuery = ""
-        /// Sidebar presentation: the top corner of Library the window controls are in, if any.
-        var windowControls: HorizontalEdge?
+        /// Sidebar presentation: the side the rail is on, the window's outer edge.
+        var railEdge: HorizontalEdge = .leading
+        /// Sidebar presentation: the window controls are over the top of the rail.
+        var hasWindowControls = false
         /// Sidebar presentation: moves the search row onto the window controls' line.
         var searchRowOffset: CGFloat = 0
         /// Sidebar presentation: Library covers the tab sidebar, so closing it shows the tabs again.
@@ -378,9 +380,10 @@ private struct LibraryContentView: View {
             case .sidebar:
                 // The sidebar's own backdrop shows through, as it does behind the tabs.
                 HStack(spacing: 0) {
-                    rail
+                    if navigationState.railEdge == .leading { rail }
                     content
                         .padding(.top, sidebarContentInset)
+                    if navigationState.railEdge == .trailing { rail }
                 }
                 .ignoresSafeArea(.container, edges: .top)
             }
@@ -420,19 +423,17 @@ private struct LibraryContentView: View {
 
     /// Beside the rail the content starts at the top, its search row in line with the window controls.
     private var sidebarContentInset: CGFloat {
-        switch navigationState.windowControls {
-        case nil: return 0
-        case .leading: return selection == .spaces ? 0 : navigationState.searchRowOffset
-        case .trailing: return Self.windowControlsHeight
-        }
+        navigationState.hasWindowControls && selection != .spaces ? navigationState.searchRowOffset : 0
     }
 
     /// The sidebar presentation's sections, centered, with opening the Library window and closing at the bottom.
     private var rail: some View {
-        VStack(spacing: 6) {
+        let isLeading = navigationState.railEdge == .leading
+        let contentSide: Alignment = isLeading ? .trailing : .leading
+        return VStack(spacing: 6) {
             // As tall as the two buttons at the bottom, which keeps the sections centered.
             Color.clear
-                .frame(minHeight: navigationState.windowControls == .leading ? Self.windowControlsHeight : 0, maxHeight: 94)
+                .frame(minHeight: navigationState.hasWindowControls ? Self.windowControlsHeight : 0, maxHeight: 94)
             Spacer(minLength: 0)
             ForEach(LibraryViewModule.Section.allCases.filter(isAvailable), id: \.self) { section in
                 LibraryRailButton(symbol: section.symbol, title: section.title, isSelected: selection == section,
@@ -443,11 +444,11 @@ private struct LibraryContentView: View {
                 .accessibilityAddTraits(selection == section ? [.isSelected] : [])
             }
             Spacer(minLength: 12)
-            LibraryRailButton(symbol: "arrow.up.forward.square",
+            LibraryRailButton(symbol: isLeading ? "arrow.up.forward.square" : "arrow.up.backward.square",
                               title: NSLocalizedString("library.navigation.openInNewWindow", value: "Open Library in New Window", comment: "Profile menu - Opens Library in a separate window"),
                               isSmall: true, action: openInNewWindow)
                 .accessibilityIdentifier("library.openInNewWindow")
-            LibraryRailButton(symbol: navigationState.coversTabs ? "chevron.backward" : "xmark",
+            LibraryRailButton(symbol: navigationState.coversTabs ? (isLeading ? "chevron.backward" : "chevron.forward") : "xmark",
                               title: navigationState.coversTabs
                                   ? NSLocalizedString("library.navigation.backToTabs", value: "Back to Tabs", comment: "Library sidebar - Closes Library and shows the tabs it covers")
                                   : NSLocalizedString("library.navigation.closeLibrary", value: "Close Library", comment: "Library sidebar - Closes Library beside the page"),
@@ -457,16 +458,17 @@ private struct LibraryContentView: View {
         .padding(.vertical, 10)
         .frame(width: Self.railWidth)
         .frame(maxHeight: .infinity)
-        .overlay(alignment: .trailing) {
+        .overlay(alignment: contentSide) {
             Rectangle()
                 .fill(color(.border))
                 .frame(width: 1)
         }
         // The shadow the rail casts on the content, which shares its backdrop.
-        .overlay(alignment: .trailing) {
-            LinearGradient(colors: [.black.opacity(appearance.isDark ? 0.12 : 0.04), .clear], startPoint: .leading, endPoint: .trailing)
+        .overlay(alignment: contentSide) {
+            LinearGradient(colors: [.black.opacity(appearance.isDark ? 0.12 : 0.04), .clear],
+                           startPoint: isLeading ? .leading : .trailing, endPoint: isLeading ? .trailing : .leading)
                 .frame(width: 12)
-                .offset(x: 12)
+                .offset(x: isLeading ? 12 : -12)
                 .allowsHitTesting(false)
         }
         .zIndex(1)

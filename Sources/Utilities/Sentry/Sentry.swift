@@ -259,9 +259,7 @@ struct TimeMachineSentryTraceStore {
         }
         
         let user = Sentry.User()
-        user.email = userInfo.email
         user.userId = sub
-        user.username = userInfo.name
         SentrySDK.setUser(user)
     }
 

@@ -450,20 +450,15 @@ struct AgentCompanion: Equatable {
         return true
     }
 
-    /// The channels this build accepts: the ones paired with Phi's own bundle
+    /// The channels this build accepts: the one paired with Phi's own bundle
     /// id. A DEBUG build accepts every channel, so a locally built Phi can
     /// pair with either flavor of the companion.
     var acceptedChannels: [Channel] {
         #if DEBUG
         return channels
         #else
-        return channels(pairedWith: FileSystemUtils.bundleId)
+        return channels.filter { $0.phiBundleId == FileSystemUtils.bundleId }
         #endif
-    }
-
-    /// The channels a Phi with this bundle id pairs with.
-    func channels(pairedWith phiBundleId: String) -> [Channel] {
-        channels.filter { $0.phiBundleId == phiBundleId }
     }
 
     /// The app is Athena. It was called Folio until 2026-10-30 and signed
@@ -471,8 +466,6 @@ struct AgentCompanion: Equatable {
     /// with two channels: the app under its current identifier, and under the
     /// one a build from before the rename carries. The key stays Folio's: it
     /// names the principal, and the same app must stay the same principal.
-    /// The release Phi also takes Athena Canary, whose Settings offer both
-    /// Phis (2026-12-23); Phi Canary does not take the release Athena.
     static let folio = AgentCompanion(
         key: "phi:companion:com.phibrowser.folio",
         displayName: "Athena",
@@ -481,9 +474,6 @@ struct AgentCompanion: Equatable {
                     appIdentifier: "com.phibrowser.athena",
                     helperIdentifier: "com.phibrowser.athena.service"),
             Channel(phiBundleId: "com.phibrowser.canary.Mac",
-                    appIdentifier: "com.phibrowser.canary.athena",
-                    helperIdentifier: "com.phibrowser.canary.athena.service"),
-            Channel(phiBundleId: "com.phibrowser.Mac",
                     appIdentifier: "com.phibrowser.canary.athena",
                     helperIdentifier: "com.phibrowser.canary.athena.service"),
             Channel(phiBundleId: "com.phibrowser.Mac",

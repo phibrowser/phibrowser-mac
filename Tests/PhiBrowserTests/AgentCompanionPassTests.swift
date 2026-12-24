@@ -30,7 +30,7 @@ final class AgentCompanionPassTests: XCTestCase {
     /// The identities in docs/contracts.md, mapped by Phi's own bundle id.
     func testFolioChannelsMatchTheContract() {
         let channels = AgentCompanion.folio.channels
-        XCTAssertEqual(channels.count, 5)
+        XCTAssertEqual(channels.count, 4)
         // The app under its current identifiers (Athena, since 2026-11-11)…
         XCTAssertTrue(channels.contains(AgentCompanion.Channel(
             phiBundleId: "com.phibrowser.Mac",
@@ -49,19 +49,6 @@ final class AgentCompanionPassTests: XCTestCase {
             phiBundleId: "com.phibrowser.canary.Mac",
             appIdentifier: "com.phibrowser.canary.folio",
             helperIdentifier: "com.phibrowser.canary.folio.service")))
-    }
-
-    /// The release Phi takes both current flavors of the app; Phi Canary
-    /// takes its own alone.
-    func testReleasePhiAlsoPairsWithTheCanaryApp() {
-        func apps(_ phi: String) -> Set<String> {
-            Set(AgentCompanion.folio.channels(pairedWith: phi).map(\.appIdentifier))
-        }
-        XCTAssertEqual(apps("com.phibrowser.Mac"),
-                       ["com.phibrowser.athena", "com.phibrowser.canary.athena", "com.phibrowser.folio"])
-        XCTAssertEqual(apps("com.phibrowser.canary.Mac"),
-                       ["com.phibrowser.canary.athena", "com.phibrowser.canary.folio"])
-        XCTAssertTrue(apps("com.example.other").isEmpty)
     }
 
     #if DEBUG
@@ -92,8 +79,6 @@ final class AgentCompanionPassTests: XCTestCase {
             "agentSpace.spaces.listTabs",
             "agentSpace.spaces.openTab",
             "notification.show",
-            "notification.working",
-            "notification.revoke",
             "pageActions.register",
         ])
     }

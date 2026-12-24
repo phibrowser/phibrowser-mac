@@ -453,6 +453,52 @@ final class LibrarySidebarControllerTests: XCTestCase {
         XCTAssertFalse(controller.isLibraryOverlayVisible)
     }
 
+    func testMediaPreviewTakesFocusFromTheBrowserWindow() throws {
+        let layoutMode = PhiPreferences.GeneralSettings.loadLayoutMode()
+        PhiPreferences.GeneralSettings.saveLayoutMode(.balanced)
+        defer { PhiPreferences.GeneralSettings.saveLayoutMode(layoutMode) }
+        let state = try makeState()
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1200, height: 800),
+                              styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let session = SpaceSessionWindowController(
+            window: window, windowId: state.windowId, profileId: state.profileId, spaceId: state.spaceId,
+            account: try XCTUnwrap(store).account, browserState: state, dormant: true)
+        window.contentViewController = session.mainSplitViewController
+        window.setContentSize(NSSize(width: 1200, height: 800))
+        let library = LibrarySidebarController(session: session)
+        defer {
+            library.dismiss(animated: false)
+            session.discardDormant()
+            window.close()
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
+        library.show(section: .media)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+        try XCTSkipUnless(window.isKeyWindow, "The test host is not the active app")
+
+        // The preview closes itself for an unknown item, so its focus is recorded rather than read afterwards.
+        var focused: [String] = []
+        var previewTookFocus = false
+        let observer = NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification, object: nil,
+                                                              queue: nil) { notification in
+            guard let focusedWindow = notification.object as? NSWindow else { return }
+            focused.append(String(describing: type(of: focusedWindow)))
+            if focusedWindow.parent === window { previewTookFocus = true }
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+        library.module.navigationState.mediaPreview = UUID()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        XCTAssertTrue(previewTookFocus, "Opening the preview moves focus to it; focused: \(focused), active: \(NSApp.isActive), "
+            + "key: \(window.isKeyWindow), visible: \(library.isVisible), children: \(window.childWindows ?? [])")
+
+        library.module.closeMediaPreview()
+        library.dismiss(animated: false)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        XCTAssertTrue(window.isKeyWindow, "Closing it gives focus back")
+    }
+
     func testBrowserShortcutsLeaveTheFocusedMediaPreview() throws {
         let module = LibraryViewModule(browserState: try makeState(), presentation: .sidebar)
         func makeWindow() -> NSWindow {

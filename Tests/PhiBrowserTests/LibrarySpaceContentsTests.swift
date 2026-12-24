@@ -308,52 +308,6 @@ final class LibrarySpaceContentsTests: XCTestCase {
         try await otherStore.closeForAccountDirectoryRemoval()
     }
 
-    func testCardRecreatesContentsAfterProfileChangeWithStableScrollIdentity() async throws {
-        try seedSpaces()
-        let space = space("a", profileID: "p")
-        let contents = LibrarySpaceContents(store: store, space: space)
-        contents.bookmarkManager.addFolder(title: "Preserved", guid: "preserved")
-        store.createPinnedTab(guid: "old-pin", url: "https://old.example", title: "Old", profileId: "p", spaceId: "a")
-        store.createPinnedTab(guid: "new-pin", url: "https://new.example", title: "New", profileId: "q", spaceId: "b")
-        store.createPinnedTab(guid: "new-pin-2", url: "https://second.example", title: "Second", profileId: "q", spaceId: "b")
-        await settleStore()
-        let state = BrowserState(windowId: -201, localStore: store, profileId: "p", spaceId: "a")
-        let library = LibrarySpacesView(browserState: state)
-        let host = NSHostingView(rootView: library.card(space, store: store).id(space.spaceId))
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 240, height: 600),
-                              styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = host
-        defer { window.close() }
-        host.layoutSubtreeIfNeeded()
-        await settleStore()
-        let original = try XCTUnwrap(managementController(in: host))
-        XCTAssertEqual(original.collectionView(NSCollectionView(), numberOfItemsInSection: 1), 1)
-
-        // Renaming preserves the controller and its selection/expansion state.
-        store.updateSpace(spaceId: "a", name: "Renamed")
-        await settleStore()
-        space.update(from: try XCTUnwrap(store.getAllSpaces().first { $0.spaceId == "a" }))
-        host.rootView = library.card(space, store: store).id(space.spaceId)
-        host.layoutSubtreeIfNeeded()
-        await settleStore()
-        XCTAssertTrue(managementController(in: host) === original)
-
-        store.changeSpaceProfile(spaceId: "a", toProfileId: "q")
-        await settleStore()
-        space.update(from: try XCTUnwrap(store.getAllSpaces().first { $0.spaceId == "a" }))
-        host.rootView = library.card(space, store: store).id(space.spaceId)
-        host.layoutSubtreeIfNeeded()
-        await settleStore()
-        let replacement = try XCTUnwrap(managementController(in: host))
-        XCTAssertFalse(replacement === original)
-        XCTAssertEqual(replacement.outlineView(NSOutlineView(), numberOfChildrenOfItem: nil), 1)
-        let folder = try XCTUnwrap(replacement.outlineView(NSOutlineView(), child: 0, ofItem: nil) as? Bookmark)
-        XCTAssertEqual(folder.guid, "preserved")
-        XCTAssertEqual(folder.profileId, "q")
-        XCTAssertEqual(replacement.collectionView(NSCollectionView(), numberOfItemsInSection: 1), 2)
-    }
-
     func testBookmarkEditorsShowOnlyTheirSpaceFoldersAndSelectCurrentParent() async throws {
         try seedSpaces()
         let container = try XCTUnwrap(store.container)
@@ -402,11 +356,6 @@ final class LibrarySpaceContentsTests: XCTestCase {
     private func folderPicker(in view: NSView) -> NSPopUpButton? {
         if let picker = view as? NSPopUpButton { return picker }
         return view.subviews.lazy.compactMap { self.folderPicker(in: $0) }.first
-    }
-
-    private func managementController(in view: NSView) -> LibrarySpaceManagementController? {
-        if let controller = view.nextResponder as? LibrarySpaceManagementController { return controller }
-        return view.subviews.lazy.compactMap { self.managementController(in: $0) }.first
     }
 
     private func scope(_ space: String, _ profile: String) -> BookmarkManagementScope {

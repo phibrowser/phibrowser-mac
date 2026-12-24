@@ -22,7 +22,7 @@ final class LibraryViewModule: NSViewController {
     static let sidebarRootIdentifier = NSUserInterfaceItemIdentifier("library.sidebarRoot")
 
     enum Section: Int, CaseIterable {
-        case spaces, history, downloads, media
+        case media, downloads, spaces, history
 
         var analyticsName: String {
             switch self {
@@ -58,7 +58,7 @@ final class LibraryViewModule: NSViewController {
         /// The width Library asks for beside the page. Spaces wants all its cards in view, and room for two at least.
         func sidebarWidth(spaceCount: Int) -> CGFloat {
             guard self == .spaces else { return 360 }
-            return LibraryContentView.railWidth + LibrarySpacesView.fittingWidth(cardCount: max(spaceCount, 2))
+            return LibraryContentView.railWidth + LibrarySpacesLayout.fittingWidth(cardCount: max(spaceCount, 2))
         }
 
         /// Spaces leaves so little of the page in view that the page moves out of the window instead of getting narrower.
@@ -201,7 +201,7 @@ final class LibraryViewModule: NSViewController {
             // The page and every other view keep their own Escape while they have the keys.
             guard event.keyCode == 53, modifiers.isEmpty, !event.isARepeat, event.window === window,
                   ownsFocus || window.firstResponder === window else { return event }
-            if let handle = window.firstResponder as? LibrarySpaceDragHandle.Handle, handle.isDragging {
+            if let handle = window.firstResponder as? LibrarySpaceDragHandle, handle.isDragging {
                 handle.cancelOperation(nil)
                 return nil
             }
@@ -414,10 +414,18 @@ private struct LibraryContentView: View {
 
     private var content: some View {
         LibrarySections(selection: selection, navigationState: navigationState,
-                        isStandalone: presentation == .standalone, themeSource: browserState.themeContext) { section in
-            LibrarySectionPage(section: section, navigationState: navigationState, browserState: browserState,
-                               presentation: presentation, downloadsManager: downloadsManager,
-                               openMedia: openMedia, openMediaPage: openMediaPage, dismiss: dismiss)
+                        isStandalone: presentation == .standalone) { section in
+            if section == .spaces {
+                return LibrarySpacesViewController(browserState: browserState,
+                                                   topInset: presentation == .standalone ? Self.titlebarClearance : 0)
+            }
+            let page = LibrarySectionPage(section: section, navigationState: navigationState, browserState: browserState,
+                                          presentation: presentation, downloadsManager: downloadsManager,
+                                          openMedia: openMedia, openMediaPage: openMediaPage, dismiss: dismiss)
+            let host = ThemedHostingController(rootView: page, themeSource: browserState.themeContext)
+            host.sizingOptions = []
+            host.safeAreaRegions = []
+            return host
         }
         .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
         .background {
@@ -651,7 +659,8 @@ private struct LibrarySectionPage: View {
     private var page: some View {
         switch section {
         case .spaces:
-            LibrarySpacesView(browserState: browserState)
+            // Not a SwiftUI page: LibrarySpacesViewController.
+            EmptyView()
         case .history:
             if presentation == .sidebar {
                 LibraryHistoryView(browserState: browserState, dismiss: dismiss)
@@ -673,22 +682,16 @@ private struct LibrarySectionPage: View {
     }
 }
 
-private struct LibrarySections<Page: View>: NSViewControllerRepresentable {
+private struct LibrarySections: NSViewControllerRepresentable {
     /// Has SwiftUI update the controller when it changes.
     let selection: LibraryViewModule.Section
     let navigationState: LibraryViewModule.NavigationState
     let isStandalone: Bool
-    let themeSource: ThemeStateProvider
-    let page: (LibraryViewModule.Section) -> Page
+    let makePage: (LibraryViewModule.Section) -> NSViewController
 
     func makeNSViewController(context: Context) -> LibrarySectionsController {
         LibrarySectionsController(selection: { [navigationState] in navigationState.selection },
-                                  isStandalone: isStandalone) { [page, themeSource] section in
-            let host = ThemedHostingController(rootView: page(section), themeSource: themeSource)
-            host.sizingOptions = []
-            host.safeAreaRegions = []
-            return host
-        }
+                                  isStandalone: isStandalone, makePage: makePage)
     }
 
     func updateNSViewController(_ controller: LibrarySectionsController, context: Context) {

@@ -17,7 +17,7 @@ class OmniBoxSuggestionView: NSView {
     static let topPadding: CGFloat = 2
     static let bottomPadding: CGFloat = 4
     static var rowHeight: CGFloat {
-        InterfaceTextSize.current.rowHeight(InterfaceTextSize.Base.Height.omniboxSuggestionRow)
+        InterfaceTextSize.omnibox.rowHeight(InterfaceTextSize.Base.Height.omniboxSuggestionRow)
     }
     private var suggestions: [OmniBoxSuggestion] = []
     private var selectedIndex: Int = -1

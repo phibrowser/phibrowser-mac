@@ -301,15 +301,18 @@ struct TabDiscardedFaviconOutline: View {
     @AppStorage(PhiPreferences.GeneralSettings.showUnloadedTabIndicators.rawValue)
     private var showUnloadedTabIndicators = PhiPreferences.GeneralSettings.showUnloadedTabIndicators.defaultValue
     @AppStorage(PhiPreferences.GeneralSettings.interfaceTextSizeKey)
-    private var textSize: InterfaceTextSize = .standard
+    private var interfaceTextSize: InterfaceTextSize = .standard
+    @AppStorage(Tinker.Key.sidebarTextSize.rawValue)
+    private var sidebarTitleSize: Int?
     @ObservedObject var model: TabStatusModel
     let faviconSize: CGFloat
     let faviconCornerRadius: CGFloat
     /// Treats `faviconSize` and `faviconCornerRadius` as base values that
-    /// scale with the interface text size.
+    /// scale with the sidebar text size.
     var scalesWithTextSize = false
 
     private var outlineSize: CGFloat {
+        let textSize = sidebarTitleSize.map(InterfaceTextSize.init(titleSize:)) ?? interfaceTextSize
         let scale = scalesWithTextSize ? textSize.faviconSize(faviconSize) / faviconSize : 1
         return TabCornerBadgeMetrics.discardedOutlineSize(
             for: faviconSize * scale,

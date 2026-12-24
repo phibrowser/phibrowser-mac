@@ -178,9 +178,9 @@ class PinnedTabItem: NSCollectionViewItem, NSMenuDelegate {
     /// Identifier stamped on every visible sidebar pinned-grid item (solo
     /// tab or pinned split — see also `PinnedSplitItem`).
     static let accessibilityIdentifier = "sidebarPinnedTab"
-    private static let faviconSize: CGFloat = 18
     private static let faviconCornerRadius: CGFloat = 4
-    private static let unreadDotInset: CGFloat = 6
+    private var gridStyle = PinnedTabGridStyle.standard
+    private var unreadDotInset: CGFloat { gridStyle.isCompact ? 4 : 6 }
     private var iconImageView: TabFaviconImageView!
     private var backgroundView: PinnedTabCardBackgroundView!
     private var peekBadge: PinnedPeekBadgeView!
@@ -308,15 +308,15 @@ class PinnedTabItem: NSCollectionViewItem, NSMenuDelegate {
         iconImageView.snp.makeConstraints { make in
             make.center.equalToSuperview()
             make.size.equalTo(CGSize(
-                width: Self.faviconSize,
-                height: Self.faviconSize
+                width: gridStyle.faviconSize,
+                height: gridStyle.faviconSize
             ))
         }
 
         // In the card's corner, clear of the favicon, whose own badges can be red.
         backgroundView.addSubview(unreadDot)
         unreadDot.snp.makeConstraints { make in
-            make.trailing.bottom.equalToSuperview().inset(Self.unreadDotInset)
+            make.trailing.bottom.equalToSuperview().inset(unreadDotInset)
             make.size.equalTo(SitePreviewUnreadDot.diameter)
         }
 
@@ -358,21 +358,11 @@ class PinnedTabItem: NSCollectionViewItem, NSMenuDelegate {
 
     private func installDiscardedOutlineIfNeeded() {
         guard discardedOutlineHost == nil else { return }
-        let host = TabDecorativeHostingView(
-            rootView: TabDiscardedFaviconOutline(
-                model: statusModel,
-                faviconSize: Self.faviconSize,
-                faviconCornerRadius: Self.faviconCornerRadius
-            )
-        )
+        let host = TabDecorativeHostingView(rootView: discardedOutline)
         backgroundView.addSubview(host, positioned: .above, relativeTo: iconImageView)
-        let size = TabCornerBadgeMetrics.discardedOutlineSize(
-            for: Self.faviconSize,
-            cornerRadius: Self.faviconCornerRadius
-        )
         host.snp.makeConstraints { make in
             make.center.equalTo(iconImageView)
-            make.size.equalTo(CGSize(width: size, height: size))
+            make.size.equalTo(discardedOutlineSize)
         }
         discardedOutlineHost = host
     }
@@ -411,11 +401,47 @@ class PinnedTabItem: NSCollectionViewItem, NSMenuDelegate {
         captureBadgeHost?.showCaptureState(isCapturing)
     }
 
+    private var discardedOutline: TabDiscardedFaviconOutline {
+        TabDiscardedFaviconOutline(
+            model: statusModel,
+            faviconSize: gridStyle.faviconSize,
+            faviconCornerRadius: Self.faviconCornerRadius
+        )
+    }
+
+    private var discardedOutlineSize: CGSize {
+        let side = TabCornerBadgeMetrics.discardedOutlineSize(
+            for: gridStyle.faviconSize,
+            cornerRadius: Self.faviconCornerRadius
+        )
+        return CGSize(width: side, height: side)
+    }
+
+    func applyGridStyle(_ style: PinnedTabGridStyle) {
+        let isResized = gridStyle.isCompact != style.isCompact
+        gridStyle = style
+        guard isResized else { return }
+        iconImageView.snp.updateConstraints { make in
+            make.size.equalTo(CGSize(width: style.faviconSize, height: style.faviconSize))
+        }
+        unreadDot.snp.updateConstraints { make in
+            make.trailing.bottom.equalToSuperview().inset(unreadDotInset)
+        }
+        discardedOutlineHost?.setThemedContent(discardedOutline)
+        discardedOutlineHost?.snp.updateConstraints { make in
+            make.size.equalTo(discardedOutlineSize)
+        }
+        // An emoji icon is drawn at the favicon's size.
+        if tab?.customIcon != nil { setupFavicon() }
+    }
+
     func configure(
         with tab: Tab,
         browserState: BrowserState?,
+        gridStyle: PinnedTabGridStyle = .standard,
         themeProvider _: ThemeStateProvider
     ) {
+        applyGridStyle(gridStyle)
         self.tab = tab
         self.browserState = browserState
         cancellables.removeAll()
@@ -654,11 +680,12 @@ class PinnedTabItem: NSCollectionViewItem, NSMenuDelegate {
             case .phiIcon(let id):
                 iconImageView.image = NSImage(named: NSImage.Name(PhiIconCatalog.canonicalId(for: id) ?? id))
             case .emoji(_, let value):
-                let size = NSSize(width: Self.faviconSize, height: Self.faviconSize)
+                let faviconSize = gridStyle.faviconSize
+                let size = NSSize(width: faviconSize, height: faviconSize)
                 iconImageView.image = NSImage(size: size, flipped: false) { rect in
                     // Emoji glyphs are larger than their point size, so fit the
                     // drawn glyph bounds rather than the font size.
-                    let targetSide = Self.faviconSize - 2
+                    let targetSide = faviconSize - 2
                     let probe = NSAttributedString(string: value, attributes: [.font: NSFont.systemFont(ofSize: targetSide)])
                     let probeBounds = probe.boundingRect(with: .zero, options: [.usesDeviceMetrics])
                     let probeSide = max(probeBounds.width, probeBounds.height)

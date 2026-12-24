@@ -1474,6 +1474,7 @@ final class InlineTitleEditor: NSObject, NSTextFieldDelegate {
     }
 
     let field = NSTextField()
+    private let textSize: () -> InterfaceTextSize
     private var target: Target?
     private weak var host: NSView?
     private var onEditingChanged: ((Bool) -> Void)?
@@ -1481,7 +1482,8 @@ final class InlineTitleEditor: NSObject, NSTextFieldDelegate {
     private var isActive = false
     private var initialTitle = ""
 
-    override init() {
+    init(textSize: @escaping () -> InterfaceTextSize = { .sidebar }) {
+        self.textSize = textSize
         super.init()
         field.configureAsInlineRenameField()
         field.delegate = self
@@ -1548,7 +1550,7 @@ final class InlineTitleEditor: NSObject, NSTextFieldDelegate {
             return
         }
         initialTitle = target.currentTitle()
-        field.font = InterfaceTextSize.current.font(InterfaceTextSize.Base.Font.title)
+        field.font = textSize().font(InterfaceTextSize.Base.Font.title)
         field.stringValue = initialTitle
         onEditingChanged?(true)
         let id = target.id

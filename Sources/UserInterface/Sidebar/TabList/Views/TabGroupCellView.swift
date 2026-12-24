@@ -350,7 +350,7 @@ final class TabGroupCellView: SidebarCellView {
     static let containerTrailingInset: CGFloat = WebContentConstant.edgesSpacing
     static let containerVerticalInset: CGFloat = 2
     static var headerHeight: CGFloat {
-        InterfaceTextSize.current.rowHeight(InterfaceTextSize.Base.Height.sidebarTabGroupHeader)
+        InterfaceTextSize.sidebar.rowHeight(InterfaceTextSize.Base.Height.sidebarTabGroupHeader)
     }
     /// Collapsed row height matches an ungrouped tab row. The
     /// container keeps its `containerVerticalInset` on both top and
@@ -360,12 +360,12 @@ final class TabGroupCellView: SidebarCellView {
     /// `collapsedRowHeight - 2 * containerVerticalInset`, exactly the
     /// header's natural height.
     static var collapsedRowHeight: CGFloat {
-        InterfaceTextSize.current.rowHeight(InterfaceTextSize.Base.Height.sidebarRow)
+        InterfaceTextSize.sidebar.rowHeight(InterfaceTextSize.Base.Height.sidebarRow)
     }
     /// Each member tab rendered by the inner table uses the same row
     /// height as an ungrouped tab in the outer outline.
     static var memberRowHeight: CGFloat {
-        InterfaceTextSize.current.rowHeight(InterfaceTextSize.Base.Height.sidebarRow)
+        InterfaceTextSize.sidebar.rowHeight(InterfaceTextSize.Base.Height.sidebarRow)
     }
     static let innerTableTopInset: CGFloat = 4
     static let innerTableBottomInset: CGFloat = 4

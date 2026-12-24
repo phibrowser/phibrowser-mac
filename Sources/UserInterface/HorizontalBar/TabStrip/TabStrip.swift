@@ -533,6 +533,10 @@ final class TabStrip: NSView, TitlebarAwareHitTestable {
         groupDragController.delegate = self
         setupUI()
         textSizeCancellable = NotificationCenter.default.publisher(for: InterfaceTextSize.didChangeNotification)
+            .map { _ in InterfaceTextSize.current }
+            .prepend(InterfaceTextSize.current)
+            .removeDuplicates()
+            .dropFirst()
             .sink { [weak self] _ in self?.applyInterfaceTextSize() }
     }
 

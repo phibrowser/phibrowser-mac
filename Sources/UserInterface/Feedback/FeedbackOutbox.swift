@@ -1296,10 +1296,16 @@ enum FeedbackOutbox {
                 "model_identifier": SystemUtils.modelIdentifier,
                 "os_version": SystemUtils.osVersionString
             ]
+                .merging(tinkerMetadata) { _, tinkerValue in tinkerValue }
                 .merging(draft.inputSourceMetadata) { _, inputSourceValue in inputSourceValue }
                 .merging(draft.syncStatusMetadata) { _, syncValue in syncValue }
                 .merging(draft.previousSessionCrash?.metadata ?? [:]) { _, crashValue in crashValue }
         )
+    }
+
+    private static var tinkerMetadata: [String: String] {
+        let summary = Tinker.summary()
+        return summary.isEmpty ? [:] : ["tinker": summary]
     }
 
     /// The release channel this build reports, both in feedback reports and

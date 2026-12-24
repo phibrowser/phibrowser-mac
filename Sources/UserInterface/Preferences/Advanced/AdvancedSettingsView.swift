@@ -115,6 +115,7 @@ struct AdvancedSettingsView: View {
                 mediaCard
                 MV2SupportSectionView()
                 DeveloperModeSectionView()
+                tinkerCard
                 additionalSettingsCard
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -430,6 +431,29 @@ struct AdvancedSettingsView: View {
                 .labelsHidden()
                 .pickerStyle(.menu)
                 .fixedSize()
+            }
+            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private var tinkerCard: some View {
+        SettingsDetailCard {
+            HStack(alignment: .center, spacing: 12) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(NSLocalizedString("settings.advanced.tinker.title", value: "Tinker", comment: "Advanced settings - Row title for the Tinker panel; the name of the feature that adjusts small interface details"))
+                        .font(.system(size: 13))
+                        .themedForeground(.textPrimary)
+                    Text(NSLocalizedString("settings.advanced.tinker.description", value: "Adjust margins, corners, text sizes, pinned tabs, and header buttons.", comment: "Advanced settings - Description of what the Tinker panel adjusts"))
+                        .font(.system(size: 11))
+                        .themedForeground(.textTertiary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 12)
+                Button(NSLocalizedString("settings.advanced.tinker.openButton", value: "Open", comment: "Advanced settings - Button that opens the Tinker panel")) {
+                    TinkerPanelPresenter.shared.show()
+                }
+                .accessibilityIdentifier("settings.tinker.open")
             }
             .padding(.vertical, 12)
             .frame(maxWidth: .infinity, alignment: .leading)

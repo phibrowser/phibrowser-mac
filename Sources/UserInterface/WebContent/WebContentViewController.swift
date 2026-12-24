@@ -87,7 +87,7 @@ struct AIChatSidebarMetricsSession {
 enum WebContentConstant {
     static let edgesSpacing: CGFloat = 8.0
     static var headerHeight: CGFloat {  // WebContentHeader
-        InterfaceTextSize.current.rowHeight(InterfaceTextSize.Base.Height.webContentHeader)
+        InterfaceTextSize.addressBar.rowHeight(InterfaceTextSize.Base.Height.webContentHeader)
     }
     static var topBarHeight: CGFloat { TabStripMetrics.Strip.height }  // horizontal tab strip
     static var bookmarkBarHeight: CGFloat {
@@ -95,10 +95,14 @@ enum WebContentConstant {
     }
     static let contentEdgeSpacing = 4
 
-    static func titleAwareAreaHeight(for layoutMode: LayoutMode) -> CGFloat {
+    static func titleAwareAreaHeight(for layoutMode: LayoutMode, pageMargin: CGFloat) -> CGFloat {
+        switch layoutMode {
         // The collapsed performance top bar retains the panel's outer edge
         // spacing as a non-web gap above WebContents.
-        layoutMode == .performance ? edgesSpacing : 12
+        case .performance: return pageMargin
+        case .balanced: return max(12, pageMargin)
+        case .comfortable: return 12
+        }
     }
 }
 
@@ -191,6 +195,12 @@ struct WebContentLayout: Equatable {
     var layoutMode: LayoutMode = PhiPreferences.GeneralSettings.loadLayoutMode()
     var edgeToEdgeEnabled: Bool = PhiPreferences.GeneralSettings.edgeToEdgeWebContent.loadValue()
     var isFullScreen: Bool = false
+    /// Placement of the sidebar header and traffic lights. Tinker moves only
+    /// the page, so they stay where the setting alone puts them.
+    var chromeEdgeToEdgeEnabled: Bool = PhiPreferences.GeneralSettings.edgeToEdgeWebContent.loadValue()
+    /// Margin while the page is not edge-to-edge.
+    var pageMargin: CGFloat = WebContentConstant.edgesSpacing
+    var pageCornerRadius: CGFloat = LiquidGlassCompatible.webContentContainerCornerRadius
 
     var sidebarOnRight: Bool { !layoutMode.isTraditional && sidebarPosition == .right }
 
@@ -208,13 +218,29 @@ struct WebContentLayout: Equatable {
 
     /// Outer left, right, and bottom margins in every layout mode.
     var edgeSpacing: CGFloat {
-        edgeToEdgeEnabled ? 0 : WebContentConstant.edgesSpacing
+        edgeToEdgeEnabled ? 0 : pageMargin
     }
 
     /// Comfortable keeps its normal tab-strip placement until fullscreen.
     var topEdgeSpacing: CGFloat {
-        edgeToEdgeEnabled && (!layoutMode.isTraditional || isFullScreen)
-            ? 0 : WebContentConstant.edgesSpacing
+        if layoutMode.isTraditional {
+            return edgeToEdgeEnabled && isFullScreen ? 0 : WebContentConstant.edgesSpacing
+        }
+        return edgeSpacing
+    }
+
+    /// Performance has no other place to drag the window from once its top
+    /// margin is narrower than usual.
+    var usesHoverDragNotch: Bool {
+        layoutMode == .performance && !isFullScreen && topEdgeSpacing < WebContentConstant.edgesSpacing
+    }
+
+    /// Whether the traffic lights sit where they do in `other`: the page's
+    /// own margin and corners do not move them.
+    func placesTrafficLights(like other: WebContentLayout?) -> Bool {
+        layoutMode == other?.layoutMode
+            && sidebarPosition == other?.sidebarPosition
+            && chromeEdgeToEdgeEnabled == other?.chromeEdgeToEdgeEnabled
     }
 
     var squaresCorners: Bool { edgeToEdgeEnabled && isFullScreen }
@@ -223,23 +249,43 @@ struct WebContentLayout: Equatable {
     /// once fullscreen squares it.
     var showsContentShadow: Bool { edgeToEdgeEnabled && !squaresCorners }
     var containerCornerRadius: CGFloat {
-        squaresCorners ? 0 : LiquidGlassCompatible.webContentContainerCornerRadius
+        squaresCorners ? 0 : pageCornerRadius
     }
     var innerCornerRadius: CGFloat {
-        squaresCorners ? 0 : LiquidGlassCompatible.webContentInnerComponentsCornerRadius
+        let difference = LiquidGlassCompatible.webContentContainerCornerRadius
+            - LiquidGlassCompatible.webContentInnerComponentsCornerRadius
+        return squaresCorners ? 0 : max(0, pageCornerRadius - difference)
     }
     var titleAwareAreaHeight: CGFloat {
-        topEdgeSpacing == 0 ? 0 : WebContentConstant.titleAwareAreaHeight(for: layoutMode)
+        topEdgeSpacing == 0 ? 0 : WebContentConstant.titleAwareAreaHeight(for: layoutMode, pageMargin: pageMargin)
     }
 }
 
 extension WebContentLayout {
     init(browserState: BrowserState?) {
         self.init(
-            edgeToEdgeEnabled: PhiPreferences.GeneralSettings.edgeToEdgeWebContent.loadValue()
-                && browserState?.isTranscriptDocked != true,
-            isFullScreen: browserState?.isInFullScreenMode ?? false
+            isFullScreen: browserState?.isInFullScreenMode ?? false,
+            isTranscriptDocked: browserState?.isTranscriptDocked == true
         )
+    }
+
+    /// The layout the user's settings and Tinker's page adjustments ask for.
+    init(isFullScreen: Bool, isTranscriptDocked: Bool, defaults: UserDefaults = .standard) {
+        let margin = Tinker.pageMargin(from: defaults)
+        let edgeToEdgeSetting = PhiPreferences.GeneralSettings.edgeToEdgeWebContent.loadValue(from: defaults)
+        let edgeToEdge = margin.map { $0 == 0 } ?? edgeToEdgeSetting
+        self.init(
+            edgeToEdgeEnabled: !isTranscriptDocked
+                && (edgeToEdge || (isFullScreen && Tinker.fullScreenWithoutMargin(from: defaults))),
+            isFullScreen: isFullScreen,
+            chromeEdgeToEdgeEnabled: edgeToEdgeSetting && !isTranscriptDocked
+        )
+        if let margin, margin > 0 {
+            pageMargin = CGFloat(margin)
+        }
+        if let radius = Tinker.pageCornerRadius(from: defaults) {
+            pageCornerRadius = CGFloat(radius)
+        }
     }
 }
 
@@ -1053,9 +1099,10 @@ class WebContentViewController: NSViewController {
         splitViewTrailingBottomConstraint?.update(inset: contentLayout.edgeSpacing)
         splitViewContainer.layer?.cornerRadius = contentLayout.containerCornerRadius
         leftContainerView.layer?.cornerRadius = contentLayout.innerCornerRadius
+        screenShareMirroredBorderOverlay.cornerRadius = contentLayout.innerCornerRadius
         updateAgentAnimationOverlayCorners()
-        currentSplitHost?.squaresCorners = contentLayout.squaresCorners
-        splitPreviewHost?.squaresCorners = contentLayout.squaresCorners
+        currentSplitHost?.outerCornerRadius = contentLayout.innerCornerRadius
+        splitPreviewHost?.outerCornerRadius = contentLayout.innerCornerRadius
         // Only a card that meets the sidebar casts the edge shadow, and not
         // while an open Peek fades it into the background.
         splitViewEdgeShadowView.isHidden = !contentLayout.showsContentShadow
@@ -1455,7 +1502,7 @@ class WebContentViewController: NSViewController {
         // a continuous clip cuts inside the page's corner, so the operating
         // mask clipped here would leave a sliver of page outside it.
         leftContainerView.layer?.cornerCurve = .circular
-        leftContainerView.layer?.cornerRadius = LiquidGlassCompatible.webContentInnerComponentsCornerRadius
+        leftContainerView.layer?.cornerRadius = contentLayout.innerCornerRadius
         leftContainerView.layer?.masksToBounds = true
         // Border visibility is updated later based on the current layout mode.
         
@@ -1521,7 +1568,7 @@ class WebContentViewController: NSViewController {
         splitViewContainer.wantsLayer = true
         // Circular like leftContainerView, to match the page's corner.
         splitViewContainer.layer?.cornerCurve = .circular
-        splitViewContainer.layer?.cornerRadius = LiquidGlassCompatible.webContentContainerCornerRadius
+        splitViewContainer.layer?.cornerRadius = contentLayout.containerCornerRadius
         splitViewContainer.layer?.masksToBounds = true
         splitViewContainer.snp.makeConstraints { make in
             splitViewLeadingConstraint = make.leading.equalToSuperview().constraint
@@ -2559,7 +2606,7 @@ class WebContentViewController: NSViewController {
         }
 
         host.hidesTopMoveHandle = usesWindowDragNotch
-        host.squaresCorners = contentLayout.squaresCorners
+        host.outerCornerRadius = contentLayout.innerCornerRadius
         mountedSplitPartners = partners
         // The split a creation preview stood for is here; its host went
         // with the other leftovers above once the page had moved out of it.
@@ -2667,7 +2714,7 @@ class WebContentViewController: NSViewController {
             splitPreviewHost = host
         }
         host.hidesTopMoveHandle = usesWindowDragNotch
-        host.squaresCorners = contentLayout.squaresCorners
+        host.outerCornerRadius = contentLayout.innerCornerRadius
         host.update(layout: preview.layout, fractions: [0.5, 0.5],
                     layoutMode: PhiPreferences.GeneralSettings.loadLayoutMode())
         let newTabIsPrimary = preview.newTabSlot == .left
@@ -2784,7 +2831,7 @@ class WebContentViewController: NSViewController {
         let host = SplitPaneHostView(layout: .vertical, fractions: [0.5, 0.5],
                                      layoutMode: PhiPreferences.GeneralSettings.loadLayoutMode())
         host.hasContentSurface = hasContentSurface
-        host.squaresCorners = contentLayout.squaresCorners
+        host.outerCornerRadius = contentLayout.innerCornerRadius
         host.translatesAutoresizingMaskIntoConstraints = false
         hostView.addSubview(host)
         host.snp.makeConstraints { $0.edges.equalToSuperview() }

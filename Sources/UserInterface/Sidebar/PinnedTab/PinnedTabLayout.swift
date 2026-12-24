@@ -5,6 +5,22 @@
 
 import Cocoa
 
+/// How the pinned-tab grid sizes its tiles.
+struct PinnedTabGridStyle: Equatable {
+    static let standard = PinnedTabGridStyle()
+    /// A chosen column count gives way in a sidebar too narrow for tiles this wide.
+    static let narrowestTabWidth: CGFloat = 36
+
+    /// nil fits the count to the sidebar's width.
+    var columns: Int?
+    var isCompact = false
+
+    var tabHeight: CGFloat { isCompact ? 36 : 45 }
+    var minimumTabWidth: CGFloat { isCompact ? Self.narrowestTabWidth : 53 }
+    var faviconSize: CGFloat { isCompact ? 16 : 18 }
+    var spacing: CGFloat { isCompact ? 4 : 8 }
+}
+
 class PinnedTabLayout: NSCollectionViewLayout {
     enum Section: Int {
         case extensions = 0
@@ -17,6 +33,7 @@ class PinnedTabLayout: NSCollectionViewLayout {
         var numberOfRows: Int = 0
         var itemSize: NSSize = .zero
         var sectionHeight: CGFloat = 0
+        var spacing: CGFloat = 0
 
         static let empty = SectionMetrics()
     }
@@ -25,20 +42,25 @@ class PinnedTabLayout: NSCollectionViewLayout {
         let contentWidth: CGFloat
         let tabCount: Int
         let extensionCount: Int
+        let style: PinnedTabGridStyle
     }
 
     private enum Constants {
-        static let spacing: CGFloat = 8
+        static let extensionSpacing: CGFloat = 8
         static let insets = NSEdgeInsets(top: 8, left: 8, bottom: 8, right: 8)
-        static let tabHeight: CGFloat = 45
         static let extensionHeight: CGFloat = 28
-        static let tabMinimumWidth: CGFloat = 53
         static let extensionMinimumWidth: CGFloat = 26
     }
 
     /// Gaps before the first row and after the last row of the grid.
     let topInset: CGFloat
     let bottomInset: CGFloat
+
+    var style: PinnedTabGridStyle = .standard {
+        didSet {
+            if style != oldValue { invalidateLayout() }
+        }
+    }
 
     private var pendingConfiguredWidth: CGFloat?
     private var lastPreparedInput: LayoutInput?
@@ -84,7 +106,7 @@ class PinnedTabLayout: NSCollectionViewLayout {
     }
 
     func configure(parentWidth: CGFloat, tabCount: Int, extensionCount: Int) {
-        let input = LayoutInput(contentWidth: parentWidth, tabCount: tabCount, extensionCount: extensionCount)
+        let input = LayoutInput(contentWidth: parentWidth, tabCount: tabCount, extensionCount: extensionCount, style: style)
         if lastPreparedInput != input {
             pendingConfiguredWidth = parentWidth
             invalidateLayout()
@@ -100,7 +122,7 @@ class PinnedTabLayout: NSCollectionViewLayout {
         let extensionCount = numberOfItems(in: .extensions, collectionView: collectionView)
         let tabCount = numberOfItems(in: .tabs, collectionView: collectionView)
         let contentWidth = pendingConfiguredWidth ?? collectionView.bounds.width
-        let input = LayoutInput(contentWidth: contentWidth, tabCount: tabCount, extensionCount: extensionCount)
+        let input = LayoutInput(contentWidth: contentWidth, tabCount: tabCount, extensionCount: extensionCount, style: style)
 
         guard input != lastPreparedInput else {
             return
@@ -146,8 +168,8 @@ private extension PinnedTabLayout {
 
         let tabMaxColumns = tabColumnsLimit(for: input.contentWidth)
         let extensionMaxColumns = extensionColumnsLimit(for: input.contentWidth)
-        extensionMetrics = metrics(for: input.extensionCount, itemHeight: Constants.extensionHeight, minimumWidth: Constants.extensionMinimumWidth, contentWidth: input.contentWidth, columnLimit: extensionMaxColumns)
-        tabMetrics = metrics(for: input.tabCount, itemHeight: Constants.tabHeight, minimumWidth: Constants.tabMinimumWidth, contentWidth: input.contentWidth, columnLimit: tabMaxColumns)
+        extensionMetrics = metrics(for: input.extensionCount, itemHeight: Constants.extensionHeight, minimumWidth: Constants.extensionMinimumWidth, spacing: Constants.extensionSpacing, contentWidth: input.contentWidth, columnLimit: extensionMaxColumns)
+        tabMetrics = tabSectionMetrics(for: input, automaticColumnLimit: tabMaxColumns)
 
         let hasExtensions = extensionMetrics.numberOfItems > 0
         let hasTabs = tabMetrics.numberOfItems > 0
@@ -162,7 +184,7 @@ private extension PinnedTabLayout {
 
         if hasTabs {
             if hasExtensions {
-                yOffset += Constants.spacing
+                yOffset += Constants.extensionSpacing
             }
             layout(section: .tabs, metrics: tabMetrics, yOffset: &yOffset)
         }
@@ -189,6 +211,7 @@ private extension PinnedTabLayout {
     }
 
     func tabColumnsLimit(for contentWidth: CGFloat) -> Int {
+        guard !style.isCompact else { return 6 }
         let width = columnDecisionWidth(for: contentWidth)
         if width < 236 {
             return 3
@@ -212,7 +235,31 @@ private extension PinnedTabLayout {
         }
     }
 
-    private func metrics(for itemCount: Int, itemHeight: CGFloat, minimumWidth: CGFloat, contentWidth: CGFloat, columnLimit: Int) -> SectionMetrics {
+    private func tabSectionMetrics(for input: LayoutInput, automaticColumnLimit: Int) -> SectionMetrics {
+        guard let chosenColumns = style.columns, input.tabCount > 0 else {
+            return metrics(for: input.tabCount, itemHeight: style.tabHeight, minimumWidth: style.minimumTabWidth, spacing: style.spacing, contentWidth: input.contentWidth, columnLimit: automaticColumnLimit)
+        }
+        // A tile keeps its column's width however few tabs there are.
+        let availableWidth = max(input.contentWidth - Constants.insets.left - Constants.insets.right, 0)
+        func tabWidth(_ columns: Int) -> CGFloat {
+            (availableWidth - CGFloat(columns - 1) * style.spacing) / CGFloat(columns)
+        }
+        var columns = chosenColumns
+        while columns > 1, tabWidth(columns) < PinnedTabGridStyle.narrowestTabWidth {
+            columns -= 1
+        }
+        let rows = (input.tabCount + columns - 1) / columns
+        return SectionMetrics(
+            numberOfItems: input.tabCount,
+            numberOfColumns: columns,
+            numberOfRows: rows,
+            itemSize: NSSize(width: max(PinnedTabGridStyle.narrowestTabWidth, tabWidth(columns)), height: style.tabHeight),
+            sectionHeight: CGFloat(rows) * style.tabHeight + CGFloat(rows - 1) * style.spacing,
+            spacing: style.spacing
+        )
+    }
+
+    private func metrics(for itemCount: Int, itemHeight: CGFloat, minimumWidth: CGFloat, spacing: CGFloat, contentWidth: CGFloat, columnLimit: Int) -> SectionMetrics {
         guard itemCount > 0 else {
             return .empty
         }
@@ -221,7 +268,7 @@ private extension PinnedTabLayout {
         let availableWidth = max(contentWidth - Constants.insets.left - Constants.insets.right, 0)
 
         while columns > 1 {
-            let itemWidth = (availableWidth - CGFloat(columns - 1) * Constants.spacing) / CGFloat(columns)
+            let itemWidth = (availableWidth - CGFloat(columns - 1) * spacing) / CGFloat(columns)
             if itemWidth >= minimumWidth {
                 break
             }
@@ -233,11 +280,11 @@ private extension PinnedTabLayout {
             columns = 1
         }
 
-        let calculatedWidth = (availableWidth - CGFloat(columns - 1) * Constants.spacing) / CGFloat(columns)
+        let calculatedWidth = (availableWidth - CGFloat(columns - 1) * spacing) / CGFloat(columns)
         itemWidth = max(minimumWidth, calculatedWidth)
 
         let rows = Int(ceil(Double(itemCount) / Double(columns)))
-        let sectionHeight = CGFloat(rows) * itemHeight + CGFloat(max(0, rows - 1)) * Constants.spacing
+        let sectionHeight = CGFloat(rows) * itemHeight + CGFloat(max(0, rows - 1)) * spacing
         return SectionMetrics(
             numberOfItems: itemCount,
             numberOfColumns: columns,
@@ -256,8 +303,8 @@ private extension PinnedTabLayout {
             let row = itemIndex / metrics.numberOfColumns
             let column = itemIndex % metrics.numberOfColumns
 
-            let originX = Constants.insets.left + CGFloat(column) * (metrics.itemSize.width + Constants.spacing)
-            let originY = yOffset + CGFloat(row) * (metrics.itemSize.height + Constants.spacing)
+            let originX = Constants.insets.left + CGFloat(column) * (metrics.itemSize.width + metrics.spacing)
+            let originY = yOffset + CGFloat(row) * (metrics.itemSize.height + metrics.spacing)
 
             let indexPath = IndexPath(item: itemIndex, section: section.rawValue)
             let attributes = NSCollectionViewLayoutAttributes(forItemWith: indexPath)

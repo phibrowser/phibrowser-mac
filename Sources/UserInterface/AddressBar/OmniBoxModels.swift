@@ -455,7 +455,7 @@ struct OmniSuggestionIconProvier {
     @MainActor
     static func updateImage(for iconImageView: NSImageView, with suggestion: OmniBoxSuggestion, defaultImage: NSImage? = nil) {
         iconImageView.kf.cancelDownloadTask()
-        if let image = suggestion.openTabIcon?.image(size: SideTabFaviconView.imageSize) {
+        if let image = suggestion.openTabIcon?.image(size: InterfaceTextSize.omnibox.faviconSize(14)) {
             iconImageView.contentTintColor = nil
             iconImageView.image = image
         } else if suggestion.type == .searchEngine {

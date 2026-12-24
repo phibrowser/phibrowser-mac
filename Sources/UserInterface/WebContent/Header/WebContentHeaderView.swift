@@ -108,6 +108,7 @@ struct WebContentHeaderView: View {
                         isProgressVisible: state.isProgressVisible,
                         backgroundColor: state.pageBackgroundColor.map { Color(nsColor: $0) },
                         allowsWindowDrag: state.allowsWindowDrag,
+                        hiddenItems: state.hiddenBalancedItems,
                         onOpenLocationBar: onOpenLocationBar,
                         onAnchorResolved: onAnchorResolved
                     )
@@ -121,6 +122,7 @@ struct WebContentHeaderView: View {
                 HeaderTrailingArea(
                     availableWidth: trailingAvailableWidth,
                     pinnedExtensions: extensionsModel.visiblePinnedExtensions,
+                    showExtensions: !state.hiddenBalancedItems.contains(.extensions),
                     showDownload: state.showDownloadButton,
                     showMemory: state.showMemoryButton,
                     showLibrary: state.showLibraryButton,
@@ -167,6 +169,9 @@ struct WebContentHeaderView: View {
         .onChange(of: isSidebarOnRight) {
             trailingFit = currentTrailingFit
         }
+        .onChange(of: state.hiddenBalancedItems) {
+            trailingFit = currentTrailingFit
+        }
         .environment(\.phiAppearance, state.pageAppearance ?? appearance)
         .environment(\.colorScheme, state.pageAppearance.map { $0.isDark ? .dark : .light } ?? colorScheme)
     }
@@ -198,6 +203,7 @@ struct WebContentHeaderView: View {
         HeaderTrailingArea.widthFit(
             availableWidth: trailingAvailableWidth,
             pinnedCount: extensionsModel.visiblePinnedExtensions.count,
+            showExtensions: !state.hiddenBalancedItems.contains(.extensions),
             showDownload: state.showDownloadButton,
             showMemory: state.showMemoryButton,
             showLibrary: state.showLibraryButton,
@@ -210,7 +216,10 @@ struct WebContentHeaderView: View {
     private var leadingButtonsWidth: CGFloat {
         var count = 0
         if state.showSidebarButton && !isSidebarOnRight { count += 1 }
-        if state.showNavigationButtons { count += 3 }
+        if state.showNavigationButtons {
+            count += [BalancedHeaderItems.back, .forward, .reload]
+                .filter { !state.hiddenBalancedItems.contains($0) }.count
+        }
         let buttonsWidth: CGFloat = count > 0
             ? CGFloat(count) * 24 + CGFloat(count - 1) * 8
             : 0
@@ -241,28 +250,34 @@ struct WebContentHeaderView: View {
             }
 
             if state.showNavigationButtons {
-                NavigationButton(
-                    systemName: "chevron.left",
-                    isEnabled: state.canGoBack,
-                    accessibilityLabel: NSLocalizedString("browser.webContentHeader.backButton.accessibilityLabel", value: "Back", comment: "Web content header - Accessibility description for back navigation button"),
-                    onSecondaryClick: onBackSecondaryClick,
-                    action: onBackTap
-                )
+                if !state.hiddenBalancedItems.contains(.back) {
+                    NavigationButton(
+                        systemName: "chevron.left",
+                        isEnabled: state.canGoBack,
+                        accessibilityLabel: NSLocalizedString("browser.webContentHeader.backButton.accessibilityLabel", value: "Back", comment: "Web content header - Accessibility description for back navigation button"),
+                        onSecondaryClick: onBackSecondaryClick,
+                        action: onBackTap
+                    )
+                }
 
-                NavigationButton(
-                    systemName: "chevron.right",
-                    isEnabled: state.canGoForward,
-                    accessibilityLabel: NSLocalizedString("browser.webContentHeader.forwardButton.accessibilityLabel", value: "Forward", comment: "Web content header - Accessibility description for forward navigation button"),
-                    onSecondaryClick: onForwardSecondaryClick,
-                    action: onForwardTap
-                )
+                if !state.hiddenBalancedItems.contains(.forward) {
+                    NavigationButton(
+                        systemName: "chevron.right",
+                        isEnabled: state.canGoForward,
+                        accessibilityLabel: NSLocalizedString("browser.webContentHeader.forwardButton.accessibilityLabel", value: "Forward", comment: "Web content header - Accessibility description for forward navigation button"),
+                        onSecondaryClick: onForwardSecondaryClick,
+                        action: onForwardTap
+                    )
+                }
 
-                RefreshStopNavigationButton(
-                    isProgressVisible: state.isProgressVisible,
-                    onRefreshTap: onRefreshTap,
-                    onRefreshSecondaryClick: onRefreshSecondaryClick,
-                    onStopLoadingTap: onStopLoadingTap
-                )
+                if !state.hiddenBalancedItems.contains(.reload) {
+                    RefreshStopNavigationButton(
+                        isProgressVisible: state.isProgressVisible,
+                        onRefreshTap: onRefreshTap,
+                        onRefreshSecondaryClick: onRefreshSecondaryClick,
+                        onStopLoadingTap: onStopLoadingTap
+                    )
+                }
             }
         }
     }

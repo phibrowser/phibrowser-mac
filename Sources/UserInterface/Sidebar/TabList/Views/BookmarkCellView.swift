@@ -107,7 +107,7 @@ extension NSTextField {
         // Borderless NSTextField still draws text a little high by default, so
         // use a custom cell to keep the visible text and live editor centered.
         cell = VerticallyCenteredBookmarkTextFieldCell()
-        font = InterfaceTextSize.current.font(InterfaceTextSize.Base.Font.title)
+        font = InterfaceTextSize.sidebar.font(InterfaceTextSize.Base.Font.title)
         textColor = .labelColor
         isEditable = true
         isSelectable = true
@@ -413,7 +413,7 @@ class BookmarkCellView: SidebarCellView, TabPreviewInteractionCancelling {
             make.leading.equalToSuperview().offset(leadingOffset)
             make.trailing.equalToSuperview().inset(WebContentConstant.edgesSpacing + 8)
             make.centerY.equalToSuperview()
-            make.height.equalTo(InterfaceTextSize.current.rowHeight(InterfaceTextSize.Base.Height.inlineRenameField))
+            make.height.equalTo(InterfaceTextSize.sidebar.rowHeight(InterfaceTextSize.Base.Height.inlineRenameField))
         }
     }
 
@@ -940,7 +940,7 @@ class BookmarkCellView: SidebarCellView, TabPreviewInteractionCancelling {
         updateEditFieldLayout()
 
         if isEditing {
-            editField.font = InterfaceTextSize.current.font(InterfaceTextSize.Base.Font.title)
+            editField.font = InterfaceTextSize.sidebar.font(InterfaceTextSize.Base.Font.title)
             editField.isHidden = false
             editField.stringValue = bookmark.title
             DispatchQueue.main.async { [weak self] in
@@ -1038,8 +1038,8 @@ private enum BookmarkFaviconHoverAction {
 final class SidebarBookmarkRowContentView: NSView {
     private static let cornerRadius: CGFloat = 8
     private static let buttonSize: CGFloat = 24
-    static var faviconSlotSize: CGFloat { InterfaceTextSize.current.faviconSize(InterfaceTextSize.Base.Icon.favicon) }
-    private static var folderIconSize: CGFloat { InterfaceTextSize.current.faviconSize(20) }
+    static var faviconSlotSize: CGFloat { InterfaceTextSize.sidebar.faviconSize(InterfaceTextSize.Base.Icon.favicon) }
+    private static var folderIconSize: CGFloat { InterfaceTextSize.sidebar.faviconSize(20) }
 
     /// Folder icons are larger than favicons, centered where a favicon is
     /// and ending their title gap where a favicon's does.
@@ -1049,12 +1049,12 @@ final class SidebarBookmarkRowContentView: NSView {
         return (metrics.leading, size, metrics.titleGap)
     }
     private static let trailingInset: CGFloat = 8
-    private static var titleAreaHeight: CGFloat { InterfaceTextSize.current.rowHeight(InterfaceTextSize.Base.Height.sidebarBookmarkTitleArea) }
+    private static var titleAreaHeight: CGFloat { InterfaceTextSize.sidebar.rowHeight(InterfaceTextSize.Base.Height.sidebarBookmarkTitleArea) }
     /// How far the title rises, and the hint sits below center, while the
     /// favicon's hover hint shows.
-    private static var titleHintLift: CGFloat { 7 + InterfaceTextSize.current.rowGrowth / 2 }
-    private static var hintDrop: CGFloat { 8 + InterfaceTextSize.current.rowGrowth / 2 }
-    private static var hintFont: NSFont { InterfaceTextSize.current.font(InterfaceTextSize.Base.Font.sidebarBookmarkHint) }
+    private static var titleHintLift: CGFloat { 7 + InterfaceTextSize.sidebar.rowGrowth / 2 }
+    private static var hintDrop: CGFloat { 8 + InterfaceTextSize.sidebar.rowGrowth / 2 }
+    private static var hintFont: NSFont { InterfaceTextSize.sidebar.font(InterfaceTextSize.Base.Font.sidebarBookmarkHint) }
     private static let separatorInset: CGFloat = 6
     /// The row already leaves 9 points after the favicon image (8-point
     /// spacing plus the slot's 1-point inset); shift back by half to center.

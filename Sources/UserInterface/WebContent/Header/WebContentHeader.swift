@@ -63,6 +63,8 @@ class WebContentHeaderState: ObservableObject {
     @Published var showLibraryButton: Bool = false
     @Published var showArchiveButton: Bool = false
     @Published var showSidebarButton: Bool = false
+    /// Balanced only: buttons Tinker hides.
+    @Published var hiddenBalancedItems: BalancedHeaderItems = []
     @Published var canGoBack: Bool = false
     @Published var canGoForward: Bool = false
     @Published var loadingProgress: Double = 0
@@ -97,6 +99,7 @@ class WebContentHeaderState: ObservableObject {
             && !ApplicationState.shared.isGuest
             && PhiPreferences.GeneralSettings.topBarShowsFeedback.loadValue()
         self.allowsWindowDrag = layoutMode == .balanced
+        self.hiddenBalancedItems = layoutMode == .balanced ? Tinker.hiddenBalancedHeaderItems() : []
         self.showChatButton = false
     }
 
@@ -374,15 +377,16 @@ class WebContentHeader: NSView {
             .store(in: &cancellables)
 
         NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
-            .map { _ in
-                [PhiPreferences.GeneralSettings.topBarShowsLibrary,
-                 .topBarShowsArchive,
-                 .topBarShowsDownloads,
-                 .topBarShowsMemory,
-                 .topBarShowsFeedback,
-                 .topBarShowsChat].map { $0.loadValue() }
+            .map { _ -> ([Bool], BalancedHeaderItems) in
+                ([PhiPreferences.GeneralSettings.topBarShowsLibrary,
+                  .topBarShowsArchive,
+                  .topBarShowsDownloads,
+                  .topBarShowsMemory,
+                  .topBarShowsFeedback,
+                  .topBarShowsChat].map { $0.loadValue() },
+                 Tinker.hiddenBalancedHeaderItems())
             }
-            .removeDuplicates()
+            .removeDuplicates(by: ==)
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
                 self?.updateLayoutVisibility()
@@ -535,16 +539,22 @@ class WebContentHeader: NSView {
         let isInPlaceholder = owningBrowserState?.isInPlaceholderMode ?? false
         let phiAIEnabled = UserDefaults.standard.bool(forKey: PhiPreferences.AISettings.phiAIEnabled.rawValue)
         let isGuest = ApplicationState.shared.isGuest
+        let hiddenBalancedItems = layoutMode == .balanced ? Tinker.hiddenBalancedHeaderItems() : []
         // The Comfortable top bar honors its own button settings; Balanced
-        // only borrows these buttons while the sidebar is collapsed.
-        let showsTopBarDownloads = !traditionalLayout
-            || PhiPreferences.GeneralSettings.topBarShowsDownloads.loadValue()
-        let showsTopBarMemory = !traditionalLayout
-            || PhiPreferences.GeneralSettings.topBarShowsMemory.loadValue()
-        let showsTopBarFeedback = !traditionalLayout
-            || PhiPreferences.GeneralSettings.topBarShowsFeedback.loadValue()
-        let showsTopBarChat = !traditionalLayout
-            || PhiPreferences.GeneralSettings.topBarShowsChat.loadValue()
+        // only borrows these buttons while the sidebar is collapsed, and
+        // Tinker can hide them there.
+        let showsTopBarDownloads = traditionalLayout
+            ? PhiPreferences.GeneralSettings.topBarShowsDownloads.loadValue()
+            : !hiddenBalancedItems.contains(.downloads)
+        let showsTopBarMemory = traditionalLayout
+            ? PhiPreferences.GeneralSettings.topBarShowsMemory.loadValue()
+            : !hiddenBalancedItems.contains(.memory)
+        let showsTopBarFeedback = traditionalLayout
+            ? PhiPreferences.GeneralSettings.topBarShowsFeedback.loadValue()
+            : !hiddenBalancedItems.contains(.feedback)
+        let showsTopBarChat = traditionalLayout
+            ? PhiPreferences.GeneralSettings.topBarShowsChat.loadValue()
+            : !hiddenBalancedItems.contains(.chat)
 
         DispatchQueue.main.async { [weak self] in
             guard let self = self else { return }
@@ -568,6 +578,7 @@ class WebContentHeader: NSView {
             self.state.showArchiveButton = traditionalLayout && !isIncognito && !isInPlaceholder
                 && PhiPreferences.GeneralSettings.topBarShowsArchive.loadValue()
             self.state.showSidebarButton = !traditionalLayout && navigationAtTop && isCollapsed
+            self.state.hiddenBalancedItems = hiddenBalancedItems
             self.state.isIncognito = isIncognito
             self.state.isInPlaceholderMode = isInPlaceholder
         }

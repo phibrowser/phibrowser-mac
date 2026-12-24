@@ -17,7 +17,7 @@ enum SidebarActiveTabArrowEdge: Equatable {
 enum SidebarActiveTabArrowResolver {
     /// Height of the strip the arrow slides within, one sidebar row.
     static var stripHeight: CGFloat {
-        InterfaceTextSize.current.rowHeight(InterfaceTextSize.Base.Height.sidebarRow)
+        InterfaceTextSize.sidebar.rowHeight(InterfaceTextSize.Base.Height.sidebarRow)
     }
 
     /// The edge whose arrow leads back to the active row, or nil while any of

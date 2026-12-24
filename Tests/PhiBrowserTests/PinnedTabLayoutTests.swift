@@ -38,13 +38,14 @@ final class PinnedTabLayoutTests: XCTestCase {
 
     /// Lays the grid out once; the layout keeps the computed height and
     /// frames after the collection view it measured goes away.
-    private func prepared(_ layout: PinnedTabLayout, extensions: Int, tabs: Int) -> PinnedTabLayout {
+    private func prepared(_ layout: PinnedTabLayout, extensions: Int, tabs: Int,
+                          width: CGFloat = PinnedTabLayoutTests.width) -> PinnedTabLayout {
         let dataSource = FixedCountDataSource(extensionCount: extensions, tabCount: tabs)
-        let collectionView = NSCollectionView(frame: NSRect(x: 0, y: 0, width: Self.width, height: 200))
+        let collectionView = NSCollectionView(frame: NSRect(x: 0, y: 0, width: width, height: 200))
         collectionView.dataSource = dataSource
         collectionView.collectionViewLayout = layout
         collectionView.reloadData()
-        layout.configure(parentWidth: Self.width, tabCount: tabs, extensionCount: extensions)
+        layout.configure(parentWidth: width, tabCount: tabs, extensionCount: extensions)
         layout.prepare()
         return layout
     }
@@ -76,6 +77,89 @@ final class PinnedTabLayoutTests: XCTestCase {
     func testDefaultInsetsAreEightOnBothSides() {
         let layout = prepared(PinnedTabLayout(), extensions: 0, tabs: 2)
         XCTAssertEqual(layout.contentHeight, 8 + 45 + 8)
+    }
+
+    private func tabInfo(_ style: PinnedTabGridStyle, tabs: Int, width: CGFloat) -> (columns: Int, rows: Int, itemSize: NSSize) {
+        let layout = PinnedTabLayout()
+        layout.style = style
+        return prepared(layout, extensions: 0, tabs: tabs, width: width).tabLayoutInfo
+    }
+
+    func testStandardGridKeepsItsColumns() {
+        for (width, columns) in [(193.0, 3), (252, 4), (313, 5), (374, 6)] {
+            XCTAssertEqual(tabInfo(.standard, tabs: 12, width: width).columns, columns)
+        }
+        XCTAssertEqual(tabInfo(.standard, tabs: 1, width: 193).itemSize, NSSize(width: 177, height: 45))
+    }
+
+    func testChosenColumnsKeepTheirWidthHoweverFewTabs() {
+        let full = tabInfo(PinnedTabGridStyle(columns: 4), tabs: 8, width: 259)
+        XCTAssertEqual(full.columns, 4)
+        XCTAssertEqual(full.rows, 2)
+        XCTAssertEqual(tabInfo(PinnedTabGridStyle(columns: 4), tabs: 1, width: 259).itemSize, full.itemSize)
+    }
+
+    func testChosenColumnsGiveWayInANarrowSidebar() {
+        let style = PinnedTabGridStyle(columns: 6)
+        let narrow = tabInfo(style, tabs: 6, width: 193)
+        XCTAssertEqual(narrow.columns, 4)
+        XCTAssertGreaterThanOrEqual(narrow.itemSize.width, PinnedTabGridStyle.narrowestTabWidth)
+        XCTAssertEqual(tabInfo(style, tabs: 6, width: 300).columns, 6)
+    }
+
+    func testEightColumnsFitInAWideSidebar() {
+        let style = PinnedTabGridStyle(columns: 8)
+        XCTAssertEqual(tabInfo(style, tabs: 10, width: 360).columns, 8)
+        XCTAssertEqual(tabInfo(style, tabs: 10, width: 359).columns, 7)
+        XCTAssertEqual(tabInfo(PinnedTabGridStyle(columns: 8, isCompact: true), tabs: 10, width: 332).columns, 8)
+    }
+
+    func testCompactGridFitsMoreColumns() {
+        let style = PinnedTabGridStyle(isCompact: true)
+        for (width, columns) in [(193.0, 4), (212, 5), (252, 6), (500, 6)] {
+            let info = tabInfo(style, tabs: 12, width: width)
+            XCTAssertEqual(info.columns, columns)
+            XCTAssertEqual(info.itemSize.height, 36)
+        }
+    }
+
+    func testCompactLeavesTheExtensionShelfAlone() {
+        let standard = prepared(PinnedTabLayout(), extensions: 9, tabs: 1)
+        let compact = PinnedTabLayout()
+        compact.style = PinnedTabGridStyle(isCompact: true)
+        _ = prepared(compact, extensions: 9, tabs: 1)
+        for item in 0..<9 {
+            let path = IndexPath(item: item, section: PinnedTabLayout.Section.extensions.rawValue)
+            XCTAssertEqual(compact.layoutAttributesForItem(at: path)?.frame,
+                           standard.layoutAttributesForItem(at: path)?.frame)
+        }
+        let tab = IndexPath(item: 0, section: PinnedTabLayout.Section.tabs.rawValue)
+        XCTAssertEqual(compact.layoutAttributesForItem(at: tab)?.frame.minY,
+                       standard.layoutAttributesForItem(at: tab)?.frame.minY)
+    }
+
+    func testNarrowSplitTileShowsTwoPanes() {
+        let item = PinnedSplitItem()
+        item.view.frame = NSRect(x: 0, y: 0, width: 60, height: 45)
+        let panes = (1...3).map {
+            Tab(guid: $0, url: "https://pane\($0).example", isActive: false, index: $0, customGuid: "pane\($0)")
+        }
+        item.configure(panes: panes, themeProvider: ThemeManager.shared)
+        func shownIcons(in view: NSView) -> [NSView] {
+            view.subviews.flatMap { subview in
+                subview is TabFaviconImageView ? (subview.isHidden ? [] : [subview]) : shownIcons(in: subview)
+            }
+        }
+        item.view.layoutSubtreeIfNeeded()
+        XCTAssertEqual(shownIcons(in: item.view).count, 3)
+        item.view.setFrameSize(NSSize(width: 38, height: 45))
+        item.view.layoutSubtreeIfNeeded()
+        let narrow = shownIcons(in: item.view)
+        XCTAssertEqual(narrow.count, 2)
+        XCTAssertTrue(narrow.allSatisfy { icon in icon.superview?.bounds.contains(icon.frame) == true })
+        item.view.setFrameSize(NSSize(width: 60, height: 45))
+        item.view.layoutSubtreeIfNeeded()
+        XCTAssertEqual(shownIcons(in: item.view).count, 3)
     }
 
     func testPinnedTabCardBackgroundsPreventWindowDragging() throws {

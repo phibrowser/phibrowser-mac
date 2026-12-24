@@ -207,6 +207,7 @@ struct WebContentAddressBarView: View {
     private let isProgressVisible: Bool
     private let backgroundColor: Color?
     private let allowsWindowDrag: Bool
+    private let hiddenItems: BalancedHeaderItems
     private let onOpenLocationBar: (NSView?) -> Void
 
     @StateObject private var viewModel: WebContentAddressBarViewModel
@@ -227,7 +228,12 @@ struct WebContentAddressBarView: View {
     @Environment(\.phiTheme) private var theme
     @Environment(\.phiAppearance) private var appearance
     @AppStorage(PhiPreferences.GeneralSettings.interfaceTextSizeKey)
-    private var textSize: InterfaceTextSize = .standard
+    private var interfaceTextSize: InterfaceTextSize = .standard
+    @AppStorage(Tinker.Key.addressBarTextSize.rawValue) private var tinkerTextSize: Int?
+
+    private var textSize: InterfaceTextSize {
+        tinkerTextSize.map(InterfaceTextSize.init(titleSize:)) ?? interfaceTextSize
+    }
 
     private let onAnchorResolved: ((NSView?) -> Void)?
 
@@ -240,6 +246,7 @@ struct WebContentAddressBarView: View {
         isProgressVisible: Bool = false,
         backgroundColor: Color? = nil,
         allowsWindowDrag: Bool = false,
+        hiddenItems: BalancedHeaderItems = [],
         onOpenLocationBar: @escaping (NSView?) -> Void,
         onAnchorResolved: ((NSView?) -> Void)? = nil
     ) {
@@ -251,6 +258,7 @@ struct WebContentAddressBarView: View {
         self.isProgressVisible = isProgressVisible
         self.backgroundColor = backgroundColor
         self.allowsWindowDrag = allowsWindowDrag
+        self.hiddenItems = hiddenItems
         self.onOpenLocationBar = onOpenLocationBar
         self.onAnchorResolved = onAnchorResolved
         _viewModel = StateObject(wrappedValue: WebContentAddressBarViewModel(
@@ -284,9 +292,9 @@ struct WebContentAddressBarView: View {
 
             if !viewModel.isInPlaceholderMode {
                 HStack(spacing: 2) {
-                    readerButton
-                    memoryMenuButton
-                    copyURLButton
+                    if !hiddenItems.contains(.reader) { readerButton }
+                    if !hiddenItems.contains(.siteMemories) { memoryMenuButton }
+                    if !hiddenItems.contains(.copyURL) { copyURLButton }
                     menuButton
                     adaptiveDarkModeButton
                 }

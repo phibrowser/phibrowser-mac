@@ -84,6 +84,7 @@ struct HeaderTrailingArea: View {
     @Environment(\.colorScheme) private var colorScheme
     let availableWidth: CGFloat
     let pinnedExtensions: [Extension]
+    var showExtensions = true
     let showDownload: Bool
     let showMemory: Bool
     let showLibrary: Bool
@@ -163,6 +164,7 @@ struct HeaderTrailingArea: View {
     static func widthFit(
         availableWidth width: CGFloat,
         pinnedCount: Int,
+        showExtensions: Bool = true,
         showDownload: Bool,
         showMemory: Bool,
         showLibrary: Bool,
@@ -170,11 +172,12 @@ struct HeaderTrailingArea: View {
         showFeedback: Bool,
         showChat: Bool
     ) -> WidthFit {
-        var budget = width - Metrics.trailingPadding - Metrics.extensionMenuWidth
+        var budget = width - Metrics.trailingPadding
+        if showExtensions { budget -= Metrics.extensionMenuWidth }
         if showChat { budget -= Metrics.chatSlot }
 
         var fit = WidthFit(
-            visiblePinnedCount: pinnedCount,
+            visiblePinnedCount: showExtensions ? pinnedCount : 0,
             showDownload: showDownload,
             showMemory: showMemory,
             showLibrary: showLibrary,
@@ -222,6 +225,7 @@ struct HeaderTrailingArea: View {
         let fit = Self.widthFit(
             availableWidth: width,
             pinnedCount: pinnedExtensions.count,
+            showExtensions: showExtensions,
             showDownload: showDownload,
             showMemory: showMemory,
             showLibrary: showLibrary,
@@ -280,7 +284,7 @@ struct HeaderTrailingArea: View {
         moreItems: [MoreMenuItem]
     ) -> some View {
         HStack(alignment: .center, spacing: 0) {
-            if !isInPlaceholderMode {
+            if showExtensions && !isInPlaceholderMode {
                 extensionArea(pinned: pinned)
             }
 

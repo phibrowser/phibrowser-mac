@@ -34,7 +34,7 @@ final class SideTabView: NSView {
     }
 
     private static let cornerRadius: CGFloat = 8
-    private static var faviconSlotSize: CGFloat { InterfaceTextSize.current.faviconSize(InterfaceTextSize.Base.Icon.favicon) }
+    private static var faviconSlotSize: CGFloat { InterfaceTextSize.sidebar.faviconSize(InterfaceTextSize.Base.Icon.favicon) }
     private static let buttonSize: CGFloat = 24
     private static let itemSpacing: CGFloat = 8
     private static let contentLeadingInset: CGFloat = 6
@@ -292,7 +292,7 @@ final class SideTabView: NSView {
         titleView.isHidden = isEditingTitle
         if let titleEditor {
             titleEditor.isHidden = !isEditingTitle
-            let editorHeight = InterfaceTextSize.current.rowHeight(InterfaceTextSize.Base.Height.inlineRenameField)
+            let editorHeight = InterfaceTextSize.sidebar.rowHeight(InterfaceTextSize.Base.Height.inlineRenameField)
             titleEditor.frame = NSRect(
                 x: x,
                 y: midY - editorHeight / 2,
@@ -571,7 +571,7 @@ final class SideTabFaviconView: SideTabPassthroughView {
     private static let baseImageSize: CGFloat = 14
     private static let baseImageCornerRadius: CGFloat = 3
 
-    static var imageSize: CGFloat { InterfaceTextSize.current.faviconSize(baseImageSize) }
+    static var imageSize: CGFloat { InterfaceTextSize.sidebar.faviconSize(baseImageSize) }
 
     /// False for a favicon inside a fixed-size button.
     private let scalesWithTextSize: Bool
@@ -801,7 +801,7 @@ final class SideTabRecordingBadgeView: SideTabPassthroughView {
 /// with a moving shimmer while the page loads.
 final class SideTabTitleView: SideTabPassthroughView {
     static var titleHeight: CGFloat {
-        InterfaceTextSize.current.lineHeight(InterfaceTextSize.Base.Font.title)
+        InterfaceTextSize.sidebar.lineHeight(InterfaceTextSize.Base.Font.title)
     }
     private static let fadeWidth: CGFloat = 24
     private static let shimmerDuration: CFTimeInterval = 1.5
@@ -856,7 +856,7 @@ final class SideTabTitleView: SideTabPassthroughView {
     }
 
     private static func font(emphasized: Bool) -> NSFont {
-        InterfaceTextSize.current.font(InterfaceTextSize.Base.Font.title, weight: emphasized ? .medium : .regular)
+        InterfaceTextSize.sidebar.font(InterfaceTextSize.Base.Font.title, weight: emphasized ? .medium : .regular)
     }
 
     func render(title: String, isShimmering: Bool) {

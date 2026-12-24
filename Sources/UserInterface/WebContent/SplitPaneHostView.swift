@@ -1420,18 +1420,14 @@ final class SplitPaneHostView: NSView {
     /// that meet the rounded bottom of `leftContainerView` in
     /// `WebContentViewController`. Matches the inner-components radius so the
     /// stroke traces the parent clip instead of being chopped off square.
-    var squaresCorners = false {
+    var outerCornerRadius = LiquidGlassCompatible.webContentInnerComponentsCornerRadius {
         didSet {
-            guard squaresCorners != oldValue else { return }
+            guard outerCornerRadius != oldValue else { return }
             for slot in slots {
                 slot.container.layer?.cornerRadius = outerCornerRadius
             }
             needsLayout = true
         }
-    }
-
-    private var outerCornerRadius: CGFloat {
-        squaresCorners ? 0 : LiquidGlassCompatible.webContentInnerComponentsCornerRadius
     }
 
     private func slot(_ index: Int) -> PaneSlot? {

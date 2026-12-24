@@ -50,7 +50,7 @@ class OmniBoxSuggestionCellView: NSTableCellView {
         label.isEditable = false
         label.isBordered = false
         label.backgroundColor = NSColor.clear
-        label.font = InterfaceTextSize.current.font(InterfaceTextSize.Base.Font.title)
+        label.font = InterfaceTextSize.omnibox.font(InterfaceTextSize.Base.Font.title)
         label.textColor = NSColor.labelColor.withAlphaComponent(0.9)
         label.phi.textColor = NSColor.black.withAlphaComponent(0.85) <> NSColor.white.withAlphaComponent(0.85)
         label.lineBreakMode = .byTruncatingTail
@@ -67,7 +67,7 @@ class OmniBoxSuggestionCellView: NSTableCellView {
         label.isEditable = false
         label.isBordered = false
         label.backgroundColor = NSColor.clear
-        label.font = InterfaceTextSize.current.font(InterfaceTextSize.Base.Font.subtitle)
+        label.font = InterfaceTextSize.omnibox.font(InterfaceTextSize.Base.Font.subtitle)
         label.phi.textColor = NSColor.black.withAlphaComponent(0.3) <> NSColor.white.withAlphaComponent(0.3)
         label.lineBreakMode = .byTruncatingMiddle
         label.cell?.truncatesLastVisibleLine = true
@@ -151,7 +151,7 @@ class OmniBoxSuggestionCellView: NSTableCellView {
             make.leading.trailing.top.bottom.equalToSuperview()
         }
         
-        let textSize = InterfaceTextSize.current
+        let textSize = InterfaceTextSize.omnibox
         iconImageView.snp.makeConstraints { make in
             make.leading.equalToSuperview().offset(12)
             make.centerY.equalToSuperview()
@@ -435,7 +435,7 @@ class SwitchToTabView: NSView {
         l.isEditable = false
         l.isBordered = false
         l.drawsBackground = false
-        l.font = InterfaceTextSize.current.font(InterfaceTextSize.Base.Font.subtitle, weight: .medium)
+        l.font = InterfaceTextSize.omnibox.font(InterfaceTextSize.Base.Font.subtitle, weight: .medium)
         l.textColor = .tertiaryLabelColor
         l.lineBreakMode = .byTruncatingTail
         l.usesSingleLineMode = true

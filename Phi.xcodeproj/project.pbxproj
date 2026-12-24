@@ -9,6 +9,7 @@
 /* Begin PBXBuildFile section */
 		CA7DF0170000000000000003 /* ShareTechMono-Regular.ttf in Copy Fonts */ = {isa = PBXBuildFile; fileRef = CA7DF0170000000000000001 /* ShareTechMono-Regular.ttf */; };
 		CA7DF0170000000000000004 /* ShareTechMono-OFL.txt in Copy Fonts */ = {isa = PBXBuildFile; fileRef = CA7DF0170000000000000002 /* ShareTechMono-OFL.txt */; };
+		001EA87E7C4988A0FFB21052 /* Tinker.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6A846A264EF4261EEC9F04C8 /* Tinker.swift */; };
 		0030C990F8B560D80EF61471 /* SpaceUndo/RenameUndoCommands.swift in Sources */ = {isa = PBXBuildFile; fileRef = DBE1CAEF53BA90CD72110713 /* SpaceUndo/RenameUndoCommands.swift */; };
 		032F940519944127A19A4AD6 /* ShortcutsStatusSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 02871C6C7E9D44C08F43D639 /* ShortcutsStatusSection.swift */; };
 		04FE4637EFE3A1396687DD63 /* AISettingsConnectorViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = D8FCAEAE328C802016D87943 /* AISettingsConnectorViewModel.swift */; };
@@ -684,7 +685,9 @@
 		D1F600042FD6000000000004 /* DiffableOutlineDiffPlanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1F600032FD6000000000003 /* DiffableOutlineDiffPlanner.swift */; };
 		D1F600062FD6000000000006 /* DiffableOutlineView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1F600052FD6000000000005 /* DiffableOutlineView.swift */; };
 		D1F600082FD6000000000008 /* SidebarDiffableSnapshotBuilder.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1F600072FD6000000000007 /* SidebarDiffableSnapshotBuilder.swift */; };
+		D4F6F36A1D410FCD0B0A44B8 /* TinkerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB3951AF6C583C33255C106E /* TinkerView.swift */; };
 		D5934BF56D9F4D0B9D519531 /* TabArchiveCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5F079C16F5D744679780B84B /* TabArchiveCoordinator.swift */; };
+		D64D6B715497CFA104B93CAD /* TinkerPanelPresenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 531F03AFD4E15308D22B879E /* TinkerPanelPresenter.swift */; };
 		D71F7A8D06CE242C67BB63C7 /* ChromiumHistoryProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = E54BD3386EAC50FB8184663B /* ChromiumHistoryProvider.swift */; };
 		D9576F3DD269A40D56202F9B /* BrowserState+AIChatPanelRecord.swift in Sources */ = {isa = PBXBuildFile; fileRef = 302B57687539046049CE6E3D /* BrowserState+AIChatPanelRecord.swift */; };
 		D996649CAC474B1EB5FBF515 /* CrashFeedbackCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 68A1E1BFA1F745FFB849186B /* CrashFeedbackCoordinator.swift */; };
@@ -699,6 +702,7 @@
 		DEBE00000000000000000006 /* DeveloperSettingHostingViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = DEBE00000000000000000003 /* DeveloperSettingHostingViewController.swift */; };
 		DEBE00000000000000000007 /* DeveloperSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DEBE00000000000000000004 /* DeveloperSettingsView.swift */; };
 		DF045385175149B59BBFFA40 /* TabDataModelSchemaV15.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0C2A2FD59AD3451284F4E7B6 /* TabDataModelSchemaV15.swift */; };
+		E680A0492AFB617C2CD67D52 /* TinkerControls.swift in Sources */ = {isa = PBXBuildFile; fileRef = 87DB17AF6D78CC7E9F7924ED /* TinkerControls.swift */; };
 		EA9211000000000000000001 /* LibrarySidebarController.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA9211000000000000000002 /* LibrarySidebarController.swift */; };
 		EA92110000000000000000A1 /* LibrarySlide.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA92110000000000000000A2 /* LibrarySlide.swift */; };
 		EA92110000000000000000B1 /* LibraryOverlayController.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA92110000000000000000B2 /* LibraryOverlayController.swift */; };
@@ -1116,6 +1120,7 @@
 		4D454D4F5259000000000005 /* MemoryUsageMonitor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MemoryUsageMonitor.swift; sourceTree = "<group>"; };
 		4D454D4F5259000000000007 /* ProcessMemorySampler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProcessMemorySampler.swift; sourceTree = "<group>"; };
 		500D8A44ACCDE44A010C744F /* DevicesSettingHostingViewController.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DevicesSettingHostingViewController.swift; sourceTree = "<group>"; };
+		531F03AFD4E15308D22B879E /* TinkerPanelPresenter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TinkerPanelPresenter.swift; sourceTree = "<group>"; };
 		53754353FEB221A68FF1354B /* MockHistoryProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MockHistoryProvider.swift; sourceTree = "<group>"; };
 		54A100112FE0000000000011 /* TimeMachineModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TimeMachineModels.swift; sourceTree = "<group>"; };
 		54A100122FE0000000000012 /* TimeMachinePaths.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TimeMachinePaths.swift; sourceTree = "<group>"; };
@@ -1225,6 +1230,7 @@
 		6A4750023B12345600000401 /* BrowserMigrationSpaceIconResolver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowserMigrationSpaceIconResolver.swift; sourceTree = "<group>"; };
 		6A4750023B12345600000501 /* ZenDataParser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ZenDataParser.swift; sourceTree = "<group>"; };
 		6A4750023B12345600000601 /* FaviconBackfill.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FaviconBackfill.swift; sourceTree = "<group>"; };
+		6A846A264EF4261EEC9F04C8 /* Tinker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Tinker.swift; sourceTree = "<group>"; };
 		6B568F1D10AE6DD4026219CF /* AdvancedSettingHostingViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AdvancedSettingHostingViewController.swift; sourceTree = "<group>"; };
 		747241560000000000000011 /* TravelBackScene.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TravelBackScene.swift; sourceTree = "<group>"; };
 		747241560000000000000012 /* BrowserState+TravelBack.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "BrowserState+TravelBack.swift"; sourceTree = "<group>"; };
@@ -1241,6 +1247,7 @@
 		7B00AAAA000000060000A6B6 /* PostHogConfig.generated.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PostHogConfig.generated.swift; sourceTree = "<group>"; };
 		7C0A10013041000100000001 /* SentinelTelemetryConsentSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SentinelTelemetryConsentSync.swift; sourceTree = "<group>"; };
 		8417101CC460A0D12720DE81 /* Cocoa.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Cocoa.framework; path = Platforms/MacOSX.platform/Developer/SDKs/MacOSX15.0.sdk/System/Library/Frameworks/Cocoa.framework; sourceTree = DEVELOPER_DIR; };
+		87DB17AF6D78CC7E9F7924ED /* TinkerControls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TinkerControls.swift; sourceTree = "<group>"; };
 		897C09EE2F6BEDA000E5CA9B /* IMChannelAPIClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IMChannelAPIClient.swift; sourceTree = "<group>"; };
 		897C09F02F6BEDA000E5CA9B /* IMChannelsSettingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IMChannelsSettingView.swift; sourceTree = "<group>"; };
 		897C09F22F6BEDA000E5CA9B /* IMChannelsViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IMChannelsViewModel.swift; sourceTree = "<group>"; };
@@ -1369,6 +1376,7 @@
 		AB1000000000000000000FB2 /* TabMultiSelectionMenu.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TabMultiSelectionMenu.swift; sourceTree = "<group>"; };
 		AB1000000000000000000FC2 /* TabDragCountBadge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TabDragCountBadge.swift; sourceTree = "<group>"; };
 		AB19A773EB934281B222AB02 /* SystemShortcutBindings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SystemShortcutBindings.swift; sourceTree = "<group>"; };
+		AB3951AF6C583C33255C106E /* TinkerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TinkerView.swift; sourceTree = "<group>"; };
 		AB447A0759126AC194418552 /* SpaceUndo/ReplaceSavedPageUndoCommand.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpaceUndo/ReplaceSavedPageUndoCommand.swift; sourceTree = "<group>"; };
 		AB7090700000000000000001 /* SiteMemorySettingsStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SiteMemorySettingsStore.swift; sourceTree = "<group>"; };
 		AB7090700000000000000002 /* SiteMemoryService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SiteMemoryService.swift; sourceTree = "<group>"; };
@@ -2600,6 +2608,17 @@
 			path = AgentCDP;
 			sourceTree = "<group>";
 		};
+		AD76FDF0AFA1D8CED177B445 /* Tinker */ = {
+			isa = PBXGroup;
+			children = (
+				6A846A264EF4261EEC9F04C8 /* Tinker.swift */,
+				87DB17AF6D78CC7E9F7924ED /* TinkerControls.swift */,
+				531F03AFD4E15308D22B879E /* TinkerPanelPresenter.swift */,
+				AB3951AF6C583C33255C106E /* TinkerView.swift */,
+			);
+			path = Tinker;
+			sourceTree = "<group>";
+		};
 		AE5ACE000000000000000021 /* AgentSpace */ = {
 			isa = PBXGroup;
 			children = (
@@ -2761,6 +2780,7 @@
 		B0F370CC2E432646000B51F9 /* UserInterface */ = {
 			isa = PBXGroup;
 			children = (
+				AD76FDF0AFA1D8CED177B445 /* Tinker */,
 				3751E245305D1857004D82C7 /* Library */,
 				8EB020203020000000000020 /* AccountDataExport */,
 				8EB01BE03010BCED0043E59D /* AccountDeletion */,
@@ -4453,6 +4473,10 @@
 				37C1B4F72EE6CE8A00DD4496 /* GeneralSettingHostingViewController.swift in Sources */,
 				37C1B4F82EE6CE8A00DD4496 /* GeneralSettingViewController.swift in Sources */,
 				8EE5BEEC2F14FF9800698D7D /* TabCloseButton.swift in Sources */,
+				001EA87E7C4988A0FFB21052 /* Tinker.swift in Sources */,
+				E680A0492AFB617C2CD67D52 /* TinkerControls.swift in Sources */,
+				D64D6B715497CFA104B93CAD /* TinkerPanelPresenter.swift in Sources */,
+				D4F6F36A1D410FCD0B0A44B8 /* TinkerView.swift in Sources */,
 				881CAE5213BC976ACACCC2BD /* AdvancedSettingsView.swift in Sources */,
 				43C532DAE84A4F0EAACC5F85 /* AdvancedSettingViewController.swift in Sources */,
 				49ECA05E0E0E374C6D2CA9C2 /* AdvancedSettingHostingViewController.swift in Sources */,

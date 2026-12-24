@@ -46,7 +46,7 @@ final class ExtensionSidePanelView: NSView {
         // corners, 1pt themed border, themed background.
         wantsLayer = true
         layer?.cornerCurve = .continuous
-        layer?.cornerRadius = LiquidGlassCompatible.webContentInnerComponentsCornerRadius
+        layer?.cornerRadius = WebContentLayout(browserState: nil).innerCornerRadius
         layer?.masksToBounds = true
         layer?.borderWidth = 1
         phiLayer?.setBorderColor(.border)

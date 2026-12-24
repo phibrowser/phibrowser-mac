@@ -655,7 +655,7 @@ final class ShellWindowCoordinator: NSObject, NSWindowDelegate {
             return
         }
         let textSize = InterfaceTextSize.current
-        guard trafficLightLayout != layout
+        guard !layout.placesTrafficLights(like: trafficLightLayout)
                 || trafficLightTextSize != textSize
                 || trafficLightPositioner == nil else { return }
         trafficLightPositioner?.stop(restoringPlacement: true)

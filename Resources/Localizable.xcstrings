@@ -78863,6 +78863,42 @@
         }
       }
     },
+    "settings.advanced.tinker.description" : {
+      "comment" : "Advanced settings - Description of what the Tinker panel adjusts",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Adjust margins, corners, text sizes, pinned tabs, and header buttons."
+          }
+        }
+      }
+    },
+    "settings.advanced.tinker.openButton" : {
+      "comment" : "Advanced settings - Button that opens the Tinker panel",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Open"
+          }
+        }
+      }
+    },
+    "settings.advanced.tinker.title" : {
+      "comment" : "Advanced settings - Row title for the Tinker panel; the name of the feature that adjusts small interface details",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Tinker"
+          }
+        }
+      }
+    },
     "settings.advanced.unloadedTabIcons.description" : {
       "comment" : "Advanced settings - Explains the dashed outline on icons of tabs whose pages are unloaded from memory",
       "localizations" : {
@@ -90391,6 +90427,30 @@
         }
       }
     },
+    "settings.general.appearance.edgeToEdgeWebContent.overriddenByMargin" : {
+      "comment" : "General settings - Tooltip of the warning mark on Edge-to-edge content: the Page margin slider in the Tinker panel decides instead",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Overridden by “Page margin” in Tinker"
+          }
+        }
+      }
+    },
+    "settings.general.appearance.edgeToEdgeWebContent.overriddenInFullScreen" : {
+      "comment" : "General settings - Tooltip of the warning mark on Edge-to-edge content: a switch in the Tinker panel turns it on in full screen only",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Overridden in full screen by “No margin in full screen” in Tinker"
+          }
+        }
+      }
+    },
     "settings.general.appearance.sectionTitle" : {
       "comment" : "General settings - Appearance section title",
       "extractionState" : "extracted_with_value",
@@ -90687,6 +90747,18 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "特大"
+          }
+        }
+      }
+    },
+    "settings.general.appearance.textSize.overridden" : {
+      "comment" : "General settings - Tooltip of the warning mark on Text size: some parts of the browser use their own size set in the Tinker panel; %@ is a comma-separated list of them, such as Sidebar, Omnibox",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Overridden in Tinker for: %@"
           }
         }
       }
@@ -154565,6 +154637,414 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "沒有可用的備份"
+          }
+        }
+      }
+    },
+    "tinker.footer.note" : {
+      "comment" : "Tinker panel - Note at the bottom: values set in the panel win over the matching settings, and not every combination is designed to look good",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "These override Settings. Some combinations may not look their best."
+          }
+        }
+      }
+    },
+    "tinker.footer.resetAllButton" : {
+      "comment" : "Tinker panel - Button that returns every adjustment in the panel to its default",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Reset All"
+          }
+        }
+      }
+    },
+    "tinker.header.back" : {
+      "comment" : "Tinker panel - Name of the page header's Back button",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Back"
+          }
+        }
+      }
+    },
+    "tinker.header.chat" : {
+      "comment" : "Tinker panel - Name of the page header's AI Chat button",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Chat"
+          }
+        }
+      }
+    },
+    "tinker.header.collapsedSidebarCaption" : {
+      "comment" : "Tinker panel - Caption naming the header button under the pointer when that button is in the header only while the sidebar is collapsed; %@ is the button's name, such as Downloads",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%@ (only while the sidebar is collapsed)"
+          }
+        }
+      }
+    },
+    "tinker.header.copyURL" : {
+      "comment" : "Tinker panel - Name of the Copy URL button in the page header's address bar",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Copy URL"
+          }
+        }
+      }
+    },
+    "tinker.header.downloads" : {
+      "comment" : "Tinker panel - Name of the page header's Downloads button",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Downloads"
+          }
+        }
+      }
+    },
+    "tinker.header.extensions" : {
+      "comment" : "Tinker panel - Name of the extension buttons in the page header",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Extensions"
+          }
+        }
+      }
+    },
+    "tinker.header.feedback" : {
+      "comment" : "Tinker panel - Name of the page header's Feedback button",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Feedback"
+          }
+        }
+      }
+    },
+    "tinker.header.forward" : {
+      "comment" : "Tinker panel - Name of the page header's Forward button",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Forward"
+          }
+        }
+      }
+    },
+    "tinker.header.hint" : {
+      "comment" : "Tinker panel - Hint under the miniature of the page header, whose buttons can be clicked to hide or show them",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Click a button to hide it or bring it back."
+          }
+        }
+      }
+    },
+    "tinker.header.memory" : {
+      "comment" : "Tinker panel - Name of the page header's Browser Memory button",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Browser Memory"
+          }
+        }
+      }
+    },
+    "tinker.header.otherLayoutHint" : {
+      "comment" : "Tinker panel - Hint under the miniature of the page header while another layout is in use, where the changes have no effect",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "You’ll see these changes in the Balanced layout."
+          }
+        }
+      }
+    },
+    "tinker.header.readerView" : {
+      "comment" : "Tinker panel - Name of the Reader View button in the page header's address bar",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Reader View"
+          }
+        }
+      }
+    },
+    "tinker.header.refresh" : {
+      "comment" : "Tinker panel - Name of the page header's Refresh button",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Refresh"
+          }
+        }
+      }
+    },
+    "tinker.header.sectionTitle" : {
+      "comment" : "Tinker panel - Title of the section that chooses which buttons the page header shows in the Balanced layout",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Header buttons in the Balanced layout"
+          }
+        }
+      }
+    },
+    "tinker.header.siteMemories" : {
+      "comment" : "Tinker panel - Name of the Manage Site Memories button in the page header's address bar",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Site Memories"
+          }
+        }
+      }
+    },
+    "tinker.page.cornerRadius" : {
+      "comment" : "Tinker panel - Slider for how round the corners of the web page area are, in points",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Corner radius"
+          }
+        }
+      }
+    },
+    "tinker.page.fullScreenWithoutMargin" : {
+      "comment" : "Tinker panel - Switch that removes the space around the web page area only in full screen; also named in Settings when it overrides Edge-to-edge content",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "No margin in full screen"
+          }
+        }
+      }
+    },
+    "tinker.page.margin" : {
+      "comment" : "Tinker panel - Slider for the space around the web page area, in points; also named in Settings when it overrides Edge-to-edge content",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Page margin"
+          }
+        }
+      }
+    },
+    "tinker.page.sectionTitle" : {
+      "comment" : "Tinker panel - Title of the section that adjusts the margin and corners of the web page area",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Page"
+          }
+        }
+      }
+    },
+    "tinker.pinnedTabs.columns" : {
+      "comment" : "Tinker panel - Menu for how many pinned tabs sit in one row of the sidebar grid",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Columns"
+          }
+        }
+      }
+    },
+    "tinker.pinnedTabs.columns.automatic" : {
+      "comment" : "Tinker panel - Pinned tab columns option that fits the count to the sidebar width",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Automatic"
+          }
+        }
+      }
+    },
+    "tinker.pinnedTabs.compact" : {
+      "comment" : "Tinker panel - Switch that makes pinned tabs in the sidebar grid smaller and sets them closer together",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Compact size"
+          }
+        }
+      }
+    },
+    "tinker.pinnedTabs.sectionTitle" : {
+      "comment" : "Tinker panel - Title of the section that adjusts the grid of pinned tabs in the sidebar",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Pinned tabs in the sidebar"
+          }
+        }
+      }
+    },
+    "tinker.pointValue" : {
+      "comment" : "Tinker panel - A size in points beside its slider; %lld is a whole number",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%lld pt"
+          }
+        }
+      }
+    },
+    "tinker.resetButton" : {
+      "comment" : "Tinker panel - Tooltip and accessibility label of the small button that returns one adjustment to its default",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Reset"
+          }
+        }
+      }
+    },
+    "tinker.sidebar.comfortableNote" : {
+      "comment" : "Tinker panel - Tooltip of the dimmed adjustments that only affect the sidebar while the Comfortable layout, which has no sidebar, is in use",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "The Comfortable layout has no sidebar."
+          }
+        }
+      }
+    },
+    "tinker.textSize.addressBar" : {
+      "comment" : "Tinker panel - Slider for the text size of the address bar above the web page, in points; also named in Settings when it overrides Text size",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Address bar"
+          }
+        }
+      }
+    },
+    "tinker.textSize.addressBar.performanceNote" : {
+      "comment" : "Tinker panel - Tooltip of the dimmed Address bar text size slider while the Performance layout is in use",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "For the Balanced and Comfortable layouts. In Performance, the address bar follows the sidebar text size."
+          }
+        }
+      }
+    },
+    "tinker.textSize.omnibox" : {
+      "comment" : "Tinker panel - Slider for the text size of the Omnibox, in points; also named in Settings when it overrides Text size",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Omnibox"
+          }
+        }
+      }
+    },
+    "tinker.textSize.sectionTitle" : {
+      "comment" : "Tinker panel - Title of the section that sets text sizes for single parts of the browser",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Text size"
+          }
+        }
+      }
+    },
+    "tinker.textSize.sidebar" : {
+      "comment" : "Tinker panel - Slider for the text size of the sidebar, in points; also named in Settings when it overrides Text size",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Sidebar"
+          }
+        }
+      }
+    },
+    "tinker.title" : {
+      "comment" : "Tinker panel - Window title; the name of the feature that adjusts small interface details",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Tinker"
           }
         }
       }

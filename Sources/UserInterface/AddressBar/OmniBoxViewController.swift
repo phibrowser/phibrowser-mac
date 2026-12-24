@@ -55,7 +55,7 @@ class OmniBoxViewController: NSViewController {
     @Published var contentSize: NSSize = NSSize(width: boxWidth, height: OmniBoxViewController.inputHeight)
     static let boxWidth = 680.0
     static var inputHeight: CGFloat {
-        InterfaceTextSize.current.rowHeight(InterfaceTextSize.Base.Height.omniboxInput)
+        InterfaceTextSize.omnibox.rowHeight(InterfaceTextSize.Base.Height.omniboxInput)
     }
     static let maxVisibleSuggestions = 5
     static var maxSuggestionHeight: CGFloat {
@@ -237,7 +237,7 @@ class OmniBoxViewController: NSViewController {
     /// The default size keeps glyphs and favicons at their natural size;
     /// larger text sizes scale the icon up with the text.
     private func applyIconScaling() {
-        iconImageView.imageScaling = InterfaceTextSize.current == .standard
+        iconImageView.imageScaling = InterfaceTextSize.omnibox == .standard
             ? .scaleProportionallyDown : .scaleProportionallyUpOrDown
         iconImageView.snp.updateConstraints { make in
             make.width.height.equalTo(Self.iconSize)
@@ -245,18 +245,18 @@ class OmniBoxViewController: NSViewController {
     }
 
     private func applyTextSizeFonts() {
-        let size = InterfaceTextSize.current
+        let size = InterfaceTextSize.omnibox
         searchEngineLabel.font = size.font(InterfaceTextSize.Base.Font.title, weight: .semibold)
         keywordHintLabel.font = size.font(InterfaceTextSize.Base.Font.caption)
         searchEngineBadge.layer?.cornerRadius = Self.searchEngineBadgeHeight / 2
     }
 
     private static var iconSize: CGFloat {
-        InterfaceTextSize.current.faviconSize(InterfaceTextSize.Base.Icon.favicon)
+        InterfaceTextSize.omnibox.faviconSize(InterfaceTextSize.Base.Icon.favicon)
     }
 
     private static var searchEngineBadgeHeight: CGFloat {
-        InterfaceTextSize.current.rowHeight(InterfaceTextSize.Base.Height.omniboxSearchEngineBadge)
+        InterfaceTextSize.omnibox.rowHeight(InterfaceTextSize.Base.Height.omniboxSearchEngineBadge)
     }
 
     private func interfaceTextSizeDidChange() {

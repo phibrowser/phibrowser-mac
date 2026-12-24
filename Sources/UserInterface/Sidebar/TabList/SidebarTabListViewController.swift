@@ -4280,7 +4280,7 @@ extension SidebarTabListViewController: NSOutlineViewDelegate {
     func outlineView(_ outlineView: NSOutlineView, heightOfRowByItem item: Any) -> CGFloat {
         guard let sidebarItem = item as? SidebarItem else { return 32.0 }
         
-        let rowHeight = InterfaceTextSize.current.rowHeight(InterfaceTextSize.Base.Height.sidebarRow)
+        let rowHeight = InterfaceTextSize.sidebar.rowHeight(InterfaceTextSize.Base.Height.sidebarRow)
         switch sidebarItem.itemType {
         case .separator:
             return 28.0
@@ -5786,7 +5786,7 @@ extension SidebarTabListViewController: TabGroupCellViewDelegate {
 
     /// A tab-row shaped drag image: the pane has no row in the list yet.
     private static func paneTabDragImage(for tab: Tab) -> NSImage {
-        let textSize = InterfaceTextSize.current
+        let textSize = InterfaceTextSize.sidebar
         let size = NSSize(width: 220, height: textSize.rowHeight(InterfaceTextSize.Base.Height.sidebarRow))
         let font = textSize.font(InterfaceTextSize.Base.Font.title)
         let favicon = (tab.liveFaviconData ?? tab.cachedFaviconData).flatMap { NSImage(data: $0) }

@@ -107,7 +107,7 @@ final class TabItemView: NSView {
     private let faviconSlot = TabFaviconSlot()
 
     private let backgroundLayer = TabBackgroundLayer()
-    private let titleEditor = InlineTitleEditor()
+    private let titleEditor = InlineTitleEditor(textSize: { .current })
     private var isEditingTitle = false
     /// The split this merged cell stands for, and the name it shows while it
     /// shows as one tab.
@@ -116,7 +116,7 @@ final class TabItemView: NSView {
         didSet { setAccessibilityLabel(splitTitle ?? pageAccessibilityTitle) }
     }
     private var pageAccessibilityTitle: String?
-    private let paneCountBadge = SplitPaneCountBadge()
+    private let paneCountBadge = SplitPaneCountBadge(textSize: { .current })
     private let splitNameLabel = TrailingFadeTextField()
     
     // Unified Data Layer
@@ -819,7 +819,7 @@ final class TabItemView: NSView {
                 view.isHidden = true
             }
         }
-        let badgeSize = SplitPaneCountBadge.size
+        let badgeSize = paneCountBadge.size
         paneCountBadge.count = paneCount
         guard mode == .normal else {
             // The name field takes the whole compact cell.

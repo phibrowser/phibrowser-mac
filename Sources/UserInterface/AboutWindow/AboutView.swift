@@ -14,6 +14,7 @@ struct AboutView: View {
     /// Set once this window rolls the copyright year over.
     @State private var yearBeforeRoll: Int?
     @State private var yearRoll = 0.0
+    @State private var showsEnlargedCopyright = false
     @State private var emphasizesYear = false
     @State private var bursts: [ConfettiBurst] = []
     @State private var shotCount = 0
@@ -204,15 +205,22 @@ struct AboutView: View {
                 }
 
                 VStack(spacing: 8) {
-                    // The hidden copy keeps the layout still while the visible line grows.
+                    // Animating the font size would snap glyphs to whole pixels on every frame,
+                    // so the line is drawn once at its largest size and scaled down. Both copies
+                    // share a baseline, which the zero-height frame makes the center of the scaling.
                     copyrightNotice
+                        .font(.system(size: Self.detailFontSize))
                         .fixedSize()
-                        .modifier(AboutCopyrightFont(size: Self.detailFontSize))
-                        .hidden()
-                        .overlay {
-                            copyrightNotice
-                                .fixedSize()
-                                .modifier(AboutCopyrightFont(size: emphasizesYear ? emphasizedCopyrightFontSize : Self.detailFontSize))
+                        .opacity(showsEnlargedCopyright ? 0 : 1)
+                        .overlay(alignment: .centerFirstTextBaseline) {
+                            if yearBeforeRoll != nil {
+                                copyrightNotice
+                                    .font(enlargedCopyrightFont)
+                                    .fixedSize()
+                                    .frame(height: 0, alignment: .centerFirstTextBaseline)
+                                    .scaleEffect(emphasizesYear ? 1 : 1 / copyrightEmphasis)
+                                    .opacity(showsEnlargedCopyright ? 1 : 0)
+                            }
                         }
                         .foregroundColor(Color(NSColor.labelColor))
                         .padding(.top, 5)
@@ -252,10 +260,19 @@ struct AboutView: View {
     }
 
     /// Longer translations grow less, to stay inside the window.
-    private var emphasizedCopyrightFontSize: CGFloat {
+    private var copyrightEmphasis: CGFloat {
         let font = NSFont.systemFont(ofSize: Self.detailFontSize)
         let width = (copyrightText as NSString).size(withAttributes: [.font: font]).width
-        return Self.detailFontSize * min(1.3, (Self.contentSize.width - 12) / max(width, 1))
+        return min(1.3, (Self.contentSize.width - 12) / max(width, 1))
+    }
+
+    /// Keeps the small size's letter spacing, so the scaled-down line matches the resting one.
+    private var enlargedCopyrightFont: Font {
+        let size = Self.detailFontSize * copyrightEmphasis
+        let font = NSFont.systemFont(ofSize: size)
+        let opticalSize = NSFontDescriptor.AttributeName(rawValue: kCTFontOpticalSizeAttribute as String)
+        let descriptor = font.fontDescriptor.addingAttributes([opticalSize: Self.detailFontSize])
+        return Font(NSFont(descriptor: descriptor, size: size) ?? font)
     }
 
     @ViewBuilder private var copyrightNotice: some View {
@@ -275,12 +292,15 @@ struct AboutView: View {
 
         yearBeforeRoll = currentYear - 1
         Task {
-            try? await Task.sleep(for: .seconds(0.8))
+            try? await Task.sleep(for: .seconds(0.7))
             lastCelebratedYear = currentYear
             guard !reduceMotion else {
                 yearRoll = 1
                 return
             }
+            // Swapped in ahead of the animation, so drawing it doesn't delay the first frame.
+            showsEnlargedCopyright = true
+            try? await Task.sleep(for: .seconds(0.1))
             // The line is small, so it grows and rolls before the confetti draws the eye away.
             withAnimation(.spring(duration: 0.4)) { emphasizesYear = true }
             try? await Task.sleep(for: .seconds(0.5))
@@ -288,7 +308,11 @@ struct AboutView: View {
             try? await Task.sleep(for: .seconds(1))
             fireConfetti(power: 1, aim: 0)
             try? await Task.sleep(for: .seconds(1))
-            withAnimation(.spring(duration: 0.5)) { emphasizesYear = false }
+            withAnimation(.spring(duration: 0.5), completionCriteria: .removed) {
+                emphasizesYear = false
+            } completion: {
+                showsEnlargedCopyright = false
+            }
         }
     }
 
@@ -310,20 +334,6 @@ struct AboutView: View {
 
     private var selectedMapping: AboutConchMapping {
         colorScheme == .dark ? .dark : .light
-    }
-}
-
-/// Animates the point size itself: `scaleEffect` would stretch text drawn at the small size and blur it.
-private struct AboutCopyrightFont: ViewModifier, Animatable {
-    var size: CGFloat
-
-    var animatableData: CGFloat {
-        get { size }
-        set { size = newValue }
-    }
-
-    func body(content: Content) -> some View {
-        content.font(.system(size: size))
     }
 }
 

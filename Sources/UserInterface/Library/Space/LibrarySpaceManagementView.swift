@@ -90,6 +90,8 @@ final class LibrarySpaceManagementController: NSViewController,
     private static var draggingSource: LibrarySpaceManagementController?
     private var subscriptions = Set<AnyCancellable>()
     private var displayedPins: [LibrarySpaceContents.Item] = []
+    /// The live state the pin cells were last configured with.
+    private var configuredLiveState: ObjectIdentifier?
     private var snapshot: DiffableOutlineSnapshot<AnyHashable>?
     private var roots: [Bookmark] { contents.bookmarkManager.rootFolder.children }
     private var expandedIDs = Set<String>()
@@ -218,7 +220,8 @@ final class LibrarySpaceManagementController: NSViewController,
 
     override func viewDidAppear() {
         super.viewDidAppear()
-        pins.reloadData()
+        // Cells laid out before the view had a window could not find the Space's live tabs.
+        if liveState.map(ObjectIdentifier.init) != configuredLiveState { pins.reloadData() }
         for row in 0..<outline.numberOfRows {
             guard let cell = outline.view(atColumn: 0, row: row, makeIfNecessary: false) as? BookmarkCellView else { continue }
             cell.browserState = liveState
@@ -273,6 +276,8 @@ final class LibrarySpaceManagementController: NSViewController,
     }
     func collectionView(_ collectionView: NSCollectionView, itemForRepresentedObjectAt indexPath: IndexPath) -> NSCollectionViewItem {
         let item = displayedPins[indexPath.item]
+        let liveState = self.liveState
+        configuredLiveState = liveState.map(ObjectIdentifier.init)
         if let right = item.secondaryPin {
             let left = liveState?.pinnedTabs.first { $0.guidInLocalDB == item.id } ?? item.pin
             let right = liveState?.pinnedTabs.first { $0.guidInLocalDB == item.secondaryID } ?? right

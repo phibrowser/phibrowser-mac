@@ -57,10 +57,11 @@ class PinnedSplitItem: NSCollectionViewItem, NSMenuDelegate {
     private var activeSlots: ArraySlice<PaneSlot> { slots.prefix(panes.count) }
     private var panes: [Tab] = []
     private var backgroundView: PinnedTabCardBackgroundView!
-    private var openIndicatorHost: TabDecorativeHostingView!
-    private var statusBadgeHost: TabDecorativeHostingView!
+    // Created when first shown, as in `PinnedTabItem`.
+    private var openIndicatorHost: TabDecorativeHostingView?
+    private var statusBadgeHost: TabDecorativeHostingView?
     /// One dot for every pane's capture state, in the cell's bottom-trailing corner.
-    private var captureBadgeHost: TabRecordingIconHostingView!
+    private var captureBadgeHost: TabRecordingIconHostingView?
     private var cancellables = Set<AnyCancellable>()
     private let splitTabPreviewRegistration = SplitTabPreviewRegistration()
     private var showsSplitTabPreview = false
@@ -99,9 +100,9 @@ class PinnedSplitItem: NSCollectionViewItem, NSMenuDelegate {
         }
         panes = []
         applyPaneLayout(separatesDashedOutlines: false)
-        openIndicatorHost.isHidden = true
-        openIndicatorHost.alphaValue = 1
-        captureBadgeHost.isHidden = true
+        openIndicatorHost?.isHidden = true
+        openIndicatorHost?.alphaValue = 1
+        captureBadgeHost?.isHidden = true
         splitTabPreviewRegistration.invalidate()
     }
 
@@ -152,10 +153,6 @@ class PinnedSplitItem: NSCollectionViewItem, NSMenuDelegate {
             return slot
         }
 
-        openIndicatorHost = TabDecorativeHostingView(rootView: TabOpenIndicatorView())
-        openIndicatorHost.isHidden = true
-        backgroundView.addSubview(openIndicatorHost)
-
         backgroundView.snp.makeConstraints { make in
             make.edges.equalToSuperview()
         }
@@ -168,7 +165,14 @@ class PinnedSplitItem: NSCollectionViewItem, NSMenuDelegate {
             }
         }
 
-        openIndicatorHost.snp.makeConstraints { make in
+        view.menu = contextMenu
+    }
+
+    private func installOpenIndicatorIfNeeded() {
+        guard openIndicatorHost == nil else { return }
+        let host = TabDecorativeHostingView(rootView: TabOpenIndicatorView())
+        backgroundView.addSubview(host)
+        host.snp.makeConstraints { make in
             make.centerX.equalToSuperview()
             make.top.equalTo(slots[0].iconView.snp.bottom)
                 .offset(TabOpenIndicatorMetrics.pinnedSpacing)
@@ -177,23 +181,19 @@ class PinnedSplitItem: NSCollectionViewItem, NSMenuDelegate {
                 height: TabOpenIndicatorMetrics.diameter
             ))
         }
+        openIndicatorHost = host
+    }
 
-        captureBadgeHost = .combiningCaptureState { [weak self] in
-            self?.panes ?? []
-        }
-        backgroundView.addSubview(captureBadgeHost)
-        captureBadgeHost.snp.makeConstraints { make in
-            make.trailing.bottom.equalTo(backgroundView).inset(TabCaptureBadgeMetrics.pinnedSplitCornerInset)
-            make.size.equalTo(TabCaptureBadgeMetrics.recordingDotSize)
-        }
-
-        statusBadgeHost = TabDecorativeHostingView(
+    private func installStatusBadgeIfNeeded() {
+        guard statusBadgeHost == nil,
+              slots.contains(where: { $0.statusModel.cornerBadgeStatus != nil }) else { return }
+        let host = TabDecorativeHostingView(
             rootView: MergedTabCornerBadgeView(
                 models: slots.map(\.statusModel)
             )
         )
-        view.addSubview(statusBadgeHost)
-        statusBadgeHost.snp.makeConstraints { make in
+        view.addSubview(host)
+        host.snp.makeConstraints { make in
             make.top.trailing.equalTo(backgroundView)
                 .inset(-TabCornerBadgeMetrics.overhang)
             make.size.equalTo(CGSize(
@@ -201,8 +201,22 @@ class PinnedSplitItem: NSCollectionViewItem, NSMenuDelegate {
                 height: TabCornerBadgeMetrics.visualSize
             ))
         }
+        statusBadgeHost = host
+    }
 
-        view.menu = contextMenu
+    private func updateCaptureBadge(isCapturing: Bool) {
+        if captureBadgeHost == nil, isCapturing {
+            let host = TabRecordingIconHostingView.combiningCaptureState { [weak self] in
+                self?.panes ?? []
+            }
+            backgroundView.addSubview(host)
+            host.snp.makeConstraints { make in
+                make.trailing.bottom.equalTo(backgroundView).inset(TabCaptureBadgeMetrics.pinnedSplitCornerInset)
+                make.size.equalTo(TabCaptureBadgeMetrics.recordingDotSize)
+            }
+            captureBadgeHost = host
+        }
+        captureBadgeHost?.showCaptureState(isCapturing)
     }
 
     func configure(
@@ -222,7 +236,14 @@ class PinnedSplitItem: NSCollectionViewItem, NSMenuDelegate {
             }
         }
         applyPaneLayout(separatesDashedOutlines: everyFaviconShowsDashedOutline)
-        captureBadgeHost.bindCaptureState(of: shownPanes, into: &cancellables)
+        installStatusBadgeIfNeeded()
+        Publishers.MergeMany(slots.map(\.statusModel.objectWillChange))
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] in self?.installStatusBadgeIfNeeded() }
+            .store(in: &cancellables)
+        TabRecordingIconHostingView.captureStatePublisher(of: shownPanes)
+            .sink { [weak self] in self?.updateCaptureBadge(isCapturing: $0) }
+            .store(in: &cancellables)
 
         Publishers.MergeMany(shownPanes.map(\.$hasWebContent))
             .receive(on: DispatchQueue.main)
@@ -320,6 +341,12 @@ class PinnedSplitItem: NSCollectionViewItem, NSMenuDelegate {
     private func installOutline(in slot: PaneSlot, faviconSize: CGFloat) {
         guard slot.outlineFaviconSize != faviconSize else { return }
         slot.outlineHost?.removeFromSuperview()
+        slot.outlineHost = nil
+        slot.outlineFaviconSize = nil
+        guard TabFaviconPresentation.showsDashedOutline(
+            isDiscarded: slot.statusModel.isDiscarded,
+            isUnloaded: slot.statusModel.isUnloaded
+        ) else { return }
         let host = TabDecorativeHostingView(
             rootView: TabDiscardedFaviconOutline(
                 model: slot.statusModel,
@@ -352,7 +379,11 @@ class PinnedSplitItem: NSCollectionViewItem, NSMenuDelegate {
             isOpened: panes.contains(where: \.hasWebContent),
             isActive: isSelected
         )
-        openIndicatorHost.isHidden = !showsOpenIndicator
+        if showsOpenIndicator {
+            installOpenIndicatorIfNeeded()
+            updateOpenIndicatorOpacity()
+        }
+        openIndicatorHost?.isHidden = !showsOpenIndicator
     }
 
     /// Choose which pane a click should focus: the one currently active in
@@ -388,24 +419,29 @@ class PinnedSplitItem: NSCollectionViewItem, NSMenuDelegate {
             }
             .store(in: &cancellables)
 
+        // `configure` already loaded the favicon from the current values.
         tab.$liveFaviconData
+            .dropFirst()
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.refreshFavicon(for: tab) }
             .store(in: &cancellables)
 
         tab.$cachedFaviconData
+            .dropFirst()
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.refreshFavicon(for: tab) }
             .store(in: &cancellables)
 
         tab.$customIcon
             .removeDuplicates()
+            .dropFirst()
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.refreshFavicon(for: tab) }
             .store(in: &cancellables)
 
         tab.$url
             .removeDuplicates()
+            .dropFirst()
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.refreshFavicon(for: tab) }
             .store(in: &cancellables)
@@ -426,7 +462,7 @@ class PinnedSplitItem: NSCollectionViewItem, NSMenuDelegate {
     }
 
     private func updateOpenIndicatorOpacity() {
-        openIndicatorHost.alphaValue = TabFaviconPresentation.opacity(
+        openIndicatorHost?.alphaValue = TabFaviconPresentation.opacity(
             isDiscarded: panes.contains(where: \.isDiscarded),
             isUnloaded: panes.contains(where: \.isUnloaded)
         )

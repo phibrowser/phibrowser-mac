@@ -88,6 +88,7 @@ enum CommandWrapper: Int, Equatable {
     case IDC_SELECT_PREVIOUS_TAB     = 34017
     case IDC_CYCLE_TO_NEXT_TAB        = 34062
     case IDC_CYCLE_TO_PREV_TAB        = 34063
+    case IDC_TOGGLE_VERTICAL_TABS_COLLAPSE = 34061
     case IDC_SELECT_TAB_0            = 34018
     case IDC_SELECT_TAB_1            = 34019
     case IDC_SELECT_TAB_2            = 34020
@@ -159,6 +160,7 @@ enum CommandWrapper: Int, Equatable {
     case PHI_SPLIT_WITH_NEW_TAB      = 90030
     case PHI_CLEAR_ALL_TABS          = 90031
     case PHI_TOGGLE_BALANCED_LAYOUT  = 90032
+    case PHI_TOGGLE_LIBRARY          = 90033
 
     // System Preserved
     case IDS_HIDE_OTHERS_MAC         = 110
@@ -720,8 +722,8 @@ extension Shortcuts {
         .PHI_SELECT_SPACE_7: .init(characters: "8", modifiers: .control),
         .PHI_SELECT_SPACE_8: .init(characters: "9", modifiers: .control),
         .PHI_CLEAR_ALL_TABS: .init(characters: "k", modifiers: [.command, .shift]),
-        // Cmd-Shift-L is a Chromium hidden accelerator; Ctrl-Shift-L is free.
         .PHI_TOGGLE_BALANCED_LAYOUT: .init(characters: "l", modifiers: [.control, .shift]),
+        .PHI_TOGGLE_LIBRARY: .init(characters: "l", modifiers: [.command, .shift]),
         .PHI_FARRINGDON_TOGGLE: .init(characters: "g", modifiers: [.control, .shift]),
         .PHI_COPY_URL: .init(characters: "c", modifiers: [.command, .shift]),
         // Phi owns Cmd-Option-R for Reader View. The Phi Framework omits

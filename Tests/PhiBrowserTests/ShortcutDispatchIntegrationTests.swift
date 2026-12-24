@@ -163,6 +163,37 @@ final class ShortcutDispatchIntegrationTests: XCTestCase {
         }
     }
 
+    func testLibraryShortcutTogglesLibraryAndCanBeReboundOrDisabled() throws {
+        let original = ShortcutsKey(characters: "l", modifiers: [.command, .shift])
+        let replacement = ShortcutsKey(characters: "k", modifiers: .control)
+        XCTAssertEqual(Shortcuts.key(for: .PHI_TOGGLE_LIBRARY), original)
+        XCTAssertTrue(Shortcuts.configurableCommands.contains(.PHI_TOGGLE_LIBRARY))
+        try withController { controller, window in
+            let session = try XCTUnwrap(controller as? SpaceSessionWindowController)
+            for (overrides, key) in [([:], original), ([.PHI_TOGGLE_LIBRARY: .custom(replacement)], replacement)]
+                as [([CommandWrapper: ShortcutOverride], ShortcutsKey)] {
+                configure(overrides)
+                XCTAssertTrue(CommandDispatcher.handleKeyEquivalent(try event(key, in: window), window: window))
+                XCTAssertTrue(session.isLibraryVisible)
+                XCTAssertTrue(CommandDispatcher.handleKeyEquivalent(try event(key, in: window), window: window))
+                XCTAssertFalse(session.isLibraryVisible)
+            }
+            XCTAssertFalse(CommandDispatcher.handleKeyEquivalent(try event(original, in: window), window: window))
+            configure([.PHI_TOGGLE_LIBRARY: .disabled])
+            XCTAssertFalse(CommandDispatcher.handleKeyEquivalent(try event(original, in: window), window: window))
+        }
+        configure([:])
+        try withController(kiosk: true) { _, window in
+            XCTAssertFalse(CommandDispatcher.handleKeyEquivalent(try event(original, in: window), window: window))
+        }
+    }
+
+    func testLibraryShortcutHasNoDefaultConflict() throws {
+        let key = try XCTUnwrap(Shortcuts.key(for: .PHI_TOGGLE_LIBRARY))
+        let inventory = Shortcuts.bindingInventory(additionalBindings: Shortcuts.additionalBindings())
+        XCTAssertEqual(Set(inventory.occupants(of: key).map(\.commandID)), [CommandWrapper.PHI_TOGGLE_LIBRARY.rawValue])
+    }
+
     func testPageCommandsDoNotClaimSettingsOrOtherNonBrowserWindows() throws {
         let window = makeWindow()
         defer { window.close() }

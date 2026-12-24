@@ -116939,6 +116939,18 @@
         }
       }
     },
+    "settings.shortcuts.description.toggleLibrary" : {
+      "comment" : "Shortcuts settings - Description of the command that opens or closes Library, which holds media, downloads, history and Spaces",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Show or hide Library."
+          }
+        }
+      }
+    },
     "settings.shortcuts.description.undo" : {
       "comment" : "Shortcuts settings - Description of the undo command",
       "extractionState" : "manual",

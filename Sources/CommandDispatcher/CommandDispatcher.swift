@@ -29,6 +29,7 @@ struct CommandDispatcher {
         .PHI_FARRINGDON_TOGGLE,
         .PHI_CLEAR_ALL_TABS,
         .PHI_TOGGLE_BALANCED_LAYOUT,
+        .PHI_TOGGLE_LIBRARY,
         .PHI_COPY_URL,
         .PHI_TOGGLE_READER,
         .PHI_NEW_KIOSK_WINDOW,
@@ -156,6 +157,11 @@ struct CommandDispatcher {
             // from Balanced returns to Performance, never to Comfortable.
             let mode = PhiPreferences.GeneralSettings.loadLayoutMode()
             PhiPreferences.GeneralSettings.saveLayoutMode(mode == .balanced ? .performance : .balanced)
+            return true
+        case .PHI_TOGGLE_LIBRARY:
+            guard let owner = windowController as? SpaceSessionWindowController,
+                  let source = owner.window?.contentView else { return false }
+            owner.showLibrary(from: source)
             return true
         case .IDC_WINDOW_CLOSE_OTHER_TABS:
             let state = windowController.browserState

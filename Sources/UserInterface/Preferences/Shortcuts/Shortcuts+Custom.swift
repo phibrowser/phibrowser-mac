@@ -175,6 +175,7 @@ extension Shortcuts {
         .IDC_SHOW_AVATAR_MENU,
         .IDC_TOGGLE_FULLSCREEN_TOOLBAR,
         .IDC_HELP_PAGE_VIA_MENU,
+        .IDC_TOGGLE_VERTICAL_TABS_COLLAPSE,
         // Phi owns tab switching; Chromium must not revive its Ctrl-Tab aliases.
         .IDC_CYCLE_TO_NEXT_TAB,
         .IDC_CYCLE_TO_PREV_TAB,
@@ -279,6 +280,7 @@ extension Shortcuts {
                         .PHI_TOGGLE_BALANCED_LAYOUT,
                         .PHI_TOGGLE_CHATBAR,
                         .PHI_TOGGLE_READER,
+                        .PHI_TOGGLE_LIBRARY,
                         .PHI_NEW_CONVERSATION]
             case .history:
                 return [.IDC_HOME,
@@ -694,7 +696,7 @@ extension CommandWrapper {
         switch self {
         case .IDC_OPEN_FILE, .IDC_SHOW_BOOKMARK_BAR, .PHI_TOGGLE_SIDEBAR,
              .PHI_FARRINGDON_TOGGLE, .PHI_SPLIT_WITH_NEW_TAB, .PHI_CLEAR_ALL_TABS,
-             .PHI_TOGGLE_BALANCED_LAYOUT,
+             .PHI_TOGGLE_BALANCED_LAYOUT, .PHI_TOGGLE_LIBRARY,
              .IDC_TAB_SEARCH, .IDC_DUPLICATE_TAB, .IDC_WINDOW_PIN_TAB,
              .IDC_DEV_TOOLS, .IDC_DEV_TOOLS_INSPECT, .IDC_DEV_TOOLS_CONSOLE,
              .PHI_TOGGLE_CHATBAR, .PHI_NEW_CONVERSATION,
@@ -765,6 +767,7 @@ extension CommandWrapper {
         .PHI_FARRINGDON_TOGGLE: .init(title: "Organize Tabs with AI", keywords: ["organize tabs", "tidy tabs", "group tabs", "clean", "farringdon", "ai"]),
         .PHI_COPY_URL: .init(title: "Copy URL", keywords: ["copy url", "copy link", "url"]),
         .PHI_TOGGLE_READER: .init(title: "Toggle Reader View", keywords: ["reader", "reader view", "reading", "article", "distraction free"]),
+        .PHI_TOGGLE_LIBRARY: .init(title: "Library", keywords: ["library", "media", "downloads", "history", "archived", "spaces"]),
         .PHI_NEW_KIOSK_WINDOW: .init(title: "New Kiosk Window", keywords: ["new kiosk window", "kiosk", "window"]),
         .PHI_NEW_INCOGNITO_SPACE: .init(title: "New Incognito Space", keywords: ["new incognito space", "incognito", "private", "space"]),
         .PHI_SHARE_PAGE: .init(title: "Share Page", keywords: ["share", "share page", "share link", "airdrop", "send"]),

@@ -259,6 +259,9 @@ final class ShortcutNativeMenuIntegrationTests: XCTestCase {
             XCTAssertTrue(try XCTUnwrap(service.copy() as? NSMenuItem).keyEquivalent.isEmpty)
         }
         service.keyEquivalentModifierMask = .command
+        service.keyEquivalent = "L"
+        XCTAssertTrue(service.keyEquivalent.isEmpty)
+        service.keyEquivalentModifierMask = .command
         service.keyEquivalent = "M"
         XCTAssertEqual(service.keyEquivalent, "M")
     }

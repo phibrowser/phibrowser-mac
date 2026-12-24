@@ -308,7 +308,6 @@ extension AppController {
     static let uninstallPhiItemTag = 500026
     static let browserMigrationItemTag = 500038
     static let fileSaveForLaterLibraryItemTag = 500039
-    static let viewLibraryItemTag = 500040
     /// Every File menu row rendered from `PageActionRegistry`.
     static let filePageActionItemTag = 500041
     static let viewAppearanceParentItemTag = 500042
@@ -357,7 +356,7 @@ extension AppController {
         }
     }
 
-    /// Reserve Tab Search's default chord within Phi, without changing the
+    /// Reserve Tab Search's and Library's default chords within Phi, without changing the
     /// user's Services preferences or removing the service's menu action.
     func startObservingServiceShortcuts() {
         let center = NotificationCenter.default
@@ -395,8 +394,11 @@ extension AppController {
             ? (item.copy() as? NSMenuItem ?? item) : item
         let key = ShortcutsKey(characters: declared.keyEquivalent,
                                modifiers: declared.keyEquivalentModifierMask)
-        let reserved = ShortcutsKey(characters: "a", modifiers: [.command, .shift])
-        guard key.menuKeyEquivalent == reserved.menuKeyEquivalent else { return }
+        // Safari's "Search With…" service declares Command-Shift-L.
+        let isReserved = [CommandWrapper.IDC_TAB_SEARCH, .PHI_TOGGLE_LIBRARY].contains {
+            Shortcuts.DefaultShortcuts[$0]?.menuKeyEquivalent == key.menuKeyEquivalent
+        }
+        guard isReserved else { return }
         // Explicitly clear the declared key too, so detached inventory copies
         // cannot restore it. Reentrant change notifications see an empty key.
         item.keyEquivalent = ""
@@ -446,7 +448,7 @@ extension AppController {
                     item.tag == CommandWrapper.PHI_TOGGLE_CHATBAR.rawValue ||
                     item.tag == CommandWrapper.PHI_NEW_CONVERSATION.rawValue ||
                     item.tag == CommandWrapper.PHI_TOGGLE_READER.rawValue ||
-                    item.tag == AppController.viewLibraryItemTag ||
+                    item.tag == CommandWrapper.PHI_TOGGLE_LIBRARY.rawValue ||
                     item.tag == AppController.viewAppearanceParentItemTag ||
                     item.tag == AppController.viewMenuPhiSectionSeparatorTag ||
                     item.tag == CommandWrapper.IDC_SHOW_BOOKMARK_BAR.rawValue ||
@@ -477,7 +479,8 @@ extension AppController {
                 let libraryItem = NSMenuItem(title: LibraryViewModule.title,
                                              action: #selector(openLibrary(_:)),
                                              keyEquivalent: "")
-                libraryItem.tag = AppController.viewLibraryItemTag
+                libraryItem.tag = CommandWrapper.PHI_TOGGLE_LIBRARY.rawValue
+                Shortcuts.updateShortcut(for: libraryItem)
                 libraryItem.target = self
                 submenu.addItem(libraryItem)
 

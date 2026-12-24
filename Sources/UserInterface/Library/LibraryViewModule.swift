@@ -410,16 +410,11 @@ private struct LibraryContentView: View {
         }
         .themedForeground(.textPrimary)
         .tint(color(.themeColor))
-        .task(id: selection) {
-            PostHogSDK.shared.capture("library_section_viewed", properties: [
-                "section": selection.analyticsName,
-                "is_standalone_window": presentation == .standalone,
-            ])
-        }
     }
 
     private var content: some View {
-        LibrarySections(selection: selection, navigationState: navigationState, themeSource: browserState.themeContext) { section in
+        LibrarySections(selection: selection, navigationState: navigationState,
+                        isStandalone: presentation == .standalone, themeSource: browserState.themeContext) { section in
             LibrarySectionPage(section: section, navigationState: navigationState, browserState: browserState,
                                presentation: presentation, downloadsManager: downloadsManager,
                                openMedia: openMedia, openMediaPage: openMediaPage, dismiss: dismiss)
@@ -682,11 +677,13 @@ private struct LibrarySections<Page: View>: NSViewControllerRepresentable {
     /// Has SwiftUI update the controller when it changes.
     let selection: LibraryViewModule.Section
     let navigationState: LibraryViewModule.NavigationState
+    let isStandalone: Bool
     let themeSource: ThemeStateProvider
     let page: (LibraryViewModule.Section) -> Page
 
     func makeNSViewController(context: Context) -> LibrarySectionsController {
-        LibrarySectionsController(selection: { [navigationState] in navigationState.selection }) { [page, themeSource] section in
+        LibrarySectionsController(selection: { [navigationState] in navigationState.selection },
+                                  isStandalone: isStandalone) { [page, themeSource] section in
             let host = ThemedHostingController(rootView: page(section), themeSource: themeSource)
             host.sizingOptions = []
             host.safeAreaRegions = []
@@ -699,9 +696,30 @@ private struct LibrarySections<Page: View>: NSViewControllerRepresentable {
     }
 }
 
+/// One stay in a section: reported when the section comes up, and again when this is released because another
+/// section was selected or Library closed.
+private final class LibrarySectionVisit {
+    private let properties: [String: Any]
+    private let capture: LibrarySectionsController.Capture
+    private let start = ProcessInfo.processInfo.systemUptime
+
+    init(section: LibraryViewModule.Section, isStandalone: Bool, capture: @escaping LibrarySectionsController.Capture) {
+        properties = ["section": section.analyticsName, "is_standalone_window": isStandalone]
+        self.capture = capture
+        capture("library_section_viewed", properties)
+    }
+
+    deinit {
+        let duration = max(0, ProcessInfo.processInfo.systemUptime - start)
+        capture("library_section_left", properties.merging(["duration_seconds": duration]) { current, _ in current })
+    }
+}
+
 /// Builds a section when it is first selected, keeps it hidden behind the others, and tears all of them down
 /// once Library has left its window.
 final class LibrarySectionsController: NSViewController {
+    typealias Capture = (_ event: String, _ properties: [String: Any]) -> Void
+
     private final class ContainerView: NSView {
         var windowDidChange: (() -> Void)?
         override var mouseDownCanMoveWindow: Bool { false }
@@ -716,11 +734,23 @@ final class LibrarySectionsController: NSViewController {
     private(set) var pages: [LibraryViewModule.Section: NSViewController] = [:]
     /// Read when needed: it can change while Library is closed, when SwiftUI does not update the controller.
     private let selection: () -> LibraryViewModule.Section
-    private var shown: LibraryViewModule.Section?
+    private var shown: LibraryViewModule.Section? {
+        didSet {
+            visit = nil
+            visit = shown.map { LibrarySectionVisit(section: $0, isStandalone: isStandalone, capture: capture) }
+        }
+    }
+    private var visit: LibrarySectionVisit?
+    private let isStandalone: Bool
+    private let capture: Capture
 
     init(selection: @escaping () -> LibraryViewModule.Section,
+         isStandalone: Bool = false,
+         capture: @escaping Capture = { PostHogSDK.shared.capture($0, properties: $1) },
          makePage: @escaping (LibraryViewModule.Section) -> NSViewController) {
         self.selection = selection
+        self.isStandalone = isStandalone
+        self.capture = capture
         self.makePage = makePage
         super.init(nibName: nil, bundle: nil)
     }

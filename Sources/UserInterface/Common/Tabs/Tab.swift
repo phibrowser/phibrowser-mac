@@ -5,6 +5,7 @@
 
 import Foundation
 import Combine
+import PostHog
 import Security
 
 /// Tracks whether focus is in web content or the AI Chat sidebar.
@@ -443,6 +444,7 @@ class Tab: WebContentRepresentable {
     @MainActor
     func toggleAdaptiveDarkMode() {
         guard let site = adaptiveDarkMode.site else { return }
+        PostHogSDK.shared.capture("adaptive_tint_button_tapped", properties: ["enabled": !adaptiveDarkMode.isDarkened])
         if adaptiveDarkMode.isDarkened {
             adaptiveDarkMode = .turnedOff(site: site)
             AdaptiveDarkModePreference.setEnabled(false, forSite: site)

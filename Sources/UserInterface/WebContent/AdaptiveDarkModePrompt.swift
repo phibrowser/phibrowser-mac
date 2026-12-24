@@ -4,6 +4,7 @@
 // found in the LICENSE file.
 
 import AppKit
+import PostHog
 
 /// The one-time offer of Adaptive Dark Mode. The first light-only page the
 /// focused tab loads while Phi is dark asks whether to turn the feature on.
@@ -75,6 +76,7 @@ enum AdaptiveDarkModePrompt {
             ) {
                 isHandled = true
                 AdaptiveDarkModePreference.isEnabled = true
+                PostHogSDK.shared.capture("adaptive_tint_offer_accepted")
                 AppLogInfo("[AdaptiveDarkMode] First-visit offer accepted")
                 showKeepQuestion(windowId: windowId)
             },
@@ -83,6 +85,7 @@ enum AdaptiveDarkModePrompt {
                 isBordered: true
             ) {
                 isHandled = true
+                PostHogSDK.shared.capture("adaptive_tint_offer_declined")
                 AppLogInfo("[AdaptiveDarkMode] First-visit offer declined")
             },
             colorScheme: .light

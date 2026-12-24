@@ -30,7 +30,11 @@ final class LibrarySectionsControllerTests: XCTestCase {
 
     private let log = Log()
     private var selection = LibraryViewModule.Section.downloads
-    private lazy var controller = LibrarySectionsController(selection: { [unowned self] in selection }) { [log] section in
+    private var events: [(name: String, properties: [String: Any])] = []
+    private lazy var controller = LibrarySectionsController(
+        selection: { [unowned self] in selection },
+        capture: { [weak self] in self?.events.append(($0, $1)) }
+    ) { [log] section in
         log.built.append(section)
         let host = NSHostingController(rootView: Page(section: section, log: log))
         host.sizingOptions = []
@@ -110,6 +114,27 @@ final class LibrarySectionsControllerTests: XCTestCase {
         window.contentView?.addSubview(controller.view)
         settle()
         XCTAssertEqual(Set(controller.pages.keys), [.spaces], "Only the selected section comes back")
+    }
+
+    func testEachStayInASectionReportsViewedAndLeft() {
+        let window = makeWindow()
+        defer { window.close() }
+        select(.media)
+        controller.view.removeFromSuperview()
+        window.contentView?.addSubview(controller.view)
+        settle()
+        XCTAssertEqual(events.map(\.name), ["library_section_viewed", "library_section_left", "library_section_viewed"],
+                       "Moving within the window does not end the stay")
+
+        controller.view.removeFromSuperview()
+        settle()
+        window.contentView?.addSubview(controller.view)
+        settle()
+        XCTAssertEqual(events.map(\.name), ["library_section_viewed", "library_section_left", "library_section_viewed",
+                                            "library_section_left", "library_section_viewed"])
+        XCTAssertEqual(events.map { $0.properties["section"] as? String },
+                       ["downloads", "downloads", "media", "media", "media"])
+        XCTAssertGreaterThan(events[1].properties["duration_seconds"] as? TimeInterval ?? 0, 0)
     }
 
     func testMovingWithinTheWindowKeepsTheSections() {

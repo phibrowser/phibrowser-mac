@@ -453,6 +453,45 @@ final class LibrarySidebarControllerTests: XCTestCase {
         XCTAssertFalse(controller.isLibraryOverlayVisible)
     }
 
+    func testBrowserShortcutsLeaveTheFocusedMediaPreview() throws {
+        let module = LibraryViewModule(browserState: try makeState(), presentation: .sidebar)
+        func makeWindow() -> NSWindow {
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 700),
+                                  styleMask: [.titled], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            return window
+        }
+        let window = makeWindow()
+        let preview = makeWindow()
+        defer {
+            window.close()
+            preview.close()
+        }
+        window.contentView?.addSubview(module.view)
+        window.orderFront(nil)
+        preview.orderFront(nil)
+        module.previewWindow = preview
+        func press(_ command: CommandWrapper) throws {
+            let key = try XCTUnwrap(Shortcuts.key(for: command))
+            NSApp.sendEvent(try XCTUnwrap(NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: key.modifiers, timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: preview.windowNumber, context: nil, characters: key.characters,
+                charactersIgnoringModifiers: key.characters, isARepeat: false, keyCode: 0)))
+        }
+
+        let item = UUID()
+        module.navigationState.mediaPreview = item
+        try press(.IDC_ZOOM_PLUS)
+        XCTAssertEqual(module.navigationState.mediaPreview, item, "Other shortcuts leave the preview open")
+        for command in [CommandWrapper.PHI_TAB_SWITCHER_FORWARD, .PHI_TAB_SWITCHER_BACKWARD, .IDC_TAB_SEARCH,
+                        .PHI_TOGGLE_SIDEBAR, .PHI_TOGGLE_CHATBAR] {
+            module.navigationState.mediaPreview = item
+            try press(command)
+            XCTAssertNil(module.navigationState.mediaPreview, "\(command) goes to the browser window")
+        }
+        module.view.removeFromSuperview()
+    }
+
     func testRailIsOnTheSidebarsSide() throws {
         let layoutMode = PhiPreferences.GeneralSettings.loadLayoutMode()
         let position = PhiPreferences.GeneralSettings.loadSidebarPosition()

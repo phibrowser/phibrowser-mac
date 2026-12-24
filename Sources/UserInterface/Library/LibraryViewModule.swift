@@ -185,6 +185,12 @@ final class LibraryViewModule: NSViewController {
             closeMediaPreview()
             return nil
         }
+        // These run only with the browser window focused, and the tab switcher also needs it to see the keys released.
+        if event.window !== window, Self.needsBrowserFocus(event) {
+            closeMediaPreview()
+            window.makeKey()
+            return event.retargeted(to: window)
+        }
         if event.keyCode == 123 || event.keyCode == 124, modifiers.isEmpty, navigationState.mediaPreview != nil,
            navigationState.stepMediaPreview(by: event.keyCode == 123 ? -1 : 1,
                                             in: ScreenshotMediaStore.shared.libraryItems(matching: navigationState.mediaQuery)) {
@@ -212,6 +218,13 @@ final class LibraryViewModule: NSViewController {
             // Spaces has no search; keep Find from reaching the browser behind Library.
             return nil
         }
+    }
+
+    private static func needsBrowserFocus(_ event: NSEvent) -> Bool {
+        if CommandDispatcher.interceptedPhiCommand(for: event) != nil { return true }
+        guard let keys = ShortcutsKey.eventKeys(for: event) else { return false }
+        return [CommandWrapper.IDC_TAB_SEARCH, .PHI_TOGGLE_SIDEBAR, .PHI_TOGGLE_CHATBAR]
+            .contains { keys.matches(Shortcuts.key(for: $0)) }
     }
 
     /// The media preview for the sidebar presentation, which shows it over the whole window instead of inside the sidebar.
@@ -263,6 +276,14 @@ final class LibraryViewModule: NSViewController {
 private final class LibrarySidebarRootView: NSView {
     override var mouseDownCanMoveWindow: Bool { false }
     override var acceptsFirstResponder: Bool { true }
+}
+
+private extension NSEvent {
+    func retargeted(to window: NSWindow) -> NSEvent? {
+        NSEvent.keyEvent(with: type, location: .zero, modifierFlags: modifierFlags, timestamp: timestamp,
+                         windowNumber: window.windowNumber, context: nil, characters: characters ?? "",
+                         charactersIgnoringModifiers: charactersIgnoringModifiers ?? "", isARepeat: isARepeat, keyCode: keyCode)
+    }
 }
 
 extension NSView {

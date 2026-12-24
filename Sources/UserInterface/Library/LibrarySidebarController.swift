@@ -35,7 +35,7 @@ final class LibrarySidebarController {
     private weak var host: LibraryHost?
     private var layoutSubscriptions = Set<AnyCancellable>()
     private var previewPanel: PreviewPanel?
-    private var previewObserver: NSObjectProtocol?
+    private var previewObservers: [NSObjectProtocol] = []
     private var themeSubscription: AnyCancellable?
 
     init(session: SpaceSessionWindowController) {
@@ -219,15 +219,39 @@ final class LibrarySidebarController {
         }
         panel.orderFront(nil)
         module.previewWindow = panel
-        guard previewObserver == nil else { return }
-        previewObserver = NotificationCenter.default.addObserver(forName: NSWindow.didResizeNotification, object: window,
-                                                                 queue: .main) { [weak self] _ in self?.layoutPreviewPanel() }
+        guard previewObservers.isEmpty else { return }
+        previewObservers = [
+            NotificationCenter.default.addObserver(forName: NSWindow.didResizeNotification, object: window,
+                                                   queue: .main) { [weak self] _ in self?.layoutPreviewPanel() },
+            NotificationCenter.default.addObserver(forName: .phiInWindowOverlayVisibilityChanged, object: window,
+                                                   queue: .main) { [weak self] in self?.overlayVisibilityDidChange($0) },
+        ]
+        focusPreviewPanel()
         announcePreviewVisibility(true, in: window)
     }
 
+    private func overlayVisibilityDidChange(_ notification: Notification) {
+        switch (notification.userInfo?["surface"] as? String, notification.userInfo?["visible"] as? Bool) {
+        case ("omnibox", true):
+            // It opens in the browser window, under the preview.
+            module.closeMediaPreview()
+        case ("screenshotEditor", false):
+            // The closing editor hands focus to the browser window right after this.
+            DispatchQueue.main.async { [weak self] in self?.focusPreviewPanel() }
+        default:
+            break
+        }
+    }
+
+    /// Takes focus only from the browser window it covers, never from an editor open above it.
+    private func focusPreviewPanel() {
+        guard let previewPanel, let parent = previewPanel.parent, parent.isKeyWindow else { return }
+        previewPanel.makeKey()
+    }
+
     private func hidePreviewPanel() {
-        previewObserver.map(NotificationCenter.default.removeObserver)
-        previewObserver = nil
+        previewObservers.forEach(NotificationCenter.default.removeObserver)
+        previewObservers = []
         module.previewWindow = nil
         guard let previewPanel, previewPanel.isVisible || previewPanel.parent != nil else { return }
         let parent = previewPanel.parent

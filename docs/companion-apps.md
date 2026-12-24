@@ -39,15 +39,12 @@ shape of Folio without further change.
 | --- | --- | --- |
 | `com.phibrowser.Mac` | `com.phibrowser.athena` | `com.phibrowser.athena.service` |
 | `com.phibrowser.canary.Mac` | `com.phibrowser.canary.athena` | `com.phibrowser.canary.athena.service` |
-| `com.phibrowser.Mac` | `com.phibrowser.canary.athena` | `com.phibrowser.canary.athena.service` |
 | `com.phibrowser.Mac` | `com.phibrowser.folio` | `com.phibrowser.folio.service` |
 | `com.phibrowser.canary.Mac` | `com.phibrowser.canary.folio` | `com.phibrowser.canary.folio.service` |
 
 The app is Athena; it was called Folio until 2026-10-30 and signed with the
 `folio` identifiers until 2026-11-11. Both sets are admitted, so a build from
-before the rename keeps working. The release Phi also admits Athena Canary,
-whose Settings let the person pair it with either Phi (since 2026-12-23); Phi
-Canary does not admit the release Athena.
+before the rename keeps working.
 
 A build accepts the channels paired with its own bundle id; DEBUG builds accept
 all of them. The identity key is per app, not per channel:

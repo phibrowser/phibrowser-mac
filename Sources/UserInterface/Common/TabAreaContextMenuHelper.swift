@@ -245,12 +245,10 @@ final class TabAreaContextMenuHelper: NSObject {
             (isHorizontalLayout ? Setting.topBarShowsProfile : .sidebarBottomBarShowsProfile,
              NSLocalizedString("common.tabAreaContextMenu.bottomButtons.profile", value: "Profile", comment: "Tab area context menu - Bottom Buttons submenu item that shows or hides the profile button")),
         ]
-        if !isHorizontalLayout {
-            entries.append((.sidebarBottomBarShowsLibrary, LibraryViewModule.title))
-            if browserState?.isIncognito != true {
-                entries.append((.sidebarBottomBarShowsArchive,
-                                NSLocalizedString("common.tabAreaContextMenu.bottomButtons.archive", value: "Archive", comment: "Tab area context menu - Bottom Buttons submenu item that shows or hides the button opening archived tabs")))
-            }
+        entries.append((isHorizontalLayout ? Setting.topBarShowsLibrary : .sidebarBottomBarShowsLibrary, LibraryViewModule.title))
+        if browserState?.isIncognito != true {
+            entries.append((isHorizontalLayout ? Setting.topBarShowsArchive : .sidebarBottomBarShowsArchive,
+                            NSLocalizedString("common.tabAreaContextMenu.bottomButtons.archive", value: "Archive", comment: "Tab area context menu - Bottom Buttons submenu item that shows or hides the button opening archived tabs")))
         }
         entries.append((isHorizontalLayout ? Setting.topBarShowsDownloads : .sidebarBottomBarShowsDownloads,
                         NSLocalizedString("common.tabAreaContextMenu.bottomButtons.downloads", value: "Downloads", comment: "Tab area context menu - Bottom Buttons submenu item that shows or hides the downloads button")))
@@ -284,9 +282,56 @@ final class TabAreaContextMenuHelper: NSObject {
             item.representedObject = setting.rawValue
             item.target = self
             item.state = setting.loadValue(from: defaults) ? .on : .off
+            item.image = buttonIcon(for: setting)
+            if #available(macOS 27.0, *) {
+                item.preferredImageVisibility = .visible
+            }
             submenu.addItem(item)
         }
         return submenu
+    }
+
+    private func buttonIcon(for setting: PhiPreferences.GeneralSettings) -> NSImage? {
+        switch setting {
+        case .sidebarHeaderShowsBack:
+            return NSImage(systemSymbolName: "chevron.left", accessibilityDescription: nil)
+        case .sidebarHeaderShowsForward:
+            return NSImage(systemSymbolName: "chevron.right", accessibilityDescription: nil)
+        case .sidebarHeaderShowsReload:
+            return NSImage(systemSymbolName: "arrow.clockwise", accessibilityDescription: nil)
+        case .sidebarHeaderShowsSearchTabs:
+            return NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: nil)
+        case .sidebarHeaderShowsSidebarToggle:
+            return NSImage(systemSymbolName: "sidebar.left", accessibilityDescription: nil)
+        case .topBarShowsProfile, .sidebarBottomBarShowsProfile:
+            return NSImage(systemSymbolName: "person.crop.circle", accessibilityDescription: nil)
+        case .topBarShowsLibrary, .sidebarBottomBarShowsLibrary:
+            return NSImage(systemSymbolName: "gift", accessibilityDescription: nil)
+        case .topBarShowsArchive, .sidebarBottomBarShowsArchive:
+            return NSImage(systemSymbolName: "archivebox", accessibilityDescription: nil)
+        case .topBarShowsDownloads, .sidebarBottomBarShowsDownloads:
+            return NSImage(systemSymbolName: "arrow.down.circle", accessibilityDescription: nil)
+        case .topBarShowsMemory, .sidebarBottomBarShowsMemory:
+            return menuIcon(.memoryIcon, croppedTo: NSRect(x: 4, y: 4, width: 16, height: 16))
+        case .topBarShowsFeedback, .sidebarBottomBarShowsFeedback:
+            return menuIcon(.sidebarFeedback, croppedTo: NSRect(x: 0, y: 0, width: 16, height: 16))
+        case .topBarShowsChat, .sidebarBottomBarShowsChat:
+            return menuIcon(.sidebarChat, croppedTo: NSRect(x: 4.5, y: 4.5, width: 16.5, height: 16.5))
+        default:
+            return nil
+        }
+    }
+
+    /// The button assets carry different padding; cropping it matches the icons to the menu's SF Symbols.
+    /// They are drawn at 14 pt because the thin Memory outline blurs at 13 pt.
+    private func menuIcon(_ resource: ImageResource, croppedTo sourceRect: NSRect) -> NSImage {
+        let source = NSImage(resource: resource)
+        let icon = NSImage(size: NSSize(width: 16, height: 16), flipped: false) { rect in
+            source.draw(in: rect.insetBy(dx: 1, dy: 1), from: sourceRect, operation: .sourceOver, fraction: 1)
+            return true
+        }
+        icon.isTemplate = true
+        return icon
     }
 
     private func buildLayoutSubmenu() -> NSMenu {

@@ -204,6 +204,7 @@ struct SidebarBottomBarSwiftUI: View {
                 .zIndex(1)
         case .archive:
             SidebarArchiveButton(action: onArchiveTap)
+                .accessibilityIdentifier("sidebar.archiveButton")
                 .sidebarBottomBarItem(.archive, draggedItem: state.draggedItem)
         case .downloads: downloadButton
         case .memory: memoryButton
@@ -447,14 +448,35 @@ struct FeedbackButtonSwiftUI: View {
     }
 }
 
-private struct SidebarArchiveButton: View {
+/// Library's button outside the sidebar. `action` gets the view Library opens from.
+struct LibraryButtonSwiftUI: View {
+    let action: (NSView?) -> Void
+    var useCircularHoverShape: Bool = false
+    @State private var anchor: NSView?
+
+    var body: some View {
+        SidebarIconButton(icon: Image(systemName: "gift").sidebarButtonIcon,
+                          title: LibraryViewModule.title,
+                          useCircularHoverShape: useCircularHoverShape,
+                          showsNativeHelp: false) { action(anchor) }
+            .libraryTooltip()
+            .background(HeaderControlAnchorView { anchor = $0 })
+    }
+}
+
+struct SidebarArchiveButton: View {
+    static var title: String {
+        NSLocalizedString("sidebar.archiveButton.tooltip", value: "Archive", comment: "Sidebar bottom bar - Tooltip of the button opening the Archived section of History")
+    }
+
     let action: () -> Void
+    var useCircularHoverShape: Bool = false
 
     var body: some View {
         SidebarIconButton(icon: Image(systemName: "archivebox").sidebarButtonIcon,
-                          title: NSLocalizedString("sidebar.archiveButton.tooltip", value: "Archive", comment: "Sidebar bottom bar - Tooltip of the button opening the Archived section of History"),
+                          title: Self.title,
+                          useCircularHoverShape: useCircularHoverShape,
                           action: action)
-            .accessibilityIdentifier("sidebar.archiveButton")
     }
 }
 

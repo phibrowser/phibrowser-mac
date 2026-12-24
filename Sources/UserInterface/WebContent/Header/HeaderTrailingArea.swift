@@ -86,6 +86,8 @@ struct HeaderTrailingArea: View {
     let pinnedExtensions: [Extension]
     let showDownload: Bool
     let showMemory: Bool
+    let showLibrary: Bool
+    let showArchive: Bool
     let showFeedback: Bool
     let showChat: Bool
     let isInPlaceholderMode: Bool
@@ -114,6 +116,8 @@ struct HeaderTrailingArea: View {
         static let pinnedExtensionSlot = buttonSize + extensionSpacing
         static let downloadSlot = slotPadding + buttonSize
         static let memorySlot = slotPadding + buttonSize
+        static let librarySlot = slotPadding + buttonSize
+        static let archiveSlot = slotPadding + buttonSize
         static let moreButtonSlot = slotPadding + buttonSize
         static let feedbackSlot = slotPadding + buttonSize
         /// ChatButton's localized content width plus its leading spacing.
@@ -124,6 +128,8 @@ struct HeaderTrailingArea: View {
         var visiblePinnedCount: Int
         var showDownload: Bool
         var showMemory: Bool
+        var showLibrary: Bool
+        var showArchive: Bool
         var showFeedback: Bool
         var moreItems: [MoreMenuItem]
     }
@@ -133,6 +139,8 @@ struct HeaderTrailingArea: View {
         variant(
             pinned: Array(pinnedExtensions.prefix(config.visiblePinnedCount)),
             memory: config.showMemory,
+            library: config.showLibrary,
+            archive: config.showArchive,
             download: config.showDownload,
             feedback: config.showFeedback,
             moreItems: config.moreItems
@@ -146,15 +154,19 @@ struct HeaderTrailingArea: View {
         var visiblePinnedCount: Int
         var showDownload: Bool
         var showMemory: Bool
+        var showLibrary: Bool
+        var showArchive: Bool
         var showFeedback: Bool
     }
 
-    /// Collapse order (first to collapse → last):  Feedback → Pinned extensions (last→first) → Memory → Download
+    /// Collapse order (first to collapse → last):  Feedback → Archive → Pinned extensions (last→first) → Memory → Library → Download
     static func widthFit(
         availableWidth width: CGFloat,
         pinnedCount: Int,
         showDownload: Bool,
         showMemory: Bool,
+        showLibrary: Bool,
+        showArchive: Bool,
         showFeedback: Bool,
         showChat: Bool
     ) -> WidthFit {
@@ -165,6 +177,8 @@ struct HeaderTrailingArea: View {
             visiblePinnedCount: pinnedCount,
             showDownload: showDownload,
             showMemory: showMemory,
+            showLibrary: showLibrary,
+            showArchive: showArchive,
             showFeedback: showFeedback
         )
         func currentCost() -> CGFloat {
@@ -174,6 +188,8 @@ struct HeaderTrailingArea: View {
             }
             if fit.showDownload { cost += Metrics.downloadSlot }
             if fit.showMemory { cost += Metrics.memorySlot }
+            if fit.showLibrary { cost += Metrics.librarySlot }
+            if fit.showArchive { cost += Metrics.archiveSlot }
             cost += CGFloat(fit.visiblePinnedCount) * Metrics.pinnedExtensionSlot
             return cost
         }
@@ -184,11 +200,17 @@ struct HeaderTrailingArea: View {
         if currentCost() > budget && fit.showFeedback {
             fit.showFeedback = false
         }
+        if currentCost() > budget && fit.showArchive {
+            fit.showArchive = false
+        }
         while currentCost() > budget && fit.visiblePinnedCount > 0 {
             fit.visiblePinnedCount -= 1
         }
         if currentCost() > budget && fit.showMemory {
             fit.showMemory = false
+        }
+        if currentCost() > budget && fit.showLibrary {
+            fit.showLibrary = false
         }
         if currentCost() > budget && fit.showDownload {
             fit.showDownload = false
@@ -202,6 +224,8 @@ struct HeaderTrailingArea: View {
             pinnedCount: pinnedExtensions.count,
             showDownload: showDownload,
             showMemory: showMemory,
+            showLibrary: showLibrary,
+            showArchive: showArchive,
             showFeedback: showFeedback,
             showChat: showChat
         )
@@ -214,12 +238,18 @@ struct HeaderTrailingArea: View {
                 image: Image(.sidebarFeedback)
             ))
         }
+        if showArchive && !fit.showArchive {
+            moreItems.append(MoreMenuItem(id: "archive", title: SidebarArchiveButton.title, systemImage: "archivebox"))
+        }
         if showMemory && !fit.showMemory {
             moreItems.append(MoreMenuItem(
                 id: "memory",
                 title: NSLocalizedString("browser.headerMoreMenu.memoryAction", value: "Browser Memory", comment: "Header more menu - AI memory"),
                 image: Image(.memoryIcon).renderingMode(.original)
             ))
+        }
+        if showLibrary && !fit.showLibrary {
+            moreItems.append(MoreMenuItem(id: "library", title: LibraryViewModule.title, systemImage: "gift"))
         }
         if showDownload && !fit.showDownload {
             moreItems.append(MoreMenuItem(
@@ -232,6 +262,8 @@ struct HeaderTrailingArea: View {
             visiblePinnedCount: fit.visiblePinnedCount,
             showDownload: fit.showDownload,
             showMemory: fit.showMemory,
+            showLibrary: fit.showLibrary,
+            showArchive: fit.showArchive,
             showFeedback: fit.showFeedback,
             moreItems: moreItems
         )
@@ -241,6 +273,8 @@ struct HeaderTrailingArea: View {
     private func variant(
         pinned: [Extension],
         memory: Bool,
+        library: Bool,
+        archive: Bool,
         download: Bool,
         feedback: Bool,
         moreItems: [MoreMenuItem]
@@ -252,6 +286,18 @@ struct HeaderTrailingArea: View {
 
             if memory {
                 MemoryButton(action: onMemoryTap, useCircularHoverShape: true)
+                    .padding(.leading, 6)
+            }
+
+            if library {
+                LibraryButtonSwiftUI(action: toggleLibrary, useCircularHoverShape: true)
+                    .accessibilityIdentifier("header.libraryButton")
+                    .padding(.leading, 6)
+            }
+
+            if archive {
+                SidebarArchiveButton(action: openArchive, useCircularHoverShape: true)
+                    .accessibilityIdentifier("header.archiveButton")
                     .padding(.leading, 6)
             }
 
@@ -314,9 +360,23 @@ struct HeaderTrailingArea: View {
             isDownloadPopoverShown.toggle()
         case "memory":
             onMemoryTap()
+        case "library":
+            toggleLibrary(from: nil)
+        case "archive":
+            openArchive()
         default:
             break
         }
+    }
+
+    private func toggleLibrary(from anchor: NSView?) {
+        guard let owner = browserState?.sessionWindowController,
+              let source = anchor ?? owner.window?.contentView else { return }
+        owner.showLibrary(from: source)
+    }
+
+    private func openArchive() {
+        browserState?.createTab(HistoryRoute.archivedURL)
     }
 
     @ViewBuilder

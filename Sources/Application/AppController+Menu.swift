@@ -2558,6 +2558,7 @@ extension AppController {
             action: #selector(openBookmarkManager(_:)), target: self)
         add(NSLocalizedString("profile.menu.extensions", value: "Manage Extensions", comment: "Profile menu - Manage Extensions action"),
             action: #selector(commandDispatch(_:)), command: .IDC_MANAGE_EXTENSIONS, target: nil)
+        add(LibraryViewModule.title, action: #selector(openLibrary(_:)), command: .PHI_TOGGLE_LIBRARY, target: self)
         menu.addItem(.separator())
         add(NSLocalizedString("profile.menu.newTab", value: "New Tab", comment: "Profile menu - New Tab action"),
             action: #selector(commandDispatch(_:)), command: .IDC_NEW_TAB, target: nil)

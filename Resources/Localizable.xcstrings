@@ -80505,6 +80505,42 @@
         }
       }
     },
+    "settings.bitwarden.forget" : {
+      "comment" : "Remove local Bitwarden login",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Forget saved session"
+          }
+        }
+      }
+    },
+    "settings.bitwarden.restoreFailed" : {
+      "comment" : "Bitwarden recovery",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Couldn’t restore the saved session"
+          }
+        }
+      }
+    },
+    "settings.bitwarden.retry" : {
+      "comment" : "Retry saved login",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Retry"
+          }
+        }
+      }
+    },
     "settings.bitwardenLoginSheet.changeEmailLink" : {
       "comment" : "Bitwarden login sheet - change email link",
       "extractionState" : "extracted_with_value",

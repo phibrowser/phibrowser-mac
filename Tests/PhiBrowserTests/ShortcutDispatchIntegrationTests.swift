@@ -188,6 +188,22 @@ final class ShortcutDispatchIntegrationTests: XCTestCase {
         }
     }
 
+    func testProfileMenuOffersLibraryAfterExtensionsWithItsShortcut() throws {
+        let app = try XCTUnwrap(AppController.shared)
+        let menu = NSMenu()
+        app.populateProfileMenu(menu)
+        let extensions = menu.indexOfItem(withTag: CommandWrapper.IDC_MANAGE_EXTENSIONS.rawValue)
+        let library = try XCTUnwrap(menu.item(withTag: CommandWrapper.PHI_TOGGLE_LIBRARY.rawValue))
+        XCTAssertEqual(menu.index(of: library), extensions + 1)
+        XCTAssertEqual(library.keyEquivalent, "L")
+        XCTAssertEqual(library.keyEquivalentModifierMask, .command)
+        try withController { controller, window in
+            BrowserWindowControllersManager.shared.noteWindowBecameKey(window)
+            XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(library.action), to: library.target, from: library))
+            XCTAssertTrue(try XCTUnwrap(controller as? SpaceSessionWindowController).isLibraryVisible)
+        }
+    }
+
     func testLibraryShortcutHasNoDefaultConflict() throws {
         let key = try XCTUnwrap(Shortcuts.key(for: .PHI_TOGGLE_LIBRARY))
         let inventory = Shortcuts.bindingInventory(additionalBindings: Shortcuts.additionalBindings())

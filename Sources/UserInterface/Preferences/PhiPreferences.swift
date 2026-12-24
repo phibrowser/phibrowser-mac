@@ -166,6 +166,8 @@ extension PhiPreferences {
         case sidebarBottomBarShowsFeedback
         case sidebarBottomBarShowsChat
         case topBarShowsProfile // Comfortable layout top bar entries the user can toggle from the tab strip context menu
+        case topBarShowsLibrary
+        case topBarShowsArchive
         case topBarShowsDownloads
         case topBarShowsMemory
         case topBarShowsFeedback
@@ -226,17 +228,20 @@ extension PhiPreferences {
                  .sidebarHeaderShowsReload,
                  .sidebarBottomBarShowsProfile,
                  .sidebarBottomBarShowsLibrary,
-                 .sidebarBottomBarShowsArchive,
                  .sidebarBottomBarShowsDownloads,
                  .sidebarBottomBarShowsMemory,
                  .sidebarBottomBarShowsFeedback,
                  .sidebarBottomBarShowsChat,
                  .topBarShowsProfile,
+                 .topBarShowsLibrary,
                  .topBarShowsDownloads,
                  .topBarShowsMemory,
                  .topBarShowsFeedback,
                  .topBarShowsChat:
                 return true
+            case .sidebarBottomBarShowsArchive,
+                 .topBarShowsArchive:
+                return false
             case .showOpenTabIndicators:
                 return false
             case .showUnloadedTabIndicators:

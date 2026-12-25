@@ -1266,10 +1266,14 @@ other synced devices." when `SyncedDeletionNotice` says so. Before: it read the 
 showed. Now: it reads the mounted store (`DataCoreDeletionNotice.reachesOtherDevices`): the store
 syncs (an account's store in a build with sign-in) and its sync status says it is enrolled
 (unlocking, resolving, ready, waiting, not signed in or device key missing, the launch snapshot's
-rule), and the object syncs: a Profile that the store holds, or a Space that is neither an agent nor
-an Incognito Space. A Profile that a paired store took in but has not registered yet also gets the
-sentence (the next rounds register it). Never for the guest or the open-source build. Hostless
-witness: `testTheNoticeFollowsTheEnrollmentOfAStoreThatSyncs`.
+rule), and the object syncs: a Profile that the store maps to a Profile of the account
+(`inAccount`, and neither device-only nor leaving the account), or a Space that is neither an agent
+nor an Incognito Space. Since 2026-12-25 the Profile's rule is the dev line's, which asked for the
+Profile's account identity: before, every Profile that the store held got the sentence, so the
+deletion of an agent Profile, which never syncs, said that it would be deleted from the other
+devices (seen in a device run), and so did a Profile not registered yet. Never for the guest or
+the open-source build. Hostless witnesses: `testTheNoticeFollowsTheEnrollmentOfAStoreThatSyncs` and
+`testTheProfileNoticeNeedsAProfileOfTheAccount`.
 
 ## The pin check at build time
 

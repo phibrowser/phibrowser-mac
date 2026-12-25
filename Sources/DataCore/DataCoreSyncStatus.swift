@@ -237,4 +237,14 @@ enum DataCoreDeletionNotice {
     static func reachesOtherDevices(state: DataCoreSyncState, syncs: Bool) -> Bool {
         syncs && DataCoreLaunchAnalytics.paired(state) == true
     }
+
+    /// For a Profile, the store must also map it to a Profile of the account
+    /// (`inAccount`), as the dev line asked for its account identity: a
+    /// Profile kept for the agents (device-only), one that is leaving the
+    /// account, one not registered yet and one the store does not hold stay
+    /// on this Mac, and their deletion reaches no other device.
+    static func reachesOtherDevices(profile: DataCoreProfileValue?, state: DataCoreSyncState, syncs: Bool) -> Bool {
+        guard let profile, profile.inAccount, !profile.deviceOnly, !profile.leavingAccount else { return false }
+        return reachesOtherDevices(state: state, syncs: syncs)
+    }
 }

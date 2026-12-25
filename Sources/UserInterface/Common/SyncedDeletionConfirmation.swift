@@ -10,8 +10,8 @@ import PhiDataCore
 /// user's other synced devices (docs/phi-data-core.md, "The synced-deletion
 /// notice"): the mounted store is an account's that syncs and is enrolled, as
 /// its sync status says (`DataCoreDeletionNotice`), and the object syncs: a
-/// Profile of the store, or a Space that is neither an agent nor an Incognito
-/// Space. Before this, the legacy pairing gate answered, which is never
+/// Profile that the store maps to a Profile of the account, or a Space that is
+/// neither an agent nor an Incognito Space. Before this, the legacy pairing gate answered, which is never
 /// configured on this branch, so the sentence never showed.
 @MainActor
 enum SyncedDeletionNotice {
@@ -24,9 +24,8 @@ enum SyncedDeletionNotice {
 
     static func appliesToProfile(_ profileId: String) -> Bool {
         guard let core = AccountController.shared.localDataAccount?.dataCore else { return false }
-        let known = core.readModel?.profiles?.profiles.contains { $0.id == profileId } ?? false
-        return DataCoreDeletionNotice.reachesOtherDevices(state: core.syncStatus.state, syncs: core.syncAllowed)
-            && known
+        return DataCoreDeletionNotice.reachesOtherDevices(profile: core.profileRow(profileId),
+                                                          state: core.syncStatus.state, syncs: core.syncAllowed)
     }
 
     /// `syncIdentity` maps a local id to its account uuid; nil means no sync

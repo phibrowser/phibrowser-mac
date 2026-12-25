@@ -65,4 +65,24 @@ final class TerminationAndNoticeTests: XCTestCase {
             XCTAssertFalse(DataCoreDeletionNotice.reachesOtherDevices(state: state, syncs: false), "\(state)")
         }
     }
+
+    /// A Profile's deletion reaches the other devices only for a Profile of
+    /// the account: never for an agent Profile (device-only), one that is
+    /// leaving the account, one not registered yet or one the store does not
+    /// hold, as the dev line asked for the Profile's account identity.
+    func testTheProfileNoticeNeedsAProfileOfTheAccount() {
+        let synced = DataCoreProfileValue(id: "Profile 1", displayName: "Work", available: true, inAccount: true)
+        XCTAssertTrue(DataCoreDeletionNotice.reachesOtherDevices(profile: synced, state: .ready, syncs: true))
+        XCTAssertFalse(DataCoreDeletionNotice.reachesOtherDevices(profile: synced, state: .ready, syncs: false))
+        XCTAssertFalse(DataCoreDeletionNotice.reachesOtherDevices(profile: synced, state: .notStarted, syncs: true))
+        let agent = DataCoreProfileValue(id: "Profile 2", displayName: "Helper", available: true, deviceOnly: true)
+        let unregistered = DataCoreProfileValue(id: "Profile 3", displayName: "New", available: true)
+        let leaving = DataCoreProfileValue(id: "Profile 4", displayName: "Old", available: true, leavingAccount: true)
+        var odd = synced
+        odd.deviceOnly = true
+        for profile in [agent, unregistered, leaving, odd, nil] {
+            XCTAssertFalse(DataCoreDeletionNotice.reachesOtherDevices(profile: profile, state: .ready, syncs: true),
+                           "\(String(describing: profile))")
+        }
+    }
 }

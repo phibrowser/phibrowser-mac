@@ -5797,6 +5797,8 @@ async function pickFromSelectMenu(client, sid, spec, str, pulse) {
             await resolveMenu({}).catch(() => null)
             menu = await asked
           }
+          // A refusal that came in late is still one (the release is out).
+          if (refusal) throw refusal
           if (!menu?.open) return false
         }
         if (held == null) {
@@ -6004,6 +6006,9 @@ async function fillTargetValue(spec, target, str, { instant = false, label = 'fi
     if (await pickFromSelectMenu(client, sid, spec, str, pulse)) {
       return { done: true }
     }
+    // No pick: the browser may have closed the menu because the user took
+    // control meanwhile. The setter below asks the app, not the cache.
+    state.ownerCheckedAt = 0
   }
 
   if (!hiddenTarget && !instant && prep.typeable && rect.w > 0 && rect.h > 0) {

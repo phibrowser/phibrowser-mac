@@ -2466,7 +2466,12 @@ Profile whose passphrase is held (`AccountDataCore.refreshChromiumKeys`,
 Chromium, so the Profile's Chromium sync stops. This is read from the code and was not run.
 
 Settings: the card says that the Profile leaves sync when the mounted store's row is
-`inAccount` (`ProfilesSettingsView.isSyncedProfile`). The guest's store never syncs, so a
+`inAccount` (`ProfilesSettingsView.isSyncedProfile`). The pane observes the rows
+(`DataCoreProfileRowsWatch` over `DataCoreProfileRows.updates`, 2026-12-25), so the card
+changes when a registration maps a new Profile or a conversion takes one out, without a new
+selection (a device run saw the unsynced text on a synced Profile until it was selected
+again); hostless witness of the rows' delivery:
+`ReadModelTests.testTheProfileRowsFollowTheCurrentModelAndAChangeOfARow`. The guest's store never syncs, so a
 guest converts locally (`MARKED`). The button shows for every Profile except `Default`, as
 on the dev line.
 

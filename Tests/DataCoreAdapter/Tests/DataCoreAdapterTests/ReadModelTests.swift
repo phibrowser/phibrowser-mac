@@ -131,6 +131,41 @@ final class ReadModelTests: XCTestCase {
         await store.close()
     }
 
+    /// The Profiles settings pane follows the rows (`DataCoreProfileRows`):
+    /// the list of the current model when it loads and when a row changes in
+    /// place, nil without a model.
+    func testTheProfileRowsFollowTheCurrentModelAndAChangeOfARow() async throws {
+        let store = try await TemporaryStore()
+        let models = CurrentValueSubject<DataCoreReadModel?, Never>(nil)
+        var seen: [String] = []
+        let watch = DataCoreProfileRows.updates(models: models.eraseToAnyPublisher()).sink { list in
+            seen.append(list.map { $0.profiles.map { "\($0.id)\($0.deviceOnly ? "*" : "")" }.joined(separator: ",") }
+                ?? "none")
+        }
+        XCTAssertEqual(seen, ["none"])
+        // A model that is not loaded yet says nothing new.
+        let model = DataCoreReadModel(session: store.session)
+        models.send(model)
+        XCTAssertEqual(seen, ["none"])
+        model.start()
+        await eventually { seen.last == "" }
+        try await store.writeFirstRows(profiles: [
+            DataCoreNativeProfile(id: "Default", name: "Person 1"),
+            DataCoreNativeProfile(id: "Profile 1", name: "Work"),
+        ])
+        await eventually { seen.last == "Default,Profile 1" }
+        // A flag of a row changes while the view is open: it is delivered.
+        let marked = try await store.session.makeProfileDeviceOnly(profile: "Profile 1", removeFromAccount: false)
+        XCTAssertEqual(marked.outcome, .marked)
+        await eventually { seen.last == "Default,Profile 1*" }
+        // The mount's close: nothing is held.
+        models.send(nil)
+        XCTAssertEqual(seen.last, "none")
+        watch.cancel()
+        model.end()
+        await store.close()
+    }
+
     func testTheStripOrderTheDefaultSpaceAndAChangeBeforeItsCompletion() async throws {
         let store = try await TemporaryStore()
         try await store.writeFirstRows()

@@ -5,6 +5,7 @@
 
 import SwiftUI
 import AppKit
+import Combine
 
 /// Settings pane content for managing Chromium profiles, laid out master-detail:
 /// the profile list on the left (with a +/−/✎ toolbar) and the selected
@@ -25,6 +26,9 @@ struct ProfilesSettingsView: View {
     @State private var showsAgentProfiles = false
     @State private var conversionFailed = false
     @State private var conversionFailureMessage = ""
+    /// The mounted store's Profile rows, so that a card redraws when its row
+    /// changes (`inAccount` after a registration or a conversion).
+    @StateObject private var coreRows = DataCoreProfileRowsWatch()
     /// The profile whose name is being edited in place, and the field's text.
     @State private var renamingProfileId: String?
     @State private var renameDraft = ""
@@ -45,6 +49,7 @@ struct ProfilesSettingsView: View {
         .padding(.vertical, 36)
         .padding(.horizontal, 36)
         .onAppear {
+            coreRows.follow(AccountController.shared.localDataAccount?.dataCore)
             profileManager.refresh()
             if selectedProfileId == nil { selectInitialProfile() }
         }
@@ -396,11 +401,11 @@ struct ProfilesSettingsView: View {
     }
 
     /// Whether the profile is in the account: the mounted store maps it to
-    /// an account Profile (core ABI 1.71, `ProfileRow.in_account`). The
-    /// guest's store and a store that is not mounted say no; the core's
-    /// answer to the conversion decides in any case.
+    /// an account Profile (core ABI 1.71, `ProfileRow.in_account`), as the
+    /// observed rows say. The guest's store and a store that is not mounted
+    /// say no; the core's answer to the conversion decides in any case.
     private func isSyncedProfile(_ profile: PhiBrowserProfile) -> Bool {
-        AccountController.shared.localDataAccount?.dataCore.profileRow(profile.profileId)?.inAccount == true
+        coreRows.rows[profile.profileId]?.inAccount == true
     }
 
     // MARK: - Selection
@@ -634,5 +639,32 @@ enum ProfileNameFieldValidator {
             return .invalid(message: duplicateNameMessage)
         }
         return .valid
+    }
+}
+
+/// The Profile rows of an account's mounted store for the Profiles pane
+/// (`DataCoreProfileRows`): published on the main thread whenever the store's
+/// Profiles change, empty without a mounted store.
+final class DataCoreProfileRowsWatch: ObservableObject {
+    @Published private(set) var rows: [String: DataCoreProfileValue] = [:]
+    private weak var followed: AccountDataCore?
+    private var subscription: AnyCancellable?
+
+    /// Follows the read models of `core`, the bound account's; again only
+    /// when the account changed.
+    func follow(_ core: AccountDataCore?) {
+        guard core !== followed || (core != nil) != (subscription != nil) else { return }
+        followed = core
+        guard let core else {
+            subscription = nil
+            rows = [:]
+            return
+        }
+        // `readModels` and the models publish on the main thread, so the
+        // current rows are here before the pane draws.
+        subscription = DataCoreProfileRows.updates(models: core.readModels.eraseToAnyPublisher())
+            .sink { [weak self] list in
+                self?.rows = Dictionary((list?.profiles ?? []).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            }
     }
 }

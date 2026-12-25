@@ -336,3 +336,33 @@ extension AccountSession {
     }
 }
 
+
+/// The Profile rows of the mount's current read model as they change, for a
+/// view that shows a row's flags (the Profiles settings pane reads
+/// `inAccount`, which a registration or a conversion changes while the pane
+/// is open).
+enum DataCoreProfileRows {
+    /// The Profile list of the current model when it becomes current and at
+    /// each publication of the Profiles family after; nil without a model
+    /// and while the family is not loaded. Repeats are dropped. `models`
+    /// publishes on the main thread (`AccountDataCore.readModels`).
+    static func updates(models: AnyPublisher<DataCoreReadModel?, Never>) -> AnyPublisher<DataCoreProfileList?, Never> {
+        models
+            .map { model -> AnyPublisher<DataCoreProfileList?, Never> in
+                guard let model else { return Just(nil).eraseToAnyPublisher() }
+                let published = MainActor.assumeIsolated { model.published }
+                return published
+                    .filter { $0 == .profiles }
+                    .map { _ in () }
+                    .prepend(())
+                    .map { [weak model] _ -> DataCoreProfileList? in
+                        guard let model else { return nil }
+                        return MainActor.assumeIsolated { model.profiles }
+                    }
+                    .eraseToAnyPublisher()
+            }
+            .switchToLatest()
+            .removeDuplicates()
+            .eraseToAnyPublisher()
+    }
+}

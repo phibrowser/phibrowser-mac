@@ -316,50 +316,52 @@ final class ProfileManager: ObservableObject {
         }
     }
 
-    /// Whether a user's profile can be turned into an agent profile on this
-    /// branch. The dev line takes a synced profile out of the account first
-    /// (PHI-2627, `3f2d4e71`, `368a3027`). The data core offers neither a read
-    /// of whether a native Profile is in the account nor a call that takes an
-    /// account Profile out of it, and it refuses the device-only mark on such a
-    /// Profile without an answer, so the profile would stay in the account
-    /// while the app hid it. Until the core has both, this conversion is off
-    /// (docs/phi-data-core.md, "The merge of the Mac dev line at `ea473d12`").
-    static let convertsUserProfilesToAgentProfiles = false
-
-    /// The refusal of a conversion to an agent profile while
-    /// `convertsUserProfilesToAgentProfiles` is off.
-    static let agentConversionUnavailable = "agent_conversion_unavailable"
-
     /// Changes whether an existing profile belongs to agents, preserving its
-    /// browser data. Repeating a successful conversion is safe.
+    /// browser data. Repeating a successful conversion is safe. Answers nil,
+    /// or the refusal that Settings and the agents read.
     ///
-    /// On the data core's integration branch only the conversion to a user
-    /// profile is offered: the agent-only mark is dropped, the store follows
-    /// the native list without the device-only mark and the profile enters
-    /// the account by the core's rules for a Profile that is not yet mapped
-    /// (docs/phi-data-core.md, "Device-only Profiles"). The conversion to an
-    /// agent profile is refused with `agentConversionUnavailable`
-    /// (`convertsUserProfilesToAgentProfiles`).
+    /// To an agent profile: after the app's own checks, the data core makes
+    /// the Profile device-only (core ABI 1.71, `MakeProfileDeviceOnly`;
+    /// docs/phi-data-core.md, "Device-only Profiles"), then the app writes its
+    /// agent mark, then the store follows the native list. A Profile that is
+    /// in the account leaves it only when `removingFromAccount` is set, which
+    /// Settings passes after the user confirmed: the account Profile is then
+    /// tombstoned, so the user's other synced devices delete their copy,
+    /// while this Mac keeps it as an agent profile (PHI-2627). Without it
+    /// such a profile is refused with `profile_synced`; agents never pass it.
+    /// Without a mounted store it is refused with `profile_syncing`, since a
+    /// mark that the store does not follow could hide a Profile that stays in
+    /// the account.
+    ///
+    /// To a user profile: the agent mark is dropped and the store follows the
+    /// native list without it, so the profile enters the account as a new
+    /// account Profile by the core's rules. Refused with `profile_syncing`
+    /// while the store still sends the tombstone of the account Profile that
+    /// the profile left (`ProfileRow.leaving_account`).
     @MainActor
-    func setProfileAgentOnly(_ profileId: String, agentOnly: Bool) -> String? {
+    func setProfileAgentOnly(_ profileId: String, agentOnly: Bool,
+                             removingFromAccount: Bool = false) async -> String? {
         guard refresh(), let profile = profile(for: profileId) else { return "unknown_profile" }
         let wasAgentOnly = PhiPreferences.AgentSpaces.isAgentProfile(
             profileId: profileId, displayName: profile.displayName)
         guard wasAgentOnly != agentOnly else { return nil }
         guard profileId != LocalStore.defaultProfileId else { return "default_profile" }
-        guard !SpaceManager.shared.isProfileInUse(profileId),
-              !ProfileDeletionFlow.isBeingDeleted(profileId),
-              !AgentSpaceManager.shared.shadowWindowsByTaskId.values.contains(where: { $0.profileId == profileId }) else {
-            return "profile_in_use"
-        }
+        guard !isConversionBlockedOnHost(profileId) else { return "profile_in_use" }
+        let dataCore = AccountController.shared.localDataAccount?.dataCore
         if agentOnly {
-            guard Self.convertsUserProfilesToAgentProfiles else { return Self.agentConversionUnavailable }
-            PhiPreferences.AgentSpaces.markAgentOnlyProfile(profileId)
+            guard let dataCore else { return DataCoreProfileConversion.Refusal.profileSyncing.rawValue }
+            let result = await dataCore.makeProfileDeviceOnly(profileId, removeFromAccount: removingFromAccount) {
+                await MainActor.run { PhiPreferences.AgentSpaces.markAgentOnlyProfile(profileId) }
+            }
+            if case .refused(let refusal) = result { return refusal.rawValue }
         } else {
             // User profiles need a unique name, including when reclaiming the
             // dedicated profile whose reserved name identifies it as agent-only.
             guard !displayNameExists(profile.displayName, excluding: profileId) else {
                 return "invalid_or_duplicate_name"
+            }
+            if let refusal = DataCoreProfileConversion.backToUserRefusal(dataCore?.profileRow(profileId)) {
+                return refusal.rawValue
             }
             PhiPreferences.AgentSpaces.forgetAgentOnlyProfile(profileId)
         }
@@ -371,6 +373,16 @@ final class ProfileManager: ObservableObject {
         NotificationCenter.default.post(name: Self.listDidChange, object: self)
         Self.followNativeProfilesInStore(reason: "agent profile conversion")
         return nil
+    }
+
+    /// The app's own checks of a conversion, before the core's: a Space of
+    /// the Profile, the user's deletion of the Profile under way, or an agent
+    /// window of the Profile.
+    @MainActor
+    private func isConversionBlockedOnHost(_ profileId: String) -> Bool {
+        SpaceManager.shared.isProfileInUse(profileId)
+            || ProfileDeletionFlow.isBeingDeleted(profileId)
+            || AgentSpaceManager.shared.shadowWindowsByTaskId.values.contains(where: { $0.profileId == profileId })
     }
 
     // Note: mirroring the OOBE iCloud Passwords choice onto newly created

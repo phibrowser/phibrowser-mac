@@ -109,6 +109,10 @@ final class AccountDataCore: @unchecked Sendable {
     private var sendsFirstRows = false
     /// The effect executors of the mount (`DataCoreEffects`).
     private var effects: DataCoreEffects?
+    /// The session of the mount with the lock of its native Profile list
+    /// (`DataCoreProfileListGate`), for the conversion of a Profile to an
+    /// agent Profile; set with `effects` and cleared with them.
+    private var profileConversion: (session: AccountSession, gate: DataCoreProfileListGate)?
     /// The hints of the mount for Chromium's own sync.
     private var hints: DataCoreChromiumHintForwarder?
     /// The read model of the mount (`DataCoreReadModel`), created with it and
@@ -494,6 +498,30 @@ final class AccountDataCore: @unchecked Sendable {
         }
     }
 
+    /// Makes the native Profile `profile` device-only in the mounted store
+    /// (core ABI 1.71, `MakeProfileDeviceOnly`) and writes the app's agent
+    /// mark with `mark` when the store keeps it so, both under the mount's
+    /// list lock (`DataCoreProfileConversion.makeDeviceOnly`). Without a
+    /// mounted store it refuses with `profile_syncing`. The caller follows
+    /// the native Profiles afterwards.
+    func makeProfileDeviceOnly(_ profile: String, removeFromAccount: Bool,
+                               mark: @escaping @Sendable () async -> Void) async -> DataCoreProfileConversion.Result {
+        let mounted = lock.withLock { profileConversion }
+        let result = await DataCoreProfileConversion.makeDeviceOnly(
+            profile: profile, removeFromAccount: removeFromAccount,
+            works: mounted?.session, gate: mounted?.gate, mark: mark)
+        AppLogInfo("[PhiDataCore] account \(accountID): conversion of a Profile to an agent Profile "
+            + "(remove from account: \(removeFromAccount)): \(result)")
+        return result
+    }
+
+    /// The mounted store's row of the native Profile `profile`, from the read
+    /// model; nil without a mounted store or a row.
+    @MainActor
+    func profileRow(_ profile: String) -> DataCoreProfileValue? {
+        readModel?.profiles?.profiles.first { $0.id == profile }
+    }
+
     /// The bookmark adapter's configuration from the app: the facade's name
     /// of the default Space, the legacy import's localized landing titles, the
     /// canonical page match of the image guard, and the log.
@@ -700,6 +728,7 @@ final class AccountDataCore: @unchecked Sendable {
                 let current = lock.withLock { () -> Bool in
                     guard mountNumber == number else { return false }
                     self.effects = effects
+                    self.profileConversion = (session, profiles.listGate)
                     self.hints = hints
                     return true
                 }
@@ -971,6 +1000,7 @@ final class AccountDataCore: @unchecked Sendable {
         liveMount = nil
         let mountEffects = effects
         effects = nil
+        profileConversion = nil
         let mountHints = hints
         hints = nil
         // The read model publishes nothing of a mount that closes. Its end

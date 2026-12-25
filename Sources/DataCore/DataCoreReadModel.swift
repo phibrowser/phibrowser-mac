@@ -41,6 +41,13 @@ struct DataCoreProfileValue: Equatable, Sendable {
     /// The store keeps this Profile on this device only (core ABI 1.63,
     /// `ProfileRow.device_only`), as the app's mark asked.
     var deviceOnly = false
+    /// The Profile is mapped to a Profile of the account (core ABI 1.71,
+    /// `ProfileRow.in_account`): a conversion to an agent Profile takes it
+    /// out of the account, after the user's confirmation.
+    var inAccount = false
+    /// The Profile left the account and the tombstone of its account Profile
+    /// is not settled yet (core ABI 1.71, `ProfileRow.leaving_account`).
+    var leavingAccount = false
 }
 
 struct DataCoreProfileList: Equatable, Sendable {
@@ -197,7 +204,8 @@ final class DataCoreReadModel {
         case .profiles(let list)?:
             let next = DataCoreProfileList(revision: snapshot.revision, profiles: list.profiles.map {
                 DataCoreProfileValue(id: $0.id, displayName: $0.hasDisplayName ? $0.displayName : nil,
-                                     available: $0.available, deviceOnly: $0.deviceOnly)
+                                     available: $0.available, deviceOnly: $0.deviceOnly,
+                                     inAccount: $0.inAccount, leavingAccount: $0.leavingAccount)
             })
             let changed = profiles == nil || next.profiles != profiles?.profiles
             profiles = next

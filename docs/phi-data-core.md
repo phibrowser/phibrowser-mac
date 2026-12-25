@@ -33,9 +33,16 @@ Install the core before the first client build, and again after the pin moves:
 sh scripts/download_phi_data_core.sh
 ```
 
-Since 2026-12-20 the pin names the core's public release `v0.7.0` (public revision
-`aa256d5`, ABI 1.70): an import shows what the legacy client showed and says what it
-dropped or changed (see "Import as shown" below). The release before it, `v0.6.0`
+On the branch `feat/profile-out-of-account` (2026-12-25) the pin is a source pin
+(`source_only: true`) of the core's unreleased commit `9c74466` of its private development
+repository (ABI 1.71, data schema 13): `MakeProfileDeviceOnly` and the Profile rows'
+`in_account` and `leaving_account` (see "Converting a Profile between the user and the
+agents"). It is built locally: the sibling `../phi-data-core` is a link to a checkout of
+that commit with its built binding, and the download script cannot install it. A release
+pin replaces it once the core releases that work. Before that branch, since 2026-12-20,
+the pin named the core's public release `v0.7.0` (public revision `aa256d5`, ABI 1.70): an
+import shows what the legacy client showed and says what it dropped or changed (see
+"Import as shown" below). The release before it, `v0.6.0`
 (`a64c90f`, ABI 1.69), brought a third answer to the device key effects for a secret
 store that cannot be read now (`deviceKeyUnavailable`, ABI 1.67; see "Effects the app
 answers"), a call that derives a device key's public key (ABI 1.68, not used here), and
@@ -2372,10 +2379,10 @@ agent's Profile this way, as the legacy client keeps its agents' Profiles out of
 | Concern | Rule |
 | --- | --- |
 | The rule | `DataCoreChromiumProfiles.deviceOnly(id:name:)`, the one function that decides the mark. Since the merge of `d19373f7`: every agent Profile, by the rule that hides it from every user-facing list (`PhiPreferences.AgentSpaces.isAgentProfile`, the filter of `ProfileManager.userAssignableProfiles`: the reserved name or an ID of `PhiAgentOnlyProfileIds`, which holds `PhiAgentFallbackProfileId`), so that what the user does not see is what stays on the device. Before that merge the rule was the fallback Profile alone (`isAgentFallbackProfile`, which dev removed). `Default` is never marked (`DataCoreNativeProfile.isDeviceOnly(id:name:agent:)`, which the core would refuse anyway) |
-| Where the mark is set | On every list the app gives the core: the answers of `observeProfiles`, `checkProfileNames` and `compareProfileNames` (`DataCoreProfiles`, from the bridge's list, `DataCoreChromiumProfiles.native`), and the first rows' `InitializeAccount` (`SpaceManager.ensureDataCoreFirstRowsIfReady`, the same function). Each entry is built by `DataCoreNativeProfile.message`. A Profile that the record proves deleted is still left out; the name checks still count a device-only Profile's name as taken |
-| What the app shows | Unchanged: the app hides the agent's Profile by its own rule on Chromium's surfaces and pickers. The read model's Profile values carry `deviceOnly` (`ProfileRow.device_only`); the only reader is the default-Space fallback, which never creates a Space in such a Profile. No new UI |
-| A Profile that is already in the account | The core refuses the mark and the Profile stays an account Profile (for example the agent's fallback Profile that an earlier build of this branch registered on a test account). Nothing on this branch cleans such a Profile up |
-| Converting a Profile (dev `3f2d4e71`, `368a3027`; since the merge of `ea473d12`) | An agent Profile becomes a user Profile by clearing the mark (`ProfileManager.setProfileAgentOnly`), and the store makes it ordinary, so it enters the account. A user's Profile does not become an agent Profile (`ProfileManager.convertsUserProfilesToAgentProfiles` false, answer `agent_conversion_unavailable`): the core neither says whether a native Profile is in the account nor takes one out of it, and it refuses the mark on such a Profile, so the app would hide a Profile that still syncs. New agent Profiles from Settings are created on the device and marked before they are published |
+| Where the mark is set | On every list the app gives the core: the answers of `observeProfiles`, `checkProfileNames` and `compareProfileNames` (`DataCoreProfiles`, from the bridge's list, `DataCoreChromiumProfiles.native`), and the first rows' `InitializeAccount` (`SpaceManager.ensureDataCoreFirstRowsIfReady`, the same function). Each entry is built by `DataCoreNativeProfile.message`. Since core ABI 1.71 each of the three answers holds the mount's list lock (`DataCoreProfileListGate`) from the read of the list until the core has the answer (`DataCoreEffects`), so that a conversion's mark cannot be overtaken by an older list (below). A Profile that the record proves deleted is still left out; the name checks still count a device-only Profile's name as taken |
+| What the app shows | Unchanged: the app hides the agent's Profile by its own rule on Chromium's surfaces and pickers. The read model's Profile values carry `deviceOnly` (`ProfileRow.device_only`); the only reader is the default-Space fallback, which never creates a Space in such a Profile. Since core ABI 1.71 they also carry `inAccount` and `leavingAccount` (`ProfileRow.in_account`, `leaving_account`), which the conversion reads (below) |
+| A Profile that is already in the account | The follow refuses the mark and the Profile stays an account Profile (for example the agent's fallback Profile that an earlier build of this branch registered on a test account). Only the conversion takes such a Profile out of the account (below); nothing cleans up a Profile that was marked outside it |
+| Converting a Profile (dev `3f2d4e71`, `368a3027`; since the merge of `ea473d12`) | Both ways, through `ProfileManager.setProfileAgentOnly`. A user's Profile becomes an agent Profile through the core's `MakeProfileDeviceOnly` (core ABI 1.71), then the app's mark; an agent Profile becomes a user Profile by clearing the mark, and the store makes it ordinary, so it enters the account as a new account Profile. See "Converting a Profile between the user and the agents" below. New agent Profiles from Settings are created on the device and marked before they are published |
 | The legacy export | The device domain carries `PhiAgentOnlyProfileIds` (an array of strings) and `PhiAgentFallbackProfileId` (a string) as the device holds them, each only when the device's persistent domain has it (`DataCoreLegacyExport.deviceDefaultsKeys`). Since the merge of `d19373f7` this branch writes both, as dev does (an agent-only Profile is created on the device with `ProfileManager.createProfile(agentOnly:)` and marked before it is published). The core's import keeps a legacy Profile device-only when its ID is in the set or is the fallback ID, or its name is the reserved name. The keys come from the device-level seal of the defaults (the M6-4 section above), as every listed device key |
 
 Hostless witnesses: `ProfileTests.testEveryListCarriesTheDeviceOnlyMarkAndDefaultIsNeverMarked`
@@ -2392,6 +2399,90 @@ Limit: the device-level seal of the defaults is taken once per data root and nev
 so a device whose seal an earlier build of this branch took, before the two keys were listed,
 exports neither; its legacy agents' Profiles are then imported as ordinary unmapped Profiles,
 and the store marks the fallback Profile at the next native list by this branch's rule.
+
+#### Converting a Profile between the user and the agents (core ABI 1.71)
+
+The dev line's conversion (`3f2d4e71`, `368a3027`, PHI-2627), with the core as the only
+owner of the sync state (core `docs/host-integration.md`, section 9, item 8;
+`docs/sync-design.md`, "Taking a Profile out of the account"). The cards, the confirmation
+alert and the answers to Settings and the agents are the dev line's.
+
+To an agent Profile (`ProfileManager.setProfileAgentOnly(_:agentOnly: true,
+removingFromAccount:)`, async):
+
+1. The app's own checks, as on the dev line: an unknown Profile (`unknown_profile`), one that
+   is an agent Profile already (nil), `Default` (`default_profile`), a Space of the Profile,
+   the user's deletion of it under way or an agent window of it (`profile_in_use`).
+2. Without a mounted store of the bound account, or with the core unavailable,
+   `profile_syncing`, and nothing is marked: a mark that the store does not follow would hide
+   a Profile that may stay in the account. This also holds while a store mounts.
+3. `MakeProfileDeviceOnly { store, profile, remove_from_account }`
+   (`AccountDataCore.makeProfileDeviceOnly`, `DataCoreProfileConversion.makeDeviceOnly`).
+4. On `MARKED`, `REMOVED` or `ALREADY` the app writes its mark
+   (`PhiPreferences.AgentSpaces.markAgentOnlyProfile`), republishes the Profiles, and asks
+   the store to follow the native list.
+
+Steps 3 and the mark of step 4 run under the mount's list lock (`DataCoreProfileListGate`,
+held by `DataCoreProfileConversion.makeDeviceOnly`). Each answer that carries the native list
+holds the same lock from the read of the list until `completeEffect` returns
+(`DataCoreEffects.handle`). So a list either reached the core before the command was sent,
+or it is read after the mark and carries it; no list without the mark reaches the core
+between the command's answer and the mark. The first rows (`InitializeAccount`) do not take
+the lock: the core accepts them only for a store without rows, and the command needs the
+Profile's row. The lock cannot hold a conversion against a list for ever. The core answers
+the command in one store transaction that asks nothing of the app, and its worker runs that
+work while other work waits for an effect. A list effect that a round raises while the
+command is in flight therefore waits for the mark, and the command's answer does not
+depend on it.
+
+| Core answer | App answer |
+| --- | --- |
+| `MARKED` (not in the account), `REMOVED` (left the account), `ALREADY` | nil: marked, republished, followed |
+| Refused `IN_ACCOUNT` | `profile_synced`: Settings shows the dev line's confirmation and calls again with `removingFromAccount: true`; agents never pass it |
+| Refused `IN_USE`, `DELETION_OPEN` | `profile_in_use` |
+| Refused `SYNC_PENDING`, `SETUP_OPEN`, `CLEANUP_PENDING`, `RENAME_OPEN`, `NOT_ENROLLED` | `profile_syncing` ("try again in a moment") |
+| Refused `NOT_FOUND`, `ABSENT` | `unknown_profile` |
+| Refused `DEFAULT_PROFILE` | `default_profile` |
+| The call failed (the session closed, an unexpected answer), or an unknown outcome or refusal | `sync_record_failed` |
+
+After `REMOVED` the core answers `UNMAPPED` for the Profile's Chromium passphrase and sends
+its passphrase notice. The notice asks for every Profile of the read model and every
+Profile whose passphrase is held (`AccountDataCore.refreshChromiumKeys`,
+`DataCoreChromiumKeys.ask`). Any answer other than `READY` drops the passphrase and tells
+Chromium, so the Profile's Chromium sync stops. This is read from the code and was not run.
+
+Settings: the card says that the Profile leaves sync when the mounted store's row is
+`inAccount` (`ProfilesSettingsView.isSyncedProfile`). The guest's store never syncs, so a
+guest converts locally (`MARKED`). The button shows for every Profile except `Default`, as
+on the dev line.
+
+To a user Profile (`agentOnly: false`): the app's checks as above, a unique, non-reserved
+name (`invalid_or_duplicate_name`), and `profile_syncing` while the store's row is
+`leavingAccount`. Then the mark is cleared, the Profiles are republished and the store
+follows: the row becomes ordinary and enters the account as a new account Profile (the old
+one is not taken up again). Without a mounted store the mark is cleared as before. The store
+keeps the row device-only while it leaves, whatever the list says.
+
+Known results, not handled:
+
+- If the app stops between the command's answer and the mark, the next lists do not mark
+  the Profile. Once its leaving ends the store makes it ordinary, and a syncing store
+  registers it as a new account Profile. Nothing is lost; the Profile shows as a user
+  Profile.
+- With several accounts on this Mac the mark is per device while the mapping is per
+  account. A store of another account that still maps the Profile refuses the mark at its
+  follow without an answer, and the app hides a Profile that stays in that account. The
+  legacy client behaves the same.
+- The dev line's differences that remain from the core's design (the mapping is removed at
+  once, only claimed Pins get a tombstone, inbound Pins of the removed Profile are held)
+  are listed in core `docs/sync-design.md`, "Taking a Profile out of the account".
+
+Hostless witnesses: `ProfileConversionTests` (the answer mapping, the order command → mark
+under the lock with a list effect that waits for it, no mark on a refusal or a failed call,
+the refusal without a store, the refusal of the way back while leaving) and
+`ProfileSessionTests.testARealStoreMakesAnUnmappedProfileDeviceOnlyOnTheConversion` (a real
+store answers `MARKED`, `ALREADY` and the refusals for `Default` and a Profile with a
+Space). `REMOVED` needs a paired store and is witnessed by the core only.
 
 ### R6: the legacy Profile rows
 
@@ -3331,7 +3422,7 @@ user needs of it is carried to the core path below.
 | A custom icon for a tab or a split, and the icon kept when a tab is pinned (`3ecf19f3`, `d9d43aef`, `7572e282`) | Ported. A tab's or a split's icon is Chromium's, as on dev. A Pin's icon is device-local data of the Pin row in the core (`PinWrite.setIcon`, ABI 1.37), and the core's creation and conversion commands write no icon, so the app sets it after the creation was taken: `BrowserState.carryPinIcons` waits for the creation ticket and then submits `.setIcon` for each new Pin that had an icon (a tab pinned, a bookmark pinned, a split pinned, a split made from a Pin, Pins moved to another window's Space). The undo of an icon change sets a Pin's icon the same way (`TabIconUndoCommand`). A Pin's icon does not sync, as before |
 | The omnibox shows custom titles and icons (`af07637b`) | Ported to the core's entities: a bookmark carries its icon, a solo Pin its device-local icon, a pinned split none, filtered as dev filters it (`OmniboxNativeSnapshotReader.customIcon`) |
 | A deleted Space's windows record nothing when they close (`4e63a26b`) | Ported. The user's deletion already passes `recordsNothing`; the two hides that the core asks for (`SpaceManager.takeWindowsOff`, a deletion's `hideSpace` and the replace of the device's data) pass it too. Dev's retention purge of a remotely deleted Space does not exist here: the core deletes for good |
-| Convert a Profile between the user and the agents (`3f2d4e71`), and a synced Profile that becomes an agent Profile by leaving the account (`368a3027`, PHI-2627) | Partly. Creating an agent Profile from Settings is taken: the Profile is made on the device and marked before it is published, so the store keeps it device-only ("Device-only Profiles"); a user's Profile from Settings is still made through the core (`addProfile`). An agent Profile back to a user Profile is taken: the mark is cleared and the store makes the Profile ordinary, so it enters the account by the core's rules. **A user's Profile to an agent Profile is off** (`ProfileManager.convertsUserProfilesToAgentProfiles` false; the extension message answers `agent_conversion_unavailable`, Settings shows no button for a user's Profile). Gap: dev takes a synced Profile out of the account first; the core (ABI 1.70) has no read of whether a native Profile is in the account and no call that takes an account Profile out of it while the device keeps it, and it refuses the device-only mark on such a Profile without telling the host, so the app would hide a Profile that still syncs. Not even an unmapped Profile is converted: a syncing store registers it soon after it is taken in, and the app cannot tell when that happened. What the core would need: the mapping state of a native Profile in the read model, and a command that leaves the account with one Profile (a tombstone that the other devices apply) and marks it device-only in one step |
+| Convert a Profile between the user and the agents (`3f2d4e71`), and a synced Profile that becomes an agent Profile by leaving the account (`368a3027`, PHI-2627) | Taken. Creating an agent Profile from Settings: the Profile is made on the device and marked before it is published, so the store keeps it device-only ("Device-only Profiles"); a user's Profile from Settings is still made through the core (`addProfile`). An agent Profile back to a user Profile: the mark is cleared and the store makes the Profile ordinary, so it enters the account by the core's rules (refused `profile_syncing` while it still leaves the account). A user's Profile to an agent Profile: since the core's `MakeProfileDeviceOnly` (ABI 1.71, an unreleased core commit pinned from source), the core marks a Profile that is not in the account, or takes one that is out of it after the user's confirmation (the dev line's card and alert; agents get `profile_synced`), and then the app marks it ("Converting a Profile between the user and the agents"). The switch `convertsUserProfilesToAgentProfiles` and the answer `agent_conversion_unavailable` are removed. Difference from dev: without a mounted store the conversion is refused (`profile_syncing`) where dev marked an unmapped Profile locally |
 | Start over without the old data on stable builds (`7065e3b4`) | Ported in a commit of its own after the merge commit, so that it can be reverted alone: `DataCoreSyncBackend.offersStartOver` is true in every build, as dev's `KeyEnvelopeAPIClient.resetRequestsAvailable` is ("Starting sync over", "Which builds"). Production has had the routes since 2026-12-09. This lifts, for builds that talk to production, the owner's decision of 2026-12-08 that kept asking to start over to test builds while production had no routes; Canary talks to staging and offered it before |
 | Favicon fast paths for Pins (`479147c8`) and bookmarks (`0537bd5d`) | Not taken as code: both are legacy store notifications. The Pin facade's `pinUpdates(at:)` already delivers only to the places whose list changed, and the bookmark tree delivery already applies a row's favicon in place when the tree's shape is the same; dev's in-place favicon apply (`Bookmark.applyStoredFaviconData`) is taken there. A favicon-only delivery of the core's adapters would be new adapter work; it is a possible performance follow-up, not a data question |
 | Library screenshots kept per account (`c922adca`) | Taken: the screenshots live in the account's directory (`Media`), outside the core's store. Dev moves the guest's screenshots to the account in the legacy guest import, which this branch does not call, so a guest's screenshots stay with the guest's data, as the rest of it does ("The guest's store") |

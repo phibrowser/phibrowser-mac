@@ -295,8 +295,7 @@ struct ProfilesSettingsView: View {
                 VStack(alignment: .leading, spacing: 16) {
                     ProfileDetailSettingsView(profileId: profileId)
                     if let profile = selectedProfile,
-                       profileId != LocalStore.defaultProfileId,
-                       isAgentProfile(profile) || ProfileManager.convertsUserProfilesToAgentProfiles {
+                       profileId != LocalStore.defaultProfileId {
                         profileConversionCard(profile)
                     }
                 }
@@ -318,11 +317,13 @@ struct ProfilesSettingsView: View {
 
     private func profileConversionCard(_ profile: PhiBrowserProfile) -> some View {
         let agentOnly = isAgentProfile(profile)
-        // On the data core's integration branch a user's profile is not
-        // converted (`ProfileManager.convertsUserProfilesToAgentProfiles`), so
-        // the dev line's warning for a synced profile has no place here.
+        // A profile sync has registered becomes an agent profile only by
+        // leaving the account; say so before the user clicks.
+        let synced = !agentOnly && isSyncedProfile(profile)
         let description = agentOnly
             ? NSLocalizedString("settings.profiles.userConversion.description", value: "Show this profile in your profile lists and make it available for your Spaces.", comment: "Profiles settings - explanation of converting an agent profile to a user profile")
+            : synced
+            ? NSLocalizedString("settings.profiles.agentConversion.syncedDescription", value: "Hide this profile from your profile lists and use it for agent browsing. It will be removed from sync and deleted from your other synced devices.", comment: "Profiles settings - explanation of converting a synced profile to agent-only, which removes it from the user's other synced devices")
             : NSLocalizedString("settings.profiles.agentConversion.description", value: "Hide this profile from your profile lists and use it for agent browsing.", comment: "Profiles settings - explanation of converting a profile to agent-only")
         let title = agentOnly
             ? NSLocalizedString("settings.profiles.userConversion.button", value: "Mark as User Profile", comment: "Profiles settings - converts the selected agent profile to a user profile")
@@ -340,7 +341,18 @@ struct ProfilesSettingsView: View {
     }
 
     private func convert(_ profile: PhiBrowserProfile, toAgentOnly agentOnly: Bool) {
-        let error = profileManager.setProfileAgentOnly(profile.profileId, agentOnly: agentOnly)
+        Task { @MainActor in
+            var error = await profileManager.setProfileAgentOnly(profile.profileId, agentOnly: agentOnly)
+            if error == "profile_synced" {
+                guard Self.confirmRemovalFromAccount(profile) else { return }
+                error = await profileManager.setProfileAgentOnly(profile.profileId, agentOnly: agentOnly,
+                                                                 removingFromAccount: true)
+            }
+            showConversionResult(error, toAgentOnly: agentOnly)
+        }
+    }
+
+    private func showConversionResult(_ error: String?, toAgentOnly agentOnly: Bool) {
         guard let error else {
             if agentOnly { showsAgentProfiles = true }
             return
@@ -350,10 +362,45 @@ struct ProfilesSettingsView: View {
             conversionFailureMessage = NSLocalizedString("settings.profiles.userConversion.nameRequired", value: "Rename this profile to a unique, non-reserved name first.", comment: "Profiles settings - a converted user profile needs an available, non-reserved name")
         case "profile_in_use":
             conversionFailureMessage = NSLocalizedString("settings.profiles.conversion.inUse", value: "This profile is in use. Close agent windows and remove any Spaces using it before changing its type.", comment: "Profiles settings - conversion refused while a Space or agent window uses the profile")
+        case "profile_syncing":
+            conversionFailureMessage = NSLocalizedString("settings.profiles.conversion.syncing", value: "Sync is still updating this profile. Please try again in a moment.", comment: "Profiles settings - conversion refused while sync is still registering the profile, catching up with the account, or removing the profile from it")
+        case "sync_record_failed":
+            conversionFailureMessage = ProfileDeletionFlow.syncRecordFailedMessage
         default:
             conversionFailureMessage = NSLocalizedString("settings.profiles.conversion.unavailable", value: "The profile is unavailable. Please try again.", comment: "Profiles settings - profile conversion could not find an eligible profile")
         }
         conversionFailed = true
+    }
+
+    /// Asks before a synced profile leaves the account: its copies on the
+    /// user's other synced devices are deleted.
+    private static func confirmRemovalFromAccount(_ profile: PhiBrowserProfile) -> Bool {
+        let configuration = PhiAlertAppKitConfiguration(
+            title: String(
+                format: NSLocalizedString("settings.profiles.agentConversion.removeFromSyncTitle", value: "Remove \u{201C}%@\u{201D} from sync?", comment: "Title of the confirmation shown before a synced profile is converted to an agent profile; the argument is the profile name"),
+                profile.displayName
+            ),
+            message: NSLocalizedString("settings.profiles.agentConversion.removeFromSyncMessage", value: "Agent profiles don’t sync. This profile will be removed from your account and deleted from your other synced devices, including its browser data there. On this Mac, it stays as an agent profile with its data.", comment: "Body of the confirmation shown before a synced profile is converted to an agent profile"),
+            style: .critical,
+            secondaryAction: PhiAlertAppKitAction(
+                NSLocalizedString("settings.profiles.agentConversion.removeFromSyncCancelButton", value: "Cancel", comment: "Cancel button of the confirmation shown before a synced profile is converted to an agent profile"),
+                response: .alertSecondButtonReturn
+            ),
+            primaryAction: PhiAlertAppKitAction(
+                NSLocalizedString("settings.profiles.agentConversion.removeFromSyncConfirmButton", value: "Remove and Mark as Agent Profile", comment: "Confirm button that removes a synced profile from sync and converts it to an agent profile"),
+                role: .primary,
+                response: .alertFirstButtonReturn
+            )
+        )
+        return NSApp.runPhiAlert(configuration) == .alertFirstButtonReturn
+    }
+
+    /// Whether the profile is in the account: the mounted store maps it to
+    /// an account Profile (core ABI 1.71, `ProfileRow.in_account`). The
+    /// guest's store and a store that is not mounted say no; the core's
+    /// answer to the conversion decides in any case.
+    private func isSyncedProfile(_ profile: PhiBrowserProfile) -> Bool {
+        AccountController.shared.localDataAccount?.dataCore.profileRow(profile.profileId)?.inAccount == true
     }
 
     // MARK: - Selection

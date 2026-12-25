@@ -703,7 +703,7 @@ final class ProfileSessionTests: XCTestCase {
     /// A real session on a temporary store whose effects the executors
     /// answer over `fake`; the directory is removed by the caller.
     private func openSession(_ directory: URL, _ fake: FakeProfiles) async throws
-        -> (session: AccountSession, effects: DataCoreEffects) {
+        -> (session: AccountSession, effects: DataCoreEffects, profiles: DataCoreProfiles) {
         let storeDirectory = directory.appendingPathComponent("store", isDirectory: true)
         try FileManager.default.createDirectory(at: storeDirectory, withIntermediateDirectories: true)
         var request = Phi_Host_V1_OpenRequest()
@@ -722,7 +722,7 @@ final class ProfileSessionTests: XCTestCase {
                                       streamTransport: DataCoreURLSessionStreams(configuration: FakeHost.configuration()),
                                       profiles: profiles)
         session.onEffect { effects.handle($0) }
-        return (session, effects)
+        return (session, effects, profiles)
     }
 
     func testARealSessionMakesAndRenamesAProfileThroughTheExecutors() async throws {
@@ -731,7 +731,7 @@ final class ProfileSessionTests: XCTestCase {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         let fake = try FakeProfiles(names: [("Default", "Person 1")])
-        let (session, effects) = try await openSession(directory, fake)
+        let (session, effects, _) = try await openSession(directory, fake)
         let rows = try await session.execute(operation: UUID()) {
             var native = Phi_Host_V1_NativeProfile()
             native.id = "Default"
@@ -768,7 +768,7 @@ final class ProfileSessionTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: directory) }
         let fake = try FakeProfiles(names: [("Default", "Person 1"), ("Profile 1", "Work"), ("Profile 2", "Helper")])
         fake.deviceOnlyProfiles = ["Profile 2"]
-        let (session, effects) = try await openSession(directory, fake)
+        let (session, effects, _) = try await openSession(directory, fake)
         let natives = await fake.profiles() ?? []
         let rows = try await session.execute(operation: UUID()) {
             $0.initializeAccount.profiles = natives.map(\.message)
@@ -803,6 +803,55 @@ final class ProfileSessionTests: XCTestCase {
         expected["Profile 2"] = false
         shown = try await marks()
         XCTAssertEqual(shown, expected)
+        effects.closeStreams()
+        _ = try await session.close()
+    }
+
+    /// The conversion to an agent Profile on a real store (core ABI 1.71):
+    /// a Profile that is not in the account is marked device-only at once
+    /// (`MARKED`), the app's mark follows under the mount's list lock, the
+    /// next follow keeps it, and the core refuses `Default` and a Profile it
+    /// does not have. A second conversion answers `ALREADY`.
+    func testARealStoreMakesAnUnmappedProfileDeviceOnlyOnTheConversion() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("data-core-profile-conversion-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let fake = try FakeProfiles(names: [("Default", "Person 1"), ("Profile 1", "Work")])
+        let (session, effects, profiles) = try await openSession(directory, fake)
+        let natives = await fake.profiles() ?? []
+        let rows = try await session.execute(operation: UUID()) {
+            $0.initializeAccount.profiles = natives.map(\.message)
+            $0.initializeAccount.owner = "Default"
+            $0.initializeAccount.rootTitle = "Bookmarks"
+            $0.initializeAccount.preferences = Self.capturedPreferences()
+        }
+        guard case .changed? = rows.kind else { return XCTFail("\(rows)") }
+        func row(_ id: String) async throws -> Phi_Host_V1_ProfileRow? {
+            try await session.refresh(.profiles).profiles.profiles.first { $0.id == id }
+        }
+        let before = try await row("Profile 1")
+        XCTAssertEqual(before?.deviceOnly, false)
+        XCTAssertEqual(before?.inAccount, false)
+
+        let converted = await DataCoreProfileConversion.makeDeviceOnly(
+            profile: "Profile 1", removeFromAccount: false, works: session, gate: profiles.listGate) {
+                fake.deviceOnlyProfiles = ["Profile 1"]
+            }
+        XCTAssertEqual(converted, .converted(.marked))
+        let followed = try await session.followNativeProfiles()
+        XCTAssertNotEqual(followed.outcome, .unavailable, "\(followed)")
+        let after = try await row("Profile 1")
+        XCTAssertEqual(after?.deviceOnly, true)
+        XCTAssertEqual(after?.inAccount, false)
+        XCTAssertEqual(after?.leavingAccount, false)
+
+        let again = try await session.makeProfileDeviceOnly(profile: "Profile 1", removeFromAccount: false)
+        XCTAssertEqual(again.outcome, .already)
+        let defaultProfile = try await session.makeProfileDeviceOnly(profile: "Default", removeFromAccount: true)
+        XCTAssertEqual(DataCoreProfileConversion.result(of: defaultProfile), .refused(.defaultProfile))
+        let missing = try await session.makeProfileDeviceOnly(profile: "Profile 9", removeFromAccount: false)
+        XCTAssertEqual(DataCoreProfileConversion.result(of: missing), .refused(.unknownProfile))
         effects.closeStreams()
         _ = try await session.close()
     }

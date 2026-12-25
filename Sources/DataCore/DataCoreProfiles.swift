@@ -131,6 +131,12 @@ final class DataCoreProfiles: Sendable {
     /// operation.
     private let store: Data
     private let mint: @Sendable () -> Data
+    /// The lock of this mount over the native list that the core is given
+    /// (`DataCoreProfileListGate`): `DataCoreEffects` holds it for each
+    /// answer that carries the list (`carriesNativeList`), and the
+    /// conversion to an agent Profile holds it from its command to the app's
+    /// mark (`AccountDataCore.makeProfileDeviceOnly`).
+    let listGate = DataCoreProfileListGate()
 
     init(record: DataCoreProfileRecord, bridge: DataCoreProfileBridge, store: Data,
          mint: @escaping @Sendable () -> Data = DataCoreProfiles.randomIncarnation) {
@@ -150,6 +156,19 @@ final class DataCoreProfiles: Sendable {
         switch effect.kind {
         case .observeProfiles?, .checkProfileNames?, .compareProfileNames?, .createProfile?,
              .renameProfile?, .observeProfile?, .deleteProfile?:
+            return true
+        default:
+            return false
+        }
+    }
+
+    /// Whether the answer to the effect carries the native list with its
+    /// device-only marks, which the store follows. The first rows of
+    /// `InitializeAccount` carry it too, but the core accepts them only for a
+    /// store without rows, and a conversion needs the Profile's row.
+    static func carriesNativeList(_ effect: Phi_Host_V1_Effect) -> Bool {
+        switch effect.kind {
+        case .observeProfiles?, .checkProfileNames?, .compareProfileNames?:
             return true
         default:
             return false

@@ -560,17 +560,29 @@ extension AgentSpaceRouter {
         }
     }
 
-    /// Converts an existing profile between agent-only and user ownership.
-    static func handleProfilesMark(context: ExtensionMessageContext, agentOnly: Bool) -> String? {
+    /// `agentSpace.profiles.markAgent` / `markUser` — async: converts an
+    /// existing profile between agent-only and user ownership
+    /// (`ProfileManager.setProfileAgentOnly`; the data core answers the
+    /// conversion to an agent profile). An agent never takes a profile out of
+    /// the account: a profile in it is refused with `profile_synced`, and only
+    /// the user does that in Settings.
+    static func handleProfilesMark(context: ExtensionMessageContext, agentOnly: Bool) {
+        let requestId = context.requestId
         guard let obj = json(context.payload),
               let profileId = obj["profileId"] as? String, !profileId.isEmpty else {
-            return invalid()
-        }
-        return MainActor.assumeIsolated {
-            if let error = ProfileManager.shared.setProfileAgentOnly(profileId, agentOnly: agentOnly) {
-                return failure(error)
+            MainActor.assumeIsolated {
+                ExtensionMessaging.shared.sendResponse(invalid(), requestId: requestId)
             }
-            return encode(["ok": true, "profileId": profileId, "agentOnly": agentOnly])
+            return
+        }
+        Task { @MainActor in
+            let reply: String
+            if let error = await ProfileManager.shared.setProfileAgentOnly(profileId, agentOnly: agentOnly) {
+                reply = failure(error)
+            } else {
+                reply = encode(["ok": true, "profileId": profileId, "agentOnly": agentOnly])
+            }
+            ExtensionMessaging.shared.sendResponse(reply, requestId: requestId)
         }
     }
 

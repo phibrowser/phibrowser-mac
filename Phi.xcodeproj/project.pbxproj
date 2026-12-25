@@ -784,6 +784,7 @@
 		DC0A0000000000000000005F /* DataCoreSyncCleanup.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC0A0000000000000000005E /* DataCoreSyncCleanup.swift */; };
 		DC0A00000000000000000061 /* DataCoreReplace.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC0A00000000000000000060 /* DataCoreReplace.swift */; };
 		DC0A00000000000000000063 /* DataCoreProfileDeletion.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC0A00000000000000000062 /* DataCoreProfileDeletion.swift */; };
+		DC0A00000000000000000079 /* DataCoreProfileConversion.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC0A00000000000000000078 /* DataCoreProfileConversion.swift */; };
 		DC0A0000000000000000006B /* ErrorLogDescription.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC0A0000000000000000006A /* ErrorLogDescription.swift */; };
 		DC0A00000000000000000066 /* DataCoreSyncBackend.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC0A00000000000000000065 /* DataCoreSyncBackend.swift */; };
 		DC0A0000000000000000006E /* DataCoreAccountDeletion.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC0A0000000000000000006D /* DataCoreAccountDeletion.swift */; };
@@ -1716,6 +1717,7 @@
 		DC0A0000000000000000005E /* DataCoreSyncCleanup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DataCoreSyncCleanup.swift; sourceTree = "<group>"; };
 		DC0A00000000000000000060 /* DataCoreReplace.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DataCoreReplace.swift; sourceTree = "<group>"; };
 		DC0A00000000000000000062 /* DataCoreProfileDeletion.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DataCoreProfileDeletion.swift; sourceTree = "<group>"; };
+		DC0A00000000000000000078 /* DataCoreProfileConversion.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DataCoreProfileConversion.swift; sourceTree = "<group>"; };
 		DC0A0000000000000000006A /* ErrorLogDescription.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ErrorLogDescription.swift; sourceTree = "<group>"; };
 		DC0A00000000000000000065 /* DataCoreSyncBackend.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DataCoreSyncBackend.swift; sourceTree = "<group>"; };
 		DC0A0000000000000000006D /* DataCoreAccountDeletion.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DataCoreAccountDeletion.swift; sourceTree = "<group>"; };
@@ -3520,6 +3522,7 @@
 				DC0A0000000000000000005E /* DataCoreSyncCleanup.swift */,
 				DC0A00000000000000000060 /* DataCoreReplace.swift */,
 				DC0A00000000000000000062 /* DataCoreProfileDeletion.swift */,
+				DC0A00000000000000000078 /* DataCoreProfileConversion.swift */,
 				DC0A00000000000000000065 /* DataCoreSyncBackend.swift */,
 				DC0A0000000000000000006D /* DataCoreAccountDeletion.swift */,
 				DC0A0000000000000000006F /* DataCoreHeldInput.swift */,
@@ -4407,6 +4410,7 @@
 				DC0A0000000000000000005F /* DataCoreSyncCleanup.swift in Sources */,
 				DC0A00000000000000000061 /* DataCoreReplace.swift in Sources */,
 				DC0A00000000000000000063 /* DataCoreProfileDeletion.swift in Sources */,
+				DC0A00000000000000000079 /* DataCoreProfileConversion.swift in Sources */,
 				DC0A0000000000000000006B /* ErrorLogDescription.swift in Sources */,
 				DC0A00000000000000000066 /* DataCoreSyncBackend.swift in Sources */,
 				DC0A0000000000000000006E /* DataCoreAccountDeletion.swift in Sources */,

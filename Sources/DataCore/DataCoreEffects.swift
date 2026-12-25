@@ -105,8 +105,17 @@ final class DataCoreEffects: @unchecked Sendable {
                 return
             }
             Task.detached {
-                let completion = await profiles.answer(effect)
-                try? answers.completeEffect(completion)
+                if DataCoreProfiles.carriesNativeList(effect) {
+                    // From the read of the list until the core has the
+                    // answer (`DataCoreProfileListGate`).
+                    await profiles.listGate.run {
+                        let completion = await profiles.answer(effect)
+                        try? answers.completeEffect(completion)
+                    }
+                } else {
+                    let completion = await profiles.answer(effect)
+                    try? answers.completeEffect(completion)
+                }
                 note?(Self.timing(Self.profileEffect(effect), asked))
             }
         case _ where DataCoreSpaceEffects.handles(effect):

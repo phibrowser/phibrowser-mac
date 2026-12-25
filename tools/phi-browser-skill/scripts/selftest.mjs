@@ -49,10 +49,21 @@ body{height:2400px;margin:0}
 #input-field{position:absolute;left:120px;top:180px;width:280px;height:40px}
 #reject-field{position:absolute;left:120px;top:280px;width:280px;height:40px}
 #format-field{position:absolute;left:120px;top:380px;width:280px;height:40px}
+#pick-field{position:absolute;left:120px;top:480px;width:280px;height:40px}
 </style>
 <input id="input-field" value="old">
 <input id="reject-field" value="locked">
 <input id="format-field">
+<select id="pick-field">
+  <option value="a">Apple</option>
+  <optgroup label="Nuts">
+    <option value="h">Hazel</option>
+    <option value="p" disabled>Pecan</option>
+  </optgroup>
+  <option value="x" style="display:none">Hidden</option>
+  <hr>
+  <option value="f">Fig</option>
+</select>
 <button id="input-target">Input target</button><script>
 window.inputTrace = []
 window.inputClicked = false
@@ -489,6 +500,78 @@ async function main() {
         formatted?.done === true && formatted?.verified === false
           && formatValue === 'ABC',
         JSON.stringify({ formatted, formatValue }))
+
+  // --- native select: picked from its menu as a person picks ----------------
+  // The menu is native on macOS, where no CDP input reaches it. A Phi build
+  // with PhiAgentSpace.captureSelectPopup holds the menu instead of showing
+  // it and takes the choice through the menu's own channel; an older build
+  // gets the value setter, and must not be pressed at all (a press there
+  // opens the native menu, which nothing can dismiss).
+  const pickTrace = `window.inputTrace
+    .filter((e) => e.target === 'pick-field' && ['mousedown', 'mouseup',
+      'click', 'input', 'change'].includes(e.type))
+    .map((e) => ({ type: e.type, trusted: e.trusted }))`
+  // Ask the browser, not the page's trace, which build this is: a build that
+  // has the commands and still fills by the setter is the failure this
+  // section exists to catch. The probe names no real target and holds nothing.
+  const probe = await H.cdp('PhiAgentSpace.captureSelectPopup',
+                            { targetId: 'selftest-no-such-target', timeoutMs: 50 })
+    .then(() => 'answered', (err) => String(err?.message || err))
+  // A build with the command refuses the target; one without it does not
+  // know the method. Anything else (a timeout, a dropped socket) says nothing
+  // about the build, and guessing would fail the wrong path below.
+  const hasCommand = /No target with given id found/i.test(probe)
+  const lacksCommand = /wasn't found|unknown method|method not found/i.test(probe)
+  check('the select menu probe tells which build this is',
+        hasCommand !== lacksCommand, probe)
+  const canHoldMenu = hasCommand
+  if (!canHoldMenu) {
+    console.log('  note: this Phi build cannot hold a select menu ' +
+                '(no PhiAgentSpace.captureSelectPopup); checking the setter path')
+  }
+  const fromMenu = (types, trace) =>
+    types.join(' ') === 'mousedown mouseup click input change click'
+      && trace.every((e) => e.trusted)
+  // The setter's whole footprint: one script-made input, then one change.
+  const fromSetter = (types, trace) =>
+    types.join(' ') === 'input change' && trace.every((e) => !e.trusted)
+  const pickBy = async (value, options) => {
+    await H.js('window.inputTrace = []')
+    const result = await H.fillInput('#pick-field', value, options)
+    const seen = await H.js(`({
+      value: document.getElementById('pick-field').value,
+      trace: ${pickTrace}
+    })`)
+    return { result, ...seen, types: seen.trace.map((e) => e.type) }
+  }
+
+  await H.js('scrollTo(0, 0)')
+  const byLabel = await pickBy('Fig')
+  check('fillInput chooses a native select option by its visible label',
+        byLabel.result?.done === true && byLabel.value === 'f', byLabel.value)
+  if (canHoldMenu) {
+    // Blink's own sequence for a pick from the native menu: the press, the
+    // release and click it makes up for the release the menu swallows, the
+    // choice, and the click that follows a choice.
+    check('a select is picked from its held menu, as a person picks',
+          fromMenu(byLabel.types, byLabel.trace), byLabel.types.join(' '))
+  } else {
+    check('a build that cannot hold a select menu is set without any press',
+          fromSetter(byLabel.types, byLabel.trace), byLabel.types.join(' '))
+  }
+
+  const grouped = await pickBy('h')
+  check('fillInput chooses a grouped select option by its value',
+        grouped.value === 'h'
+          && (canHoldMenu ? fromMenu(grouped.types, grouped.trace)
+                          : fromSetter(grouped.types, grouped.trace)),
+        grouped.value + ' ' + grouped.types.join(' '))
+
+  const instantPick = await pickBy('a', { instant: true })
+  check('an instant select fill uses the setter and never presses',
+        instantPick.value === 'a'
+          && fromSetter(instantPick.types, instantPick.trace),
+        instantPick.types.join(' '))
 
   // --- drag fidelity: press, held trusted motion, release -------------------
   await H.js('scrollTo(0, 0); window.inputTrace = []')

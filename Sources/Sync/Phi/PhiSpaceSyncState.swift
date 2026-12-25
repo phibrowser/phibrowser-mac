@@ -686,6 +686,33 @@ final class PhiSpaceSyncState {
         return uuid
     }
 
+    /// Takes a mapped local Profile out of the account while it stays on this Mac (PHI-2627: a
+    /// synced, unused Profile the user turns into an agent profile). Persists a detached journal
+    /// entry, so the engine publishes the Profile's tombstone and its other synced devices delete
+    /// their copy, then withdraws the Profile's sync key. The mapping is kept, as for a deletion:
+    /// it is what keeps auto-create from growing the account Profile back before the tombstone
+    /// commits; retention drops it. nil for an unmapped Profile. Throws when the entry could not be
+    /// saved; the caller must then leave the Profile as it is.
+    func detachLocalProfileFromAccount(localProfileId: String) throws -> String? {
+        guard let uuid = globalUuidLookup?(localProfileId) else { return nil }
+        guard let store = profileDeletionIntentStore else { throw PhiProfileDeletionError.intentNotSaved }
+        var intents = store.load()
+        intents[uuid] = PhiProfileDeletionIntent.detachedValue(localProfileId: localProfileId)
+        guard store.save(intents) else { throw PhiProfileDeletionError.intentNotSaved }
+        // No Chromium operation follows, so the withdrawal ends at once: an agent profile is not
+        // in the list a mapping pass reads, so nothing resolves its key again.
+        withdrawProfileKey?(localProfileId)
+        finishProfileKeyWithdrawal?(localProfileId)
+        deliver(.recordLocalProfileDeletion(syncUuid: uuid))
+        return uuid
+    }
+
+    /// Whether `localProfileId` left the account and its tombstone has not committed yet.
+    func isDetachingFromAccount(localProfileId: String) -> Bool {
+        let detached = PhiProfileDeletionIntent.detachedValue(localProfileId: localProfileId)
+        return profileDeletionIntents().values.contains(detached)
+    }
+
     /// The Chromium deletion failed: forget the intent and give the Profile its key back.
     func cancelLocalProfileDeletion(syncUuid: String, localProfileId: String) {
         locallyDeletingProfileUuids.remove(syncUuid)

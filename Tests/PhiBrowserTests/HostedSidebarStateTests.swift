@@ -613,6 +613,75 @@ final class HostedSidebarStateTests: XCTestCase {
         XCTAssertNil(root.backdrop)
     }
 
+    func testNativeFullscreenEscapePairsThePressWithReleaseOrCancellation() throws {
+        // Deliver the native cancel action to the fixture's own window.
+        // NSApp's key window can belong to the test host during startup.
+        final class Button: NSButton {
+            override func keyDown(with event: NSEvent) {
+                window?.cancelOperation(self)
+            }
+        }
+
+        final class Session: SpaceSessionWindowController {
+            var presses = 0
+            var releases = 0
+            var postPasses = 0
+
+            override func beginFullscreenEscape() -> (() -> Void)? {
+                presses += 1
+                return { [weak self] in self?.releases += 1 }
+            }
+
+            override func postHandleKeyEquivalent(_ event: NSEvent) -> PhiKeyEquivalentHandling {
+                postPasses += 1
+                return .unhandled
+            }
+        }
+
+        let slot = makeSlot()
+        let window = try XCTUnwrap(slot.shell?.window)
+        let state = makeState(spaceId: "first")
+        let session = Session(window: window, windowId: state.windowId,
+            profileId: state.profileId, spaceId: state.spaceId, account: store.account,
+            slot: slot, browserState: state, dormant: true)
+        fixtureSessions.append(session)
+        session.presentInShell(completing: false, deferringChromium: true)
+        let button = Button(title: "Focus", target: nil, action: nil)
+        window.contentView?.addSubview(button)
+        window.orderFront(nil)
+        XCTAssertTrue(window.makeFirstResponder(button))
+        state.toggleFullScreenMode(true)
+
+        func escape(_ type: NSEvent.EventType, repeatKey: Bool = false) throws {
+            let event = try XCTUnwrap(NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}",
+                isARepeat: repeatKey, keyCode: 53))
+            window.sendEvent(event)
+        }
+
+        try escape(.keyDown)
+        try escape(.keyDown, repeatKey: true)
+        XCTAssertEqual(session.presses, 1)
+        XCTAssertEqual(session.postPasses, 0, "The accelerator pass must not start a second hold")
+        try escape(.keyUp)
+        XCTAssertEqual(session.releases, 1)
+        XCTAssertTrue(window.firstResponder === button)
+
+        state.toggleFullScreenMode(false)
+        try escape(.keyDown)
+        try escape(.keyUp)
+        XCTAssertEqual(session.presses, 1, "Windowed Esc must keep its regular shortcut path")
+        XCTAssertEqual(session.postPasses, 1)
+
+        state.toggleFullScreenMode(true)
+        try escape(.keyDown)
+        window.resignKey()
+        XCTAssertEqual(session.releases, 2, "The release can go to another window")
+        try escape(.keyUp)
+        XCTAssertEqual(session.releases, 2)
+    }
+
     func testConcealingASessionDropsItsLiftedFullscreenPage() async throws {
         let slot = makeSlot()
         let first = makeSession(in: slot, spaceId: UUID().uuidString)

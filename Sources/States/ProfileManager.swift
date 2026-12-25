@@ -290,8 +290,16 @@ final class ProfileManager: ObservableObject {
 
     /// Changes whether an existing profile belongs to agents, preserving its
     /// browser data. Repeating a successful conversion is safe.
+    ///
+    /// A profile sync has registered with the account leaves sync only when
+    /// `removingFromAccount` is set, which the caller passes after the user
+    /// confirmed: the account Profile is then tombstoned, so the user's other
+    /// synced devices delete their copy, while this Mac keeps it as an agent
+    /// profile (PHI-2627). Without it such a profile is refused with
+    /// `profile_synced`.
     @MainActor
-    func setProfileAgentOnly(_ profileId: String, agentOnly: Bool) -> String? {
+    func setProfileAgentOnly(_ profileId: String, agentOnly: Bool,
+                             removingFromAccount: Bool = false) -> String? {
         guard refresh(), let profile = profile(for: profileId) else { return "unknown_profile" }
         let wasAgentOnly = PhiPreferences.AgentSpaces.isAgentProfile(
             profileId: profileId, displayName: profile.displayName)
@@ -302,19 +310,53 @@ final class ProfileManager: ObservableObject {
               !AgentSpaceManager.shared.shadowWindowsByTaskId.values.contains(where: { $0.profileId == profileId }) else {
             return "profile_in_use"
         }
+        let syncState = PhiSpaceSyncState.shared
+        let controller = PhiChromiumCoordinator.shared.syncKeyController
         if agentOnly {
-            // Agent profiles are excluded from sync. Keep an existing (or currently
-            // being established) account identity intact rather than orphaning it.
-            if let controller = PhiChromiumCoordinator.shared.syncKeyController,
-               !controller.canMarkProfileAsAgent(profileId: profileId) {
-                return "profile_synced_or_syncing"
+            // Agent profiles are excluded from sync. An account identity is never
+            // orphaned: it is either absent, or removed from the account below.
+            switch controller?.agentProfileEligibility(profileId: profileId) ?? .local {
+            case .busy:
+                return "profile_syncing"
+            case .local:
+                PhiPreferences.AgentSpaces.markAgentOnlyProfile(profileId)
+            case .synced:
+                guard removingFromAccount else { return "profile_synced" }
+                // Only once this Mac has read every Space in the account can it
+                // tell that no Space on another device uses the profile:
+                // `blocksProfileDeletion` fails open before that.
+                guard syncState.hasDrainedFullReplay else { return "profile_syncing" }
+                do {
+                    guard try syncState.detachLocalProfileFromAccount(localProfileId: profileId) != nil else {
+                        return "profile_syncing"
+                    }
+                } catch {
+                    AppLogError("[ProfileManager] could not persist the sync removal of a profile")
+                    return "sync_record_failed"
+                }
+                PhiPreferences.AgentSpaces.markAgentOnlyProfile(profileId)
             }
-            PhiPreferences.AgentSpaces.markAgentOnlyProfile(profileId)
         } else {
             // User profiles need a unique name, including when reclaiming the
             // dedicated profile whose reserved name identifies it as agent-only.
             guard !displayNameExists(profile.displayName, excluding: profileId) else {
                 return "invalid_or_duplicate_name"
+            }
+            // A profile that left the account keeps its mapping until its
+            // tombstone commits. Back among the user's profiles with that
+            // mapping, sync would read it as a deleted account Profile that
+            // still exists and delete it here, so the stale mapping is dropped
+            // first and the profile registers as a new account Profile. A
+            // mapping whose account Profile is live is kept: that profile
+            // simply resumes syncing.
+            if syncState.isDetachingFromAccount(localProfileId: profileId) {
+                return "profile_syncing"
+            }
+            if let controller, let uuid = controller.mappedGlobalUuid(profileId: profileId) {
+                guard let view = syncState.accountProfileEntityView else { return "profile_syncing" }
+                if view.deletedUuids.contains(uuid) {
+                    controller.removeMapping(forProfileId: profileId)
+                }
             }
             PhiPreferences.AgentSpaces.forgetAgentOnlyProfile(profileId)
         }

@@ -35,7 +35,7 @@ final class LibrarySidebarController {
     private weak var host: LibraryHost?
     private var layoutSubscriptions = Set<AnyCancellable>()
     private var previewPanel: PreviewPanel?
-    private var previewObserver: NSObjectProtocol?
+    private var previewObservers: [NSObjectProtocol] = []
     private var themeSubscription: AnyCancellable?
 
     init(session: SpaceSessionWindowController) {
@@ -90,7 +90,14 @@ final class LibrarySidebarController {
 
     // MARK: Placement
 
-    private var width: CGFloat { module.navigationState.selection.sidebarWidth }
+    private var width: CGFloat {
+        module.navigationState.selection.sidebarWidth(spaceCount: SpaceManager.shared.userSpaces.count)
+    }
+
+    private func updateWidth() {
+        guard isVisible else { return }
+        host?.setLibraryWidth(width, pushesPage: module.navigationState.selection.pushesPage, animated: true)
+    }
 
     /// Puts Library where the window's layout calls for it.
     private func place() {
@@ -103,21 +110,23 @@ final class LibrarySidebarController {
         placement = covers ? .coveringTabs : .docked
         module.navigationState.coversTabs = !split.isSidebarCollapsed
         updateWindowControls()
-        newHost.showLibrary(pane, width: width, animated: true)
+        newHost.showLibrary(pane, width: width, pushesPage: module.navigationState.selection.pushesPage, animated: true)
         session.refreshTrafficLightVisibility()
         updatePreviewPanel()
     }
 
-    /// The window controls are over Library when it takes the sidebar's place. Full screen hides them,
-    /// and with the sidebar on the right they are on its far side.
+    /// In the sidebar's place Library has its rail at the window's edge, under the window controls,
+    /// which full screen hides.
     private func updateWindowControls() {
         guard let state = session?.browserState else { return }
         let navigation = module.navigationState
         let covers = placement == .coveringTabs
-        let edge: HorizontalEdge? = covers && !state.isInFullScreenMode ? (SidebarPosition.isOnRight ? .trailing : .leading) : nil
+        let railEdge: HorizontalEdge = covers && SidebarPosition.isOnRight ? .trailing : .leading
+        let hasWindowControls = covers && !state.isInFullScreenMode
         // The row's center is 26 points below the top of its section.
         let offset = SpaceSessionWindowController.chromeRowCenter(for: state.layoutMode) - 26
-        if navigation.windowControls != edge { navigation.windowControls = edge }
+        if navigation.railEdge != railEdge { navigation.railEdge = railEdge }
+        if navigation.hasWindowControls != hasWindowControls { navigation.hasWindowControls = hasWindowControls }
         if navigation.searchRowOffset != offset { navigation.searchRowOffset = offset }
         pane.updatePageEdgeShadow(WebContentLayout(browserState: state), visible: covers)
     }
@@ -129,7 +138,7 @@ final class LibrarySidebarController {
             // Called before the change lands.
             DispatchQueue.main.async {
                 guard let self else { return }
-                if self.isVisible { self.host?.setLibraryWidth(self.width, animated: true) }
+                self.updateWidth()
                 self.observeSelection()
             }
         }
@@ -151,6 +160,14 @@ final class LibrarySidebarController {
             .merge(with: NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification).map { _ in })
             .receive(on: DispatchQueue.main)
             .sink { [weak self] in self?.updateWindowControls() }
+            .store(in: &layoutSubscriptions)
+        // Adding or deleting a Space changes the room the cards need.
+        SpaceManager.shared.$spaces
+            .map(\.count)
+            .removeDuplicates()
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.updateWidth() }
             .store(in: &layoutSubscriptions)
         // Going to another tab leaves Library; moving between a split's panes does not.
         state.$focusingTab
@@ -202,15 +219,39 @@ final class LibrarySidebarController {
         }
         panel.orderFront(nil)
         module.previewWindow = panel
-        guard previewObserver == nil else { return }
-        previewObserver = NotificationCenter.default.addObserver(forName: NSWindow.didResizeNotification, object: window,
-                                                                 queue: .main) { [weak self] _ in self?.layoutPreviewPanel() }
+        guard previewObservers.isEmpty else { return }
+        previewObservers = [
+            NotificationCenter.default.addObserver(forName: NSWindow.didResizeNotification, object: window,
+                                                   queue: .main) { [weak self] _ in self?.layoutPreviewPanel() },
+            NotificationCenter.default.addObserver(forName: .phiInWindowOverlayVisibilityChanged, object: window,
+                                                   queue: .main) { [weak self] in self?.overlayVisibilityDidChange($0) },
+        ]
+        focusPreviewPanel()
         announcePreviewVisibility(true, in: window)
     }
 
+    private func overlayVisibilityDidChange(_ notification: Notification) {
+        switch (notification.userInfo?["surface"] as? String, notification.userInfo?["visible"] as? Bool) {
+        case ("omnibox", true):
+            // It opens in the browser window, under the preview.
+            module.closeMediaPreview()
+        case ("screenshotEditor", false):
+            // The closing editor hands focus to the browser window right after this.
+            DispatchQueue.main.async { [weak self] in self?.focusPreviewPanel() }
+        default:
+            break
+        }
+    }
+
+    /// Takes focus only from the browser window it covers, never from an editor open above it.
+    private func focusPreviewPanel() {
+        guard let previewPanel, let parent = previewPanel.parent, parent.isKeyWindow else { return }
+        previewPanel.makeKey()
+    }
+
     private func hidePreviewPanel() {
-        previewObserver.map(NotificationCenter.default.removeObserver)
-        previewObserver = nil
+        previewObservers.forEach(NotificationCenter.default.removeObserver)
+        previewObservers = []
         module.previewWindow = nil
         guard let previewPanel, previewPanel.isVisible || previewPanel.parent != nil else { return }
         let parent = previewPanel.parent

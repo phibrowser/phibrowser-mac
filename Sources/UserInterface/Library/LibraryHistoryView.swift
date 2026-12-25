@@ -189,7 +189,6 @@ struct LibraryHistoryView: View {
     /// New records wait until the list is back at its top, so they never push the rows being read.
     @State private var isAtTop = true
     @State private var hasNewRecords = false
-    @State private var pendingDeletion: LibraryHistoryModel.Row?
     @State private var pendingRestore: PendingRestore?
     @Environment(\.phiTheme) private var theme
     @Environment(\.phiAppearance) private var appearance
@@ -269,15 +268,6 @@ struct LibraryHistoryView: View {
             key.revision += 1
         }
         .confirmationDialog(
-            deletionTitle,
-            isPresented: Binding(get: { pendingDeletion != nil }, set: { if !$0 { pendingDeletion = nil } }),
-            presenting: pendingDeletion
-        ) { row in
-            Button(NSLocalizedString("history.delete.confirmButton", value: "Delete", comment: "History - Confirm deletion"), role: .destructive) { delete(row) }
-        } message: { _ in
-            Text(NSLocalizedString("history.delete.confirmMessage", value: "This action can't be undone.", comment: "History - Delete confirmation message"))
-        }
-        .confirmationDialog(
             NSLocalizedString("history.restore.chooseSpaceTitle", value: "Choose a Space", comment: "History - Title of the sheet restoring archived tabs whose source Space was deleted"),
             isPresented: Binding(get: { pendingRestore != nil }, set: { if !$0 { pendingRestore = nil } }),
             presenting: pendingRestore
@@ -317,7 +307,7 @@ struct LibraryHistoryView: View {
                 .accessibilityLabel(sourceFilterTitle)
         }
         .fixedSize()
-        .tint(ThemedColor.themeColor.swiftUIColor(theme: theme, appearance: appearance))
+        .tint(ThemedColor.bookmarkFolderStroke.swiftUIColor(theme: theme, appearance: appearance))
         .help(sourceFilterTitle)
         .accessibilityIdentifier("library.history.source")
     }
@@ -326,8 +316,8 @@ struct LibraryHistoryView: View {
         NSLocalizedString("history.options.help.archives", value: "Filter archived tabs", comment: "History - Tooltip of the filter button on the Archived tab")
     }
 
-    private var deletionTitle: String {
-        if case .archive = pendingDeletion {
+    private func deletionTitle(for row: LibraryHistoryModel.Row) -> String {
+        if case .archive = row {
             return NSLocalizedString("library.history.deleteArchiveTitle", value: "Delete this archived tab?", comment: "Library History - Confirmation title before deleting one archived tab")
         }
         return NSLocalizedString("library.history.deleteTitle", value: "Delete this page from History?", comment: "Library History - Confirmation title before deleting a page's visits on one day")
@@ -393,7 +383,7 @@ struct LibraryHistoryView: View {
             NSPasteboard.general.setString(urls.joined(separator: "\n"), forType: .string)
         }
         Divider()
-        Button(NSLocalizedString("history.menu.delete", value: "Delete…", comment: "History - Delete the selected record")) { pendingDeletion = row }
+        Button(NSLocalizedString("history.menu.delete", value: "Delete…", comment: "History - Delete the selected record")) { confirmDeletion(of: row) }
     }
 
     private func message(_ title: String, symbol: String, detail: String? = nil,
@@ -444,6 +434,12 @@ struct LibraryHistoryView: View {
                     title: NSLocalizedString("history.openFailure.message", value: "Some pages didn't open.", comment: "History - Status after some pages failed to open or restore"),
                     in: .activeWindow)
             }
+        }
+    }
+
+    private func confirmDeletion(of row: LibraryHistoryModel.Row) {
+        browserState.windowController?.window?.presentPhiAlert(.historyDeletion(title: deletionTitle(for: row))) { response in
+            if response == .alertFirstButtonReturn { delete(row) }
         }
     }
 

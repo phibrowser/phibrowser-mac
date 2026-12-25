@@ -109,9 +109,7 @@ struct ProfilesSettingsView: View {
             SettingsRowDivider()
 
             HStack(spacing: 0) {
-                toolbarButton(systemName: "plus",
-                              help: NSLocalizedString("settings.profiles.newButtonTooltip", value: "New profile", comment: "Profiles settings - new profile tooltip"),
-                              action: newProfile)
+                newProfileMenu
                 toolbarDivider
                 toolbarButton(systemName: "minus",
                               help: NSLocalizedString("settings.profiles.deleteButtonTooltip", value: "Delete selected profile", comment: "Profiles settings - delete profile tooltip"),
@@ -254,6 +252,32 @@ struct ProfilesSettingsView: View {
         .help(help)
     }
 
+    /// The "+" toolbar control. A profile created as an agent profile is
+    /// marked before it is ever published as a user profile, so sync never
+    /// registers it (PHI-2627).
+    private var newProfileMenu: some View {
+        // Actions deferred for the same reason as `toolbarButton` (PHI-2455).
+        Menu {
+            Button(NSLocalizedString("settings.profiles.newProfileMenuItem", value: "New Profile…", comment: "Profiles settings - new profile menu item that creates a profile for the user's Spaces")) {
+                DispatchQueue.main.async { newProfile(agentOnly: false) }
+            }
+            Button(NSLocalizedString("settings.profiles.newAgentProfileMenuItem", value: "New Agent Profile…", comment: "Profiles settings - new profile menu item that creates a profile for agent browsing")) {
+                DispatchQueue.main.async { newProfile(agentOnly: true) }
+            }
+        } label: {
+            Image(systemName: "plus")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(Color.primary.opacity(0.7))
+                .frame(width: 34, height: 34)
+                .contentShape(Rectangle())
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .frame(width: 34, height: 34)
+        .help(NSLocalizedString("settings.profiles.newButtonTooltip", value: "New profile", comment: "Profiles settings - new profile tooltip"))
+    }
+
     private var toolbarDivider: some View {
         Rectangle()
             .fill(Color(.separatorColor))
@@ -291,33 +315,81 @@ struct ProfilesSettingsView: View {
 
     private func profileConversionCard(_ profile: PhiBrowserProfile) -> some View {
         let agentOnly = isAgentProfile(profile)
+        // A profile sync has registered becomes an agent profile only by
+        // leaving the account; say so before the user clicks.
+        let synced = !agentOnly && isSyncedProfile(profile)
         let description = agentOnly
             ? NSLocalizedString("settings.profiles.userConversion.description", value: "Show this profile in your profile lists and make it available for your Spaces.", comment: "Profiles settings - explanation of converting an agent profile to a user profile")
+            : synced
+            ? NSLocalizedString("settings.profiles.agentConversion.syncedDescription", value: "Hide this profile from your profile lists and use it for agent browsing. It will be removed from sync and deleted from your other synced devices.", comment: "Profiles settings - explanation of converting a synced profile to agent-only, which removes it from the user's other synced devices")
             : NSLocalizedString("settings.profiles.agentConversion.description", value: "Hide this profile from your profile lists and use it for agent browsing.", comment: "Profiles settings - explanation of converting a profile to agent-only")
         let title = agentOnly
             ? NSLocalizedString("settings.profiles.userConversion.button", value: "Mark as User Profile", comment: "Profiles settings - converts the selected agent profile to a user profile")
             : NSLocalizedString("settings.profiles.agentConversion.button", value: "Mark as Agent Profile", comment: "Profiles settings - converts the selected profile to agent-only")
         return SettingsDetailCard {
             SettingsDetailRow(description) {
+                // Deferred: a synced profile asks for confirmation in a
+                // synchronous Phi alert, which SwiftUI's action dispatch would
+                // leave unanswerable (PHI-2455).
                 Button(title) {
-                    if let error = profileManager.setProfileAgentOnly(profile.profileId, agentOnly: !agentOnly) {
-                        switch error {
-                        case "invalid_or_duplicate_name":
-                            conversionFailureMessage = NSLocalizedString("settings.profiles.userConversion.nameRequired", value: "Rename this profile to a unique, non-reserved name first.", comment: "Profiles settings - a converted user profile needs an available, non-reserved name")
-                        case "profile_in_use":
-                            conversionFailureMessage = NSLocalizedString("settings.profiles.conversion.inUse", value: "This profile is in use. Close agent windows and remove any Spaces using it before changing its type.", comment: "Profiles settings - conversion refused while a Space or agent window uses the profile")
-                        case "profile_synced_or_syncing":
-                            conversionFailureMessage = NSLocalizedString("settings.profiles.agentConversion.failedMessage", value: "Only unused, local profiles that are not synced or currently being synced can be marked as agent profiles.", comment: "Profiles settings - requirements for converting a profile to agent-only")
-                        default:
-                            conversionFailureMessage = NSLocalizedString("settings.profiles.conversion.unavailable", value: "The profile is unavailable. Please try again.", comment: "Profiles settings - profile conversion could not find an eligible profile")
-                        }
-                        conversionFailed = true
-                    } else if !agentOnly {
-                        showsAgentProfiles = true
-                    }
+                    DispatchQueue.main.async { convert(profile, toAgentOnly: !agentOnly) }
                 }
             }
         }
+    }
+
+    private func convert(_ profile: PhiBrowserProfile, toAgentOnly agentOnly: Bool) {
+        var error = profileManager.setProfileAgentOnly(profile.profileId, agentOnly: agentOnly)
+        if error == "profile_synced" {
+            guard Self.confirmRemovalFromAccount(profile) else { return }
+            error = profileManager.setProfileAgentOnly(profile.profileId, agentOnly: agentOnly,
+                                                       removingFromAccount: true)
+        }
+        guard let error else {
+            if agentOnly { showsAgentProfiles = true }
+            return
+        }
+        switch error {
+        case "invalid_or_duplicate_name":
+            conversionFailureMessage = NSLocalizedString("settings.profiles.userConversion.nameRequired", value: "Rename this profile to a unique, non-reserved name first.", comment: "Profiles settings - a converted user profile needs an available, non-reserved name")
+        case "profile_in_use":
+            conversionFailureMessage = NSLocalizedString("settings.profiles.conversion.inUse", value: "This profile is in use. Close agent windows and remove any Spaces using it before changing its type.", comment: "Profiles settings - conversion refused while a Space or agent window uses the profile")
+        case "profile_syncing":
+            conversionFailureMessage = NSLocalizedString("settings.profiles.conversion.syncing", value: "Sync is still updating this profile. Please try again in a moment.", comment: "Profiles settings - conversion refused while sync is still registering the profile, catching up with the account, or removing the profile from it")
+        case "sync_record_failed":
+            conversionFailureMessage = ProfileDeletionFlow.syncRecordFailedMessage
+        default:
+            conversionFailureMessage = NSLocalizedString("settings.profiles.conversion.unavailable", value: "The profile is unavailable. Please try again.", comment: "Profiles settings - profile conversion could not find an eligible profile")
+        }
+        conversionFailed = true
+    }
+
+    /// Asks before a synced profile leaves the account: its copies on the
+    /// user's other synced devices are deleted.
+    private static func confirmRemovalFromAccount(_ profile: PhiBrowserProfile) -> Bool {
+        let configuration = PhiAlertAppKitConfiguration(
+            title: String(
+                format: NSLocalizedString("settings.profiles.agentConversion.removeFromSyncTitle", value: "Remove \u{201C}%@\u{201D} from sync?", comment: "Title of the confirmation shown before a synced profile is converted to an agent profile; the argument is the profile name"),
+                profile.displayName
+            ),
+            message: NSLocalizedString("settings.profiles.agentConversion.removeFromSyncMessage", value: "Agent profiles don’t sync. This profile will be removed from your account and deleted from your other synced devices, including its browser data there. On this Mac, it stays as an agent profile with its data.", comment: "Body of the confirmation shown before a synced profile is converted to an agent profile"),
+            style: .critical,
+            secondaryAction: PhiAlertAppKitAction(
+                NSLocalizedString("settings.profiles.agentConversion.removeFromSyncCancelButton", value: "Cancel", comment: "Cancel button of the confirmation shown before a synced profile is converted to an agent profile"),
+                response: .alertSecondButtonReturn
+            ),
+            primaryAction: PhiAlertAppKitAction(
+                NSLocalizedString("settings.profiles.agentConversion.removeFromSyncConfirmButton", value: "Remove and Mark as Agent Profile", comment: "Confirm button that removes a synced profile from sync and converts it to an agent profile"),
+                role: .primary,
+                response: .alertFirstButtonReturn
+            )
+        )
+        return NSApp.runPhiAlert(configuration) == .alertFirstButtonReturn
+    }
+
+    /// Whether sync has given the profile an account identity.
+    private func isSyncedProfile(_ profile: PhiBrowserProfile) -> Bool {
+        PhiChromiumCoordinator.shared.syncKeyController?.mappedGlobalUuid(profileId: profile.profileId) != nil
     }
 
     // MARK: - Selection
@@ -418,10 +490,13 @@ struct ProfilesSettingsView: View {
         beginRename(profile)
     }
 
-    private func newProfile() {
-        guard let name = ProfileNameFieldValidator.presentCreate() else { return }
-        profileManager.createProfile(displayName: name) { newId in
-            if let newId { select(newId) }
+    private func newProfile(agentOnly: Bool) {
+        guard let name = ProfileNameFieldValidator.presentCreate(agentOnly: agentOnly) else { return }
+        profileManager.createProfile(displayName: name, agentOnly: agentOnly) { newId in
+            guard let newId else { return }
+            // An agent profile is listed only while its section is revealed.
+            if agentOnly { showsAgentProfiles = true }
+            select(newId)
         }
     }
 
@@ -504,30 +579,39 @@ enum ProfileNameFieldValidator {
     /// Presents the new-profile name alert modally and returns the confirmed,
     /// trimmed name — or nil if the user cancelled. `ProfileManager` re-checks
     /// uniqueness at submit time.
-    static func presentCreate() -> String? {
+    /// `agentOnly` names a new agent profile: its name must be unique among
+    /// agent profiles too, matching `ProfileManager.createProfile`.
+    static func presentCreate(agentOnly: Bool = false) -> String? {
         // Pull the latest profile list before the live validation reads it: the
         // singleton can still be empty if it was first touched before the
         // Chromium bridge came up, which would let an existing name pass the
         // inline check and then fail silently at submit time. refresh() is sync.
         ProfileManager.shared.refresh()
+        let title = agentOnly
+            ? NSLocalizedString("settings.profiles.createAgentDialog.title", value: "New Agent Profile", comment: "Title of the create-agent-profile dialog")
+            : NSLocalizedString("settings.profiles.createDialog.title", value: "New Profile", comment: "Title of the create-profile dialog")
+        let message = agentOnly
+            ? NSLocalizedString("settings.profiles.createAgentDialog.message", value: "Enter a name for the new agent profile. Agents use it for their own browsing. It is hidden from your profile lists and does not sync.",
+                comment: "Body of the create-agent-profile dialog")
+            : NSLocalizedString("settings.profiles.createDialog.message", value: "Enter a name for the new profile. Each profile has its own cookies, history, and extensions.",
+                comment: "Body of the create-profile dialog")
         let name = NSApp.runPhiTextInputAlert(
-            title: NSLocalizedString("settings.profiles.createDialog.title", value: "New Profile", comment: "Title of the create-profile dialog"),
-            message: NSLocalizedString("settings.profiles.createDialog.message", value: "Enter a name for the new profile. Each profile has its own cookies, history, and extensions.",
-                comment: "Body of the create-profile dialog"),
+            title: title,
+            message: message,
             placeholder: NSLocalizedString("settings.profiles.nameField.placeholder", value: "Profile name", comment: "Placeholder for the profile-name field"),
             confirmTitle: NSLocalizedString("settings.profiles.createDialog.createButton", value: "Create", comment: "Create button"),
             cancelTitle: NSLocalizedString("settings.profiles.createDialog.cancelButton", value: "Cancel", comment: "Cancel button"),
-            validate: validateNewName
+            validate: { validateNewName($0, agentOnly: agentOnly) }
         )
         return name?.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    private static func validateNewName(_ text: String) -> PhiTextInputValidation {
+    private static func validateNewName(_ text: String, agentOnly: Bool) -> PhiTextInputValidation {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty {
             return .invalid(message: nil)
         }
-        if ProfileManager.shared.displayNameExists(trimmed, excluding: nil) {
+        if ProfileManager.shared.displayNameExists(trimmed, excluding: nil, includingAgentProfiles: agentOnly) {
             return .invalid(message: duplicateNameMessage)
         }
         return .valid

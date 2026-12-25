@@ -11,6 +11,7 @@ import SwiftUI
 enum SidebarBottomBarItem: String, CaseIterable {
     case profile
     case library
+    case archive
     case downloads
     case memory
     case cardEntry
@@ -23,6 +24,7 @@ enum SidebarBottomBarItem: String, CaseIterable {
         switch self {
         case .profile: return .sidebarBottomBarShowsProfile
         case .library: return .sidebarBottomBarShowsLibrary
+        case .archive: return .sidebarBottomBarShowsArchive
         case .downloads: return .sidebarBottomBarShowsDownloads
         case .memory: return .sidebarBottomBarShowsMemory
         case .feedback: return .sidebarBottomBarShowsFeedback
@@ -203,18 +205,21 @@ final class SidebarBottomBarItemDrag {
         return CGRect(x: frame.midX - width / 2, y: frame.minY, width: width, height: frame.height)
     }
 
-    /// Holds the mouse-down until the pointer moves far enough to drag. A
-    /// mouse-up stays queued, so the button still receives the whole click.
+    /// Holds the mouse-down until the pointer moves far enough to drag. For a
+    /// click every later event stays queued: dequeuing a drag event before the
+    /// button got its mouse-down lost SwiftUI button clicks on macOS 26.7.3.
     private func waitForDragStart(from mouseDown: NSEvent, in window: NSWindow, buttonBounds: NSRect) -> NSEvent? {
         let start = mouseDown.locationInWindow
-        while let next = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp], until: .distantFuture,
-                                          inMode: .eventTracking, dequeue: false),
-              next.type == .leftMouseDragged {
-            _ = window.nextEvent(matching: .leftMouseDragged)
-            let location = next.locationInWindow
+        let firstEvent = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp], until: .distantFuture,
+                                          inMode: .eventTracking, dequeue: false)
+        guard firstEvent?.type == .leftMouseDragged else { return nil }
+        // The queued drag event would end every wait at once, so follow the pointer instead.
+        while window.nextEvent(matching: .leftMouseUp, until: Date(timeIntervalSinceNow: 1 / 120),
+                               inMode: .eventTracking, dequeue: false) == nil {
+            let location = window.mouseLocationOutsideOfEventStream
             if !buttonBounds.contains(location),
                hypot(location.x - start.x, location.y - start.y) >= Self.dragThreshold {
-                return next
+                return window.nextEvent(matching: .leftMouseDragged)
             }
         }
         return nil

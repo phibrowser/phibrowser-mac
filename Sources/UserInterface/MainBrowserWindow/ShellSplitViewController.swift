@@ -179,6 +179,11 @@ final class ShellSplitViewController: NSViewController {
 
     private func updateToastOverlayInsets() {
         guard let toastOverlay else { return }
+        // Little of a pushed page is in view, so its toasts have the window.
+        guard library?.pushedPageInset == nil else {
+            toastOverlay.setContentInsets(NSEdgeInsetsZero)
+            return
+        }
         let pageArea = contentHost.view.convert(contentHost.view.bounds, to: view)
         toastOverlay.setContentInsets(NSEdgeInsets(
             top: 0, left: pageArea.minX, bottom: 0, right: view.bounds.width - pageArea.maxX))
@@ -206,7 +211,8 @@ final class ShellSplitViewController: NSViewController {
     }
 
     var sidebarTakesPageSpace: Bool {
-        !librarySlide.isRunning && (library != nil || transitions.columnTakesPageSpace)
+        if librarySlide.isRunning, !librarySlide.movesPage { return false }
+        return isLibraryOpen || transitions.columnTakesPageSpace
     }
 
     var isSidebarCollapsed: Bool { transitions.isCollapsed }
@@ -319,6 +325,8 @@ final class ShellSplitViewController: NSViewController {
         }
         geometry.columnTakesPageSpace = sidebarTakesPageSpace
         geometry.libraryWidth = library?.width
+        geometry.pushedPageInset = library?.pushedPageInset
+        geometry.isLibraryLeaving = library?.isClosing == true
         splitView.geometry = geometry
         let isCovered = library != nil && !(librarySlide.isRunning && library?.slidesOverTabs == true)
         splitView.isColumnHidden = isCovered || (transitions.isCollapsed && transitions.flight == nil)
@@ -629,6 +637,8 @@ final class ShellSplitViewController: NSViewController {
         var isClosing = false
         /// It is sliding in or out, over the tabs, rather than changing width.
         var slidesOverTabs = false
+        /// With the page pushed, the width it gave up when that began.
+        var pushedPageInset: CGFloat?
     }
 
     private var library: LibraryState?
@@ -652,7 +662,7 @@ final class ShellSplitViewController: NSViewController {
     }
 
     /// Slides Library from `start` to where its state has it.
-    private func slideLibrary(from start: LibrarySlide.Position, overTabs: Bool, animated: Bool) {
+    private func slideLibrary(from start: LibrarySlide.Position, overTabs: Bool, movesPage: Bool, timing: LibrarySlide.Timing = .slide, animated: Bool) {
         guard var state = library else { return }
         state.slidesOverTabs = overTabs
         library = state
@@ -666,18 +676,27 @@ final class ShellSplitViewController: NSViewController {
             : LibrarySlide.Position(pageEdge: width, paneOffset: 0)
         let showsTabs = overTabs && !transitions.isCollapsed
         contentHost.setPageBackdropPaintsPageBackground(true)
+        splitView.movingPageBackdrop = movesPage ? splitView.movingPageBackdrop ?? makeBackdrop(matching: state.pane) : nil
         librarySlide.run(.init(container: splitView, onRight: sidebarOnRight, pane: state.pane,
                                column: showsTabs ? sidebarHost.view : nil, tabs: showsTabs ? sidebar?.view : nil,
-                               card: splitView.pageCard?(),
+                               page: movesPage ? contentHost.view : nil,
+                               card: movesPage ? nil : splitView.pageCard?(),
                                layOutPage: { [weak self] in self?.contentHost.setPageInsetInFlight($0) }),
-                         from: start, to: end) { [weak self] in self?.landLibrarySlide() }
+                         from: start, to: end, timing: timing) { [weak self] in self?.landLibrarySlide() }
         applyState()
+    }
+
+    private func makeBackdrop(matching pane: LibraryPaneView) -> NSView {
+        let backdrop = BackdropContainerView()
+        backdrop.subtreeThemeSource = pane.subtreeThemeSource
+        return backdrop
     }
 
     /// Puts Library where its slide ends, now. `force` applies its state without a slide.
     private func landLibrarySlide(force: Bool = false) {
         guard librarySlide.isRunning || force else { return }
         librarySlide.end()
+        splitView.movingPageBackdrop = nil
         contentHost.setPageBackdropPaintsPageBackground(false)
         if library?.isClosing == true {
             library = nil
@@ -930,7 +949,7 @@ final class ShellContentHostViewController: NSViewController, BrowserThemeContex
 }
 
 extension ShellSplitViewController: LibraryHost {
-    func showLibrary(_ pane: LibraryPaneView, width: CGFloat, animated: Bool) {
+    func showLibrary(_ pane: LibraryPaneView, width: CGFloat, pushesPage: Bool, animated: Bool) {
         floatingSidebarHost.finishSidebarHandOffImmediately()
         settleTransition()
         let newWidth = effectiveLibraryWidth(width)
@@ -940,24 +959,26 @@ extension ShellSplitViewController: LibraryHost {
         } else {
             start = nil
         }
+        let movesPage = pushesPage || librarySlide.movesPage
         pane.paintsBackdrop = true
-        library = LibraryState(pane: pane, width: width)
+        library = LibraryState(pane: pane, width: width, pushedPageInset: pushesPage ? pageEdgeWithoutLibrary : nil)
         splitView.libraryPane = pane
         floatingSidebarHost.setLibraryOpen(true)
         slideLibrary(from: start ?? .init(pageEdge: pageEdgeWithoutLibrary, paneOffset: newWidth, tabsOpacity: 1),
-                     overTabs: true, animated: animated)
+                     overTabs: true, movesPage: movesPage, animated: animated)
     }
 
-    func setLibraryWidth(_ width: CGFloat, animated: Bool) {
+    func setLibraryWidth(_ width: CGFloat, pushesPage: Bool, animated: Bool) {
         guard let library, !library.isClosing, library.width != width else { return }
         landLibrarySlide()
         let oldWidth = effectiveLibraryWidth(library.width)
         let newWidth = effectiveLibraryWidth(width)
         self.library?.width = width
-        // On the left Library stays put and the page uncovers or covers it; on the right it follows the page's edge.
-        let offset = sidebarOnRight ? newWidth - oldWidth : max(0, newWidth - oldWidth)
-        slideLibrary(from: .init(pageEdge: oldWidth, paneOffset: offset, contentOffset: sidebarOnRight ? 0 : offset),
-                     overTabs: false, animated: animated && newWidth != oldWidth)
+        self.library?.pushedPageInset = pushesPage ? library.pushedPageInset ?? oldWidth : nil
+        // Library stays put and the page uncovers or covers it.
+        let offset = max(0, newWidth - oldWidth)
+        slideLibrary(from: .init(pageEdge: oldWidth, paneOffset: offset, contentOffset: offset),
+                     overTabs: false, movesPage: pushesPage || library.pushedPageInset != nil, timing: .resize, animated: animated && newWidth != oldWidth)
     }
 
     func hideLibrary(animated: Bool) {
@@ -967,7 +988,9 @@ extension ShellSplitViewController: LibraryHost {
             return
         }
         let start = librarySlide.position ?? .init(pageEdge: effectiveLibraryWidth(library.width), paneOffset: 0)
+        let movesPage = library.pushedPageInset != nil || librarySlide.movesPage
         self.library?.isClosing = true
-        slideLibrary(from: start, overTabs: true, animated: animated)
+        self.library?.pushedPageInset = nil
+        slideLibrary(from: start, overTabs: true, movesPage: movesPage, animated: animated)
     }
 }

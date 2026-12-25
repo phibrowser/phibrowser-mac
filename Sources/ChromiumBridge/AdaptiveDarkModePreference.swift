@@ -16,6 +16,9 @@ enum AdaptiveDarkModePreference {
     /// Posted after any setting here changes.
     static let didChange = Notification.Name("AdaptiveDarkModePreferenceDidChange")
 
+    /// Mirrored for the launch `user_defaults_snapshot`, which runs before Chromium is up.
+    static let enabledMirrorKey = "metrics.adaptiveTint.enabled"
+
     private static var bridge: (any PhiChromiumBridgeProtocol)? {
         ChromiumLauncher.sharedInstance().bridge
     }
@@ -24,8 +27,14 @@ enum AdaptiveDarkModePreference {
         get { bridge?.isAdaptiveDarkModeEnabled() ?? false }
         set {
             bridge?.setAdaptiveDarkModeEnabled(newValue)
+            updateEnabledMirror()
             NotificationCenter.default.post(name: didChange, object: nil)
         }
+    }
+
+    static func updateEnabledMirror() {
+        guard let bridge else { return }
+        UserDefaults.standard.set(bridge.isAdaptiveDarkModeEnabled(), forKey: enabledMirrorKey)
     }
 
     /// The site of `url`, or nil for a page that is not http(s).

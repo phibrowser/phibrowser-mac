@@ -360,8 +360,6 @@ final class ScreenshotCanvasView: NSView, NSTextViewDelegate, NSMenuDelegate {
         if event.keyCode == 53 { cancelOperation(nil); return }
         if event.keyCode == 49, flags.isEmpty { spaceHeld = true; window?.invalidateCursorRects(for: self); onPresentationChange?(); return }
         if [36, 76].contains(event.keyCode), flags.isEmpty, model.tool == .crop { model.cropToSelection(); synchronize(); return }
-        if flags == [.command], key == "a" { model.selectAll(); synchronize(); return }
-        if flags == [.command], key == "d" { model.duplicateSelection(); synchronize(); return }
         if event.keyCode == 51 || event.keyCode == 117 { model.deleteSelection(); synchronize(); return }
         if [123, 124, 125, 126].contains(event.keyCode) {
             let step: CGFloat = flags.contains(.shift) ? 10 : 1

@@ -42,7 +42,9 @@ leaving it in their profile list.
   `{profile}` afterwards. Reuse it on later runs (find it in
   `listProfiles()` by name) instead of creating another.
 - `markProfileAsAgent(profileId)` converts an existing unused, unsynced local
-  profile on the user’s explicit request. Its browser data is preserved.
+  profile on the user’s explicit request. Its browser data is preserved. A
+  synced profile is refused (`profile_synced`); the user can convert it in
+  Settings ▸ Profiles, which removes it from their other synced devices.
 - `markProfileAsUser(profileId)` makes an unused agent-only profile available
   to the user again, preserving its data. Rename a reserved or duplicate name
   first; the profile becomes eligible for sync.

@@ -105,6 +105,7 @@ class SpaceSessionWindowController: BrowserWindowController {
     /// Library button does, toggles it.
     func showLibrary(from source: NSView, section: LibraryViewModule.Section? = nil) {
         guard let window, source.window === window else { return }
+        window.customTooltipController.dismissAll()
         if section == nil, dismissLibraryIfVisible() { return }
         if browserState.layoutMode.isTraditional {
             let controller = libraryOverlayController ?? LibraryOverlayController(parent: window, browserState: browserState)
@@ -1038,6 +1039,14 @@ class SpaceSessionWindowController: BrowserWindowController {
         }
         slot.sessionRequestedShellFullscreen(self, fullscreen: fullscreen,
                                              targetDisplayId: targetDisplayId)
+    }
+
+    func beginFullscreenEscape() -> (() -> Void)? {
+        guard isHosted, isPresented, hostedChromiumWindow != nil,
+              let bridge = ChromiumLauncher.sharedInstance().bridge,
+              bridge.responds(to: #selector(PhiChromiumBridgeProtocol.beginHostedFullscreenEscape(windowId:)))
+        else { return nil }
+        return bridge.beginHostedFullscreenEscape(windowId: Int64(windowId))
     }
 
     func preHandleKeyEquivalent(_ event: NSEvent) -> PhiKeyEquivalentHandling {

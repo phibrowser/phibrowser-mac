@@ -72,17 +72,26 @@ final class SiteMemoryMenuActionsTests: XCTestCase {
         XCTAssertEqual(otherProfile.profileCollectionDisabledState, .off)
     }
 
-    func testButtonShowsOffIconUnlessBothSwitchesCollect() throws {
+    func testButtonStatusDistinguishesSiteOffFromProfileOff() throws {
         let service = temporaryService()
-        XCTAssertTrue(try XCTUnwrap(actions(service: service)).isCollecting)
+        func status() throws -> SiteMemoryMenuActions.CollectionStatus {
+            try XCTUnwrap(actions(service: service)).collectionStatus
+        }
+
+        XCTAssertEqual(try status(), .collecting)
         try service.setCollectionEnabled(false, for: "example.com", profileID: "Profile 2")
-        XCTAssertFalse(try XCTUnwrap(actions(service: service)).isCollecting)
-        try service.setCollectionEnabled(true, for: "example.com", profileID: "Profile 2")
+        XCTAssertEqual(try status(), .siteOff)
         try service.settings.setProfileCollectionEnabled(false, profileID: "Profile 2")
-        XCTAssertFalse(try XCTUnwrap(actions(service: service)).isCollecting)
-        XCTAssertFalse(try XCTUnwrap(actions()).isCollecting)
-        XCTAssertNotNil(NSImage(named: SiteMemoryMenuActions.buttonImageName(isCollecting: false)))
-        XCTAssertNotNil(NSImage(named: SiteMemoryMenuActions.buttonImageName(isCollecting: true)))
+        XCTAssertEqual(try status(), .profileOff)
+        try service.setCollectionEnabled(true, for: "example.com", profileID: "Profile 2")
+        XCTAssertEqual(try status(), .profileOff)
+        XCTAssertEqual(try XCTUnwrap(actions()).collectionStatus, .siteOff)
+
+        let statuses: [SiteMemoryMenuActions.CollectionStatus] = [.collecting, .siteOff, .profileOff]
+        XCTAssertEqual(Set(statuses.map(\.tooltip)).count, statuses.count)
+        for status in statuses {
+            XCTAssertNotNil(NSImage(named: status.imageName), status.imageName)
+        }
     }
 
     func testSidebarKeepsPinnedExtensionsInAddressBarWithFixedAccessoryBudget() {

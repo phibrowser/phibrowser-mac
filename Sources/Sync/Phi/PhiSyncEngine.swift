@@ -4640,6 +4640,8 @@ actor PhiSyncEngine {
     ///   - already deleted, or never published once the full replay has drained: finalized
     ///     locally (`deletedBeforePublish` for the latter);
     ///   - otherwise (the table does not know the account yet): kept for a later round.
+    /// - A detached entry (`PhiProfileDeletionIntent`, a Profile that left the account and stays
+    ///   here as an agent profile) skips the first two steps and keeps its local rows.
     ///
     /// Also sends every recorded deletion whose mapped local Profile still exists back through the
     /// follower's decision (`pendingTombstone`): a local deletion that failed after a peer's
@@ -4655,6 +4657,8 @@ actor PhiSyncEngine {
         var present: Set<String> = []
         var inFlight: Set<String> = []
         for (uuid, localId) in intents {
+            // A Profile that left the account stays here on purpose: its tombstone is owed.
+            if PhiProfileDeletionIntent.isDetached(localId) { continue }
             if await profileAccess.isProfileBeingDeletedLocally(syncUuid: uuid) || freshIds == nil {
                 inFlight.insert(uuid)
             } else if freshIds?.contains(localId) == true {
@@ -4681,7 +4685,7 @@ actor PhiSyncEngine {
         guard !isStopped else { return }
         var cleaned: [String] = []
         for (uuid, localId) in intents.sorted(by: { $0.key < $1.key })
-        where !inFlight.contains(uuid) && !present.contains(uuid) {
+        where !inFlight.contains(uuid) && !present.contains(uuid) && !PhiProfileDeletionIntent.isDetached(localId) {
             await profileAccess.removeLocalRows(ofDeletedProfile: localId, alsoHiddenSyncUuids: [])
             cleaned.append(uuid)
         }

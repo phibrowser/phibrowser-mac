@@ -4,6 +4,7 @@
 // found in the LICENSE file.
 
 import Foundation
+import PostHog
 
 struct SiteMemoryRemovalScope: Codable, Equatable, Sendable {
     enum Kind: String, Codable, Sendable {
@@ -123,6 +124,7 @@ enum ProfileMemoryCollection {
         defer { notifyChanged(profileIDs: [profileID]) }
         try service.settings.setProfileCollectionEnabled(enabled, profileID: profileID)
         NotificationCenter.default.post(name: .siteMemoryCollectionDidChange, object: nil)
+        PostHogSDK.shared.capture("profile_memory_collection_toggled", properties: ["enabled": enabled])
         AppLogInfo("[ProfileMemory] collection \(enabled ? "on" : "off") for \(profileID)")
     }
 

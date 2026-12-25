@@ -38,6 +38,40 @@ final class ScreenshotMediaStoreTests: XCTestCase {
         model.selectTool(tool); model.beginInteraction(at: a, tolerance: 6); model.continueInteraction(at: b); model.endInteraction()
     }
 
+    func testLegacyItemsMoveToTheFirstAccountOnly() throws {
+        let legacy = ScreenshotMediaStore(root: root.appendingPathComponent("Media"))
+        let first = ScreenshotMediaStore(root: root.appendingPathComponent("users/first/Media"))
+        let second = ScreenshotMediaStore(root: root.appendingPathComponent("users/second/Media"))
+        let id = try XCTUnwrap(legacy.add(pngData: Data("legacy".utf8), sourceURL: nil, title: "Legacy", captureKind: .area))
+        let existing = try XCTUnwrap(first.add(pngData: Data("existing".utf8), sourceURL: nil, title: "Existing", captureKind: .area))
+
+        ScreenshotMediaStore.adoptLegacyItems(from: legacy.root, into: first.root)
+        ScreenshotMediaStore.adoptLegacyItems(from: legacy.root, into: second.root)
+
+        XCTAssertEqual(try Data(contentsOf: first.originalURL(for: id)), Data("legacy".utf8))
+        XCTAssertEqual(try Data(contentsOf: first.originalURL(for: existing)), Data("existing".utf8))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: legacy.root.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: second.root.path))
+    }
+
+    func testNewGuestDoesNotSeeThePreviousGuestsItems() throws {
+        let userID = "media-guest-\(UUID().uuidString)"
+        let previous = Account(userID: userID)
+        let next = Account(userID: userID)
+        let target = Account(userID: "media-target-\(UUID().uuidString)")
+        defer {
+            try? FileManager.default.removeItem(at: previous.userDataStorage)
+            try? FileManager.default.removeItem(at: target.userDataStorage)
+        }
+        let store = ScreenshotMediaStore.store(for: previous)
+        XCTAssertNotNil(store.add(pngData: Data("guest".utf8), sourceURL: nil, title: "Guest", captureKind: .area))
+        XCTAssertTrue(ScreenshotMediaStore.store(for: previous) === store)
+
+        try ScreenshotMediaStore.moveItems(from: store.root, to: ScreenshotMediaStore.directory(for: target))
+
+        XCTAssertTrue(ScreenshotMediaStore.store(for: next).items.isEmpty)
+    }
+
     func testSearchMatchesTitleAndURLAndLimitsPreviewSteps() throws {
         let store = ScreenshotMediaStore(root: root)
         let data = try png(image(width: 10, height: 10))

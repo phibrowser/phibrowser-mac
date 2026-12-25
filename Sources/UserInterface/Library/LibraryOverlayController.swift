@@ -295,7 +295,7 @@ final class LibraryOverlayController {
             guard let self, event.window === self.panel, self.isVisible else { return event }
             let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
             if event.keyCode == 53, modifiers.isEmpty,
-               let handle = self.panel.firstResponder as? LibrarySpaceDragHandle.Handle, handle.isDragging {
+               let handle = self.panel.firstResponder as? LibrarySpaceDragHandle, handle.isDragging {
                 handle.cancelOperation(nil)
                 return nil
             }

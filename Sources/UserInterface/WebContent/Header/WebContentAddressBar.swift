@@ -221,7 +221,7 @@ struct WebContentAddressBarView: View {
     @State private var memoryMenuAnchorView: NSView?
     @State private var isMemoryMenuShown = false
     @State private var isMemoryButtonHovering = false
-    @State private var isSiteMemoryCollecting = true
+    @State private var siteMemoryStatus = SiteMemoryMenuActions.CollectionStatus.collecting
     @State private var showCopyConfirmation = false
     @StateObject private var lottieState = LottieAnimationViewState()
     @Environment(\.phiTheme) private var theme
@@ -508,7 +508,7 @@ struct WebContentAddressBarView: View {
                     isMenuShown = isPresented
                 }
             } label: {
-                Image(SiteMemoryMenuActions.buttonImageName(isCollecting: isSiteMemoryCollecting))
+                Image(siteMemoryStatus.imageName)
                     .renderingMode(.template)
                     .resizable()
                     .scaledToFit()
@@ -524,17 +524,18 @@ struct WebContentAddressBarView: View {
             .opacity(isHoverActive || isMenuShown ? 1 : 0)
             .animation(.easeInOut(duration: 0.15), value: isHoverActive || isMenuShown)
             .accessibilityLabel(title)
-            .onAppear(perform: refreshSiteMemoryIcon)
-            .onChange(of: currentTab?.url) { refreshSiteMemoryIcon() }
+            .onAppear(perform: refreshSiteMemoryStatus)
+            .onChange(of: currentTab?.url) { refreshSiteMemoryStatus() }
             .onReceive(NotificationCenter.default.publisher(for: .siteMemoryCollectionDidChange)
                 .merge(with: NotificationCenter.default.publisher(for: .mainAccountChanged))
-                .receive(on: DispatchQueue.main)) { _ in refreshSiteMemoryIcon() }
+                .receive(on: DispatchQueue.main)) { _ in refreshSiteMemoryStatus() }
+            .customTooltip(siteMemoryStatus.tooltip)
         }
     }
 
-    private func refreshSiteMemoryIcon() {
-        isSiteMemoryCollecting = SiteMemoryMenuActions.current(
-            browserState: browserState, urlString: currentTab?.url ?? "")?.isCollecting ?? true
+    private func refreshSiteMemoryStatus() {
+        siteMemoryStatus = SiteMemoryMenuActions.current(
+            browserState: browserState, urlString: currentTab?.url ?? "")?.collectionStatus ?? .collecting
     }
 
     @ViewBuilder

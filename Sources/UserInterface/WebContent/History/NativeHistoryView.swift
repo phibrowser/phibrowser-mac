@@ -1274,7 +1274,8 @@ private struct HistoryKeyboardHandler: NSViewRepresentable {
             removeMonitors()
             guard window != nil else { return }
             monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-                guard let self, event.window === self.window, self.window?.attachedSheet == nil else { return event }
+                guard let self, event.window === self.window, self.window?.attachedSheet == nil,
+                      !self.isHiddenOrHasHiddenAncestor else { return event }
                 let editing = self.window?.firstResponder is NSTextView
                 if editing, let editor = self.window?.firstResponder as? NSTextView, editor.hasMarkedText() { return event }
                 let flags = event.modifierFlags.intersection([.command, .option, .shift, .control])
@@ -1291,7 +1292,7 @@ private struct HistoryKeyboardHandler: NSViewRepresentable {
 
         /// A click elsewhere on this page ends search editing, as SwiftUI blank areas and scroll views don't take focus.
         private func endSearchEditing(for event: NSEvent) {
-            guard let window, event.window === window, window.attachedSheet == nil,
+            guard let window, event.window === window, window.attachedSheet == nil, !isHiddenOrHasHiddenAncestor,
                   let editor = window.firstResponder as? NSTextView, editor.isFieldEditor,
                   let field = editor.delegate as? NSView, isOnPage(field) else { return }
             let point = convert(event.locationInWindow, from: nil)

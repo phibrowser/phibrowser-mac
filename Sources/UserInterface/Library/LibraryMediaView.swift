@@ -37,7 +37,8 @@ struct LibraryMediaView: View {
     let openPage: (String) -> Void
     let preview: (UUID) -> Void
 
-    @State private var pendingDeletion: UUID?
+    /// Finds the window showing this page, for the delete confirmation.
+    @State private var windowAnchor: NSView?
     @Environment(\.phiTheme) private var theme
     @Environment(\.phiAppearance) private var appearance
 
@@ -81,16 +82,10 @@ struct LibraryMediaView: View {
         .onDisappear { sources.disappear() }
         // Media's buttons and menus stay system-styled, not in the Library's theme tint.
         .tint(nil)
-        .confirmationDialog(
-            NSLocalizedString("library.media.deleteTitle", value: "Delete this screenshot?", comment: "Library Media - Confirmation title before deleting a saved screenshot"),
-            isPresented: Binding(get: { pendingDeletion != nil }, set: { if !$0 { pendingDeletion = nil } })
-        ) {
-            Button(NSLocalizedString("library.media.delete", value: "Delete", comment: "Library Media - Deletes a saved screenshot and its annotations"), role: .destructive) {
-                if let pendingDeletion { store.delete(id: pendingDeletion) }
-                pendingDeletion = nil
+        .background {
+            HeaderControlAnchorView { view in
+                if windowAnchor !== view { windowAnchor = view }
             }
-        } message: {
-            Text(NSLocalizedString("library.media.deleteMessage", value: "The screenshot and its annotations will be removed from Media.", comment: "Library Media - Explanation in the delete confirmation"))
         }
     }
 
@@ -152,7 +147,7 @@ struct LibraryMediaView: View {
         .fixedSize()
         .controlSize(compact ? .regular : .large)
         // Matches the profile filter in the Downloads section.
-        .tint(compact ? ThemedColor.themeColor.swiftUIColor(theme: theme, appearance: appearance) : nil)
+        .tint(compact ? ThemedColor.bookmarkFolderStroke.swiftUIColor(theme: theme, appearance: appearance) : nil)
         .accessibilityIdentifier("library.media.sources")
     }
 
@@ -241,7 +236,22 @@ struct LibraryMediaView: View {
         #endif
         Divider()
         Button(NSLocalizedString("library.media.delete", value: "Delete", comment: "Library Media - Deletes a saved screenshot and its annotations"), role: .destructive) {
-            pendingDeletion = item.id
+            confirmDeletion(of: item.id)
+        }
+    }
+
+    private func confirmDeletion(of id: UUID) {
+        let configuration = PhiAlertAppKitConfiguration(
+            title: NSLocalizedString("library.media.deleteTitle", value: "Delete this screenshot?", comment: "Library Media - Confirmation title before deleting a saved screenshot"),
+            message: NSLocalizedString("library.media.deleteMessage", value: "The screenshot and its annotations will be removed from Media.", comment: "Library Media - Explanation in the delete confirmation"),
+            style: .critical,
+            defaultButton: .noButton,
+            secondaryAction: PhiAlertAppKitAction(NSLocalizedString("history.delete.cancelButton", value: "Cancel", comment: "History - Cancel deletion"),
+                                                  response: .alertSecondButtonReturn),
+            primaryAction: PhiAlertAppKitAction(NSLocalizedString("library.media.delete", value: "Delete", comment: "Library Media - Deletes a saved screenshot and its annotations"),
+                                                response: .alertFirstButtonReturn))
+        windowAnchor?.window?.presentPhiAlert(configuration) { response in
+            if response == .alertFirstButtonReturn { store.delete(id: id) }
         }
     }
 
@@ -401,31 +411,17 @@ struct LibraryMediaPreview: View {
 
     private func panel(_ selection: LibraryMediaItem) -> some View {
         VStack(spacing: 0) {
-            switch selection {
-            case .capture(let item):
-                if #available(macOS 26.0, *) {
-                    stage(item)
-                        .safeAreaBar(edge: .top, spacing: 0) { glassToolbar(item) }
-                } else {
-                    toolbar(selection)
-                    stage(item)
-                }
-                if let url = item.document.sourceURL, !url.isEmpty {
-                    LibraryMediaSourceLink(url: url) { openPage(url) }
-                        .padding(.horizontal, 24)
-                        .padding(.bottom, 16)
-                }
-            case .file(let file):
+            if #available(macOS 26.0, *) {
+                content(selection)
+                    .safeAreaBar(edge: .top, spacing: 0) { glassToolbar(selection) }
+            } else {
                 toolbar(selection)
-                Group {
-                    if file.isMovie {
-                        LocalMoviePreview(url: file.url)
-                    } else {
-                        LocalImagePreview(file: file)
-                    }
-                }
-                .id(file.version)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                content(selection)
+            }
+            if case .capture(let item) = selection, let url = item.document.sourceURL, !url.isEmpty {
+                LibraryMediaSourceLink(url: url) { openPage(url) }
+                    .padding(.horizontal, 24)
+                    .padding(.bottom, 16)
             }
         }
         .background {
@@ -443,37 +439,36 @@ struct LibraryMediaPreview: View {
         .shadow(color: .black.opacity(0.25), radius: 30, x: 0, y: 12)
     }
 
+    @ViewBuilder
+    private func content(_ selection: LibraryMediaItem) -> some View {
+        switch selection {
+        case .capture(let item):
+            stage(item)
+        case .file(let file):
+            Group {
+                if file.isMovie {
+                    LocalMoviePreview(url: file.url)
+                } else {
+                    LocalImagePreview(file: file)
+                }
+            }
+            .id(file.version)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
     private func toolbar(_ selection: LibraryMediaItem) -> some View {
         HStack(spacing: 2) {
             closeButton
             stepButtons
-            switch selection {
-            case .capture(let item):
-                heading(item)
-                    .padding(.leading, 8)
-                Spacer(minLength: 16)
-                exportButtons(item)
-                editButton(item)
-                    .buttonStyle(.bordered)
-                    .controlSize(.large)
-                    .padding(.leading, 6)
-            case .file(let file):
-                Text(verbatim: file.url.lastPathComponent)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .padding(.leading, 8)
-                Spacer(minLength: 16)
-                ShareLink(item: file.url).labelStyle(.iconOnly)
-                toolbarButton(NSLocalizedString("library.media.reveal", value: "Show in Finder", comment: "Library Media - Reveals a local file in Finder"), symbol: "folder") {
-                    NSWorkspace.shared.activateFileViewerSelecting([file.url])
-                }
-                Button(NSLocalizedString("library.media.openFile", value: "Open", comment: "Library Media - Opens a local file in its default app")) {
-                    NSWorkspace.shared.open(file.url)
-                }
+            heading(selection)
+                .padding(.leading, 8)
+            Spacer(minLength: 16)
+            exportButtons(selection)
+            primaryButton(selection)
                 .buttonStyle(.bordered)
                 .controlSize(.large)
                 .padding(.leading, 6)
-            }
         }
         .buttonStyle(.accessoryBar)
         .font(.system(size: 13, weight: .medium))
@@ -482,16 +477,16 @@ struct LibraryMediaPreview: View {
     }
 
     @available(macOS 26.0, *)
-    private func glassToolbar(_ item: ScreenshotMediaStore.Item) -> some View {
+    private func glassToolbar(_ selection: LibraryMediaItem) -> some View {
         HStack(spacing: 8) {
             glassGroup { closeButton }
             glassGroup { stepButtons }
-            heading(item)
+            heading(selection)
                 .padding(.leading, 4)
             Spacer(minLength: 16)
-            glassGroup { exportButtons(item) }
+            glassGroup { exportButtons(selection) }
             glassGroup {
-                editButton(item)
+                primaryButton(selection)
                     .buttonStyle(LibraryMediaGlassButtonStyle(horizontalPadding: 10))
             }
         }
@@ -528,22 +523,53 @@ struct LibraryMediaPreview: View {
     }
 
     @ViewBuilder
-    private func exportButtons(_ item: ScreenshotMediaStore.Item) -> some View {
-        LibraryMediaShareLink(item: item, store: store)
-            .labelStyle(.iconOnly)
-            .help(NSLocalizedString("library.media.share", value: "Share", comment: "Library Media - Shares a saved screenshot with its annotations through the system share menu"))
-        toolbarButton(NSLocalizedString("library.media.copyImage", value: "Copy Image", comment: "Library Media - Context menu item to copy a screenshot with its annotations"),
-                      symbol: "doc.on.doc") {
-            LibraryMediaView.copyImage(item.id, store: store)
+    private func exportButtons(_ selection: LibraryMediaItem) -> some View {
+        switch selection {
+        case .capture(let item):
+            LibraryMediaShareLink(item: item, store: store)
+                .labelStyle(.iconOnly)
+                .help(NSLocalizedString("library.media.share", value: "Share", comment: "Library Media - Shares a saved screenshot with its annotations through the system share menu"))
+            toolbarButton(NSLocalizedString("library.media.copyImage", value: "Copy Image", comment: "Library Media - Context menu item to copy a screenshot with its annotations"),
+                          symbol: "doc.on.doc") {
+                LibraryMediaView.copyImage(item.id, store: store)
+            }
+        case .file(let file):
+            ShareLink(item: file.url)
+                .labelStyle(.iconOnly)
+            toolbarButton(NSLocalizedString("library.media.reveal", value: "Show in Finder", comment: "Library Media - Reveals a local file in Finder"),
+                          symbol: "folder") {
+                NSWorkspace.shared.activateFileViewerSelecting([file.url])
+            }
         }
     }
 
-    private func editButton(_ item: ScreenshotMediaStore.Item) -> some View {
-        Button {
-            edit(item.id)
-        } label: {
-            Label(NSLocalizedString("library.media.edit", value: "Edit", comment: "Library Media - Context menu item to reopen a screenshot in the editor"),
-                  systemImage: "pencil")
+    @ViewBuilder
+    private func primaryButton(_ selection: LibraryMediaItem) -> some View {
+        switch selection {
+        case .capture(let item):
+            Button {
+                edit(item.id)
+            } label: {
+                Label(NSLocalizedString("library.media.edit", value: "Edit", comment: "Library Media - Context menu item to reopen a screenshot in the editor"),
+                      systemImage: "pencil")
+            }
+        case .file(let file):
+            Button(NSLocalizedString("library.media.openFile", value: "Open", comment: "Library Media - Opens a local file in its default app")) {
+                NSWorkspace.shared.open(file.url)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func heading(_ selection: LibraryMediaItem) -> some View {
+        switch selection {
+        case .capture(let item):
+            heading(item)
+        case .file(let file):
+            Text(verbatim: file.url.lastPathComponent)
+                .font(.system(size: 14, weight: .semibold))
+                .lineLimit(1)
+                .truncationMode(.middle)
         }
     }
 

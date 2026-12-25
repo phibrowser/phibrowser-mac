@@ -699,8 +699,12 @@ final class ShellSplitCharacterizationTests: XCTestCase {
                 XCTAssertTrue(shell.split.sidebarHost.view.isHidden)
                 XCTAssertTrue(shell.split.splitView.divider.isHidden, "Library's width is not dragged")
             }
+            shell.split.setLibraryWidth(2000, animated: false)
+            shell.layout()
+            XCTAssertEqual(pane.frame.width, 1160, "The page keeps its minimum")
             shell.resize(toWidth: 700)
-            XCTAssertEqual(pane.frame.width, 500, "The page keeps its minimum")
+            XCTAssertEqual(pane.frame.width, 660)
+            XCTAssertEqual(shell.page.width, 40, accuracy: 0.5)
             shell.resize(toWidth: 1200)
 
             shell.split.hideLibrary(animated: false)
@@ -708,6 +712,59 @@ final class ShellSplitCharacterizationTests: XCTestCase {
             assertExpanded(shell, width: 420, on: side)
             spin(0.4)
             XCTAssertEqual(storedWidth(on: side), 420)
+        }
+    }
+
+    /// A pushed page keeps the width it had and moves out of the window.
+    func testLibraryPushesThePageOutOfTheWindow() throws {
+        try XCTSkipIf(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+        for side in SidebarPosition.allCases {
+            startOver(on: side)
+            let shell = makeShell(width: 1200, onScreen: true)
+            shell.split.setSidebarGeometry(width: 300, collapsed: false)
+            shell.layout()
+            let pane = makeLibraryPane()
+            let outward: CGFloat = side == .left ? -1 : 1
+            func assertPage(beside edge: CGFloat, width: CGFloat, line: UInt = #line) {
+                shell.layout()
+                XCTAssertEqual(shell.page.width, width, accuracy: 0.5, line: line)
+                XCTAssertEqual(side == .left ? shell.page.minX : 1200 - shell.page.maxX, edge, accuracy: 0.5, line: line)
+            }
+            func start(of view: NSView) throws -> CGFloat {
+                offset(try XCTUnwrap(view.layer?.animation(forKey: "library.slide") as? CASpringAnimation).fromValue)
+            }
+            func pageStart() throws -> CGFloat { try start(of: shell.split.contentHost.view) }
+
+            shell.split.showLibrary(pane, width: 2000, pushesPage: true, animated: true)
+            XCTAssertEqual(try pageStart(), outward * 860)
+            assertPage(beside: 1160, width: 900)
+            let backdrop = try XCTUnwrap(shell.split.splitView.movingPageBackdrop)
+            XCTAssertTrue(shell.split.splitView.subviews.first === backdrop, "It shows only where the page has left")
+            XCTAssertEqual(backdrop.frame, shell.split.splitView.bounds)
+            spin(LibrarySlide.Timing.slide.duration + 0.15)
+            XCTAssertNil(backdrop.superview)
+            XCTAssertNil(shell.split.contentHost.view.layer?.animation(forKey: "library.slide"))
+            assertPage(beside: 1160, width: 900)
+
+            shell.split.setLibraryWidth(360, animated: true)
+            XCTAssertEqual(try pageStart(), -outward * 800)
+            XCTAssertEqual(try start(of: pane), 0, "Library stays put as it narrows")
+            XCTAssertEqual(try start(of: pane.content), 0)
+            assertPage(beside: 360, width: 840)
+            spin(LibrarySlide.Timing.resize.duration + 0.15)
+            shell.split.setLibraryWidth(2000, pushesPage: true, animated: true)
+            XCTAssertEqual(try pageStart(), outward * 800)
+            XCTAssertEqual(try start(of: pane), outward * 800)
+            XCTAssertEqual(try start(of: pane.content), -outward * 800, "Library stays put as it widens")
+            assertPage(beside: 1160, width: 840)
+            spin(LibrarySlide.Timing.resize.duration + 0.15)
+
+            shell.split.hideLibrary(animated: true)
+            XCTAssertEqual(try pageStart(), -outward * 860)
+            assertPage(beside: 300, width: 900)
+            spin(LibrarySlide.Timing.slide.duration + 0.15)
+            XCTAssertNil(pane.superview)
+            assertExpanded(shell, width: 300, on: side)
         }
     }
 
@@ -771,7 +828,7 @@ final class ShellSplitCharacterizationTests: XCTestCase {
             XCTAssertGreaterThan(abs(turned.from), 0)
             XCTAssertLessThan(abs(turned.from), 360, "It turns around where it is")
             XCTAssertEqual(turned.to, outward * 360)
-            spin(LibrarySlide.duration + 0.15)
+            spin(LibrarySlide.Timing.slide.duration + 0.15)
             XCTAssertNil(pane.superview)
             XCTAssertNil(page.layer?.mask)
             assertExpanded(shell, width: 300, on: side)
@@ -781,7 +838,7 @@ final class ShellSplitCharacterizationTests: XCTestCase {
             XCTAssertEqual(try motion(page.layer?.mask).from, edge(360))
             XCTAssertEqual(try motion(page.layer?.mask).to, edge(640))
             XCTAssertEqual(try motion(pane.layer).from, outward * 280)
-            XCTAssertEqual(try motion(pane.content.layer).from, side == .left ? 280 : 0, "On the left Library stays put")
+            XCTAssertEqual(try motion(pane.content.layer).from, -outward * 280, "Library stays put")
             XCTAssertTrue(shell.split.sidebarHost.view.isHidden)
             shell.resize(toWidth: 1100)
             XCTAssertNil(page.layer?.mask, "A resize lands the slide")

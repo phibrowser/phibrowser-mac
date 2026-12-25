@@ -92,16 +92,7 @@ final class NativeHistoryViewController: NSViewController {
             model.pendingDelete = nil
             return
         }
-        let configuration = PhiAlertAppKitConfiguration(
-            title: request.title,
-            message: NSLocalizedString("history.delete.confirmMessage", value: "This action can't be undone.", comment: "History - Delete confirmation message"),
-            style: .critical,
-            defaultButton: .noButton,
-            secondaryAction: PhiAlertAppKitAction(NSLocalizedString("history.delete.cancelButton", value: "Cancel", comment: "History - Cancel deletion"),
-                                                  response: .alertSecondButtonReturn),
-            primaryAction: PhiAlertAppKitAction(NSLocalizedString("history.delete.confirmButton", value: "Delete", comment: "History - Confirm deletion"),
-                                                response: .alertFirstButtonReturn))
-        window.presentPhiAlert(configuration) { [weak self] response in
+        window.presentPhiAlert(.historyDeletion(title: request.title)) { [weak self] response in
             guard let self else { return }
             if response == .alertFirstButtonReturn {
                 Task { await self.model.confirmDelete(request) }
@@ -143,6 +134,21 @@ final class NativeHistoryViewController: NSViewController {
 
     private static func profileName(_ profileID: String) -> String {
         ProfileManager.shared.profile(for: profileID)?.displayName ?? profileID
+    }
+}
+
+extension PhiAlertAppKitConfiguration {
+    /// Shared by the History page and the Library sidebar.
+    static func historyDeletion(title: String) -> Self {
+        Self(
+            title: title,
+            message: NSLocalizedString("history.delete.confirmMessage", value: "This action can't be undone.", comment: "History - Delete confirmation message"),
+            style: .critical,
+            defaultButton: .noButton,
+            secondaryAction: PhiAlertAppKitAction(NSLocalizedString("history.delete.cancelButton", value: "Cancel", comment: "History - Cancel deletion"),
+                                                  response: .alertSecondButtonReturn),
+            primaryAction: PhiAlertAppKitAction(NSLocalizedString("history.delete.confirmButton", value: "Delete", comment: "History - Confirm deletion"),
+                                                response: .alertFirstButtonReturn))
     }
 }
 #endif

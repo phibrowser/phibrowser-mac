@@ -54,6 +54,10 @@ final class LibrarySpaceContents: ObservableObject {
             .store(in: &subscriptions)
     }
 
+    func bookmarksDidArrive() async {
+        for await arrived in bookmarkManager.$didApplyFirstStoreDelivery.values where arrived { return }
+    }
+
     static func pinnedItems(_ models: [TabDataModel]) -> [Item] {
         let sorted = models.sorted { ($0.index, $0.guid) < ($1.index, $1.guid) }
         let byID = Dictionary(sorted.map { ($0.guid, $0) }, uniquingKeysWith: { first, _ in first })

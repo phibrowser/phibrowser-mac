@@ -298,6 +298,11 @@ final class OverlayToastCenter: ObservableObject {
 }
 
 extension OverlayToastCenter {
+    static let fullscreenHintOptOutTitle = NSLocalizedString(
+        "browser.fullscreenHint.dontShowAgain",
+        value: "Don't show again",
+        comment: "Button that hides future exit tips on this Mac for the current full screen mode (browser window or web page).")
+
     /// An opt-out consumes the request so Chromium won't show its own bubble.
     func showBrowserFullscreenExitHint(message: String, keycap: String, id: UUID,
                                        windowId: Int, defaults: UserDefaults = .standard) -> Bool {
@@ -306,14 +311,10 @@ extension OverlayToastCenter {
         // A held Esc can request the same hint again after timeout or replacement.
         if visibleToasts(for: windowId).contains(where: { $0.id == id }) { return true }
 
-        let title = NSLocalizedString(
-            "browser.fullscreenHint.dontShowAgain",
-            value: "Don't show again",
-            comment: "Button that permanently hides the browser window's full screen exit tip on this Mac")
         return show(
-            title: "", message: message, duration: 5, placement: .topCenter,
+            title: "", message: message, duration: 3.8, placement: .topCenter,
             in: .windowId(windowId),
-            action: OverlayToastAction(title: title, isBordered: true) {
+            action: OverlayToastAction(title: Self.fullscreenHintOptOutTitle, isBordered: true) {
                 defaults.set(true, forKey: preference.rawValue)
             },
             id: id, messageKeycap: keycap) != nil

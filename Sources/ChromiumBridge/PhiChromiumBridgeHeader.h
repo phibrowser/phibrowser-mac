@@ -648,6 +648,17 @@ typedef NS_ENUM(NSInteger, PhiGhostMaterializeOutcome) {
                                   url:(NSString *)url
                              windowId:(int64_t)windowId;
 
+/// Where the client draws the icon of the extension `extensionId` in the window
+/// `windowId`, or the window's Extensions button when that icon is not shown:
+/// an NSRect in Chromium screen coordinates (top-left origin), the same rect a
+/// click there passes to triggerExtensionWithId:rectInScreen:windowId:. nil
+/// when the window shows neither. Chromium asks as it opens an action popup no
+/// click asked for (the extension's keyboard shortcut,
+/// chrome.action.openPopup()). Called synchronously on the UI thread. Callers
+/// must guard with respondsToSelector: (skew).
+- (NSValue * _Nullable)extensionPopupAnchorRectForExtensionId:(NSString *)extensionId
+                                                     windowId:(int64_t)windowId;
+
 /// Right-click "Open in Reading Mode" — Chromium asks Mac to show Reader View
 /// for the tab identified by `tabId`. Reader View is the Mac client's: it
 /// extracts the article and swaps a native surface over the tab's content, so
@@ -786,6 +797,12 @@ typedef NS_ENUM(NSInteger, PhiGhostMaterializeOutcome) {
                               toastId:(NSString *)toastId
                               message:(NSString *)message
                                keycap:(NSString *)keycap;
+
+/// Page fullscreen only. Chromium owns the timeout and calls the returned
+/// block on hide. Return nil for the Chromium bubble, a no-op for opt-out.
+- (void (^ _Nullable)(void))showContentFullscreenExitHint:(int64_t)windowId
+                                                  message:(NSString *)message
+                                                   keycap:(NSString *)keycap;
 
 /// Presents a native toast synchronously on the browser UI (main) thread.
 /// `message` is already localized and formatted. `tabId` identifies the source
@@ -1938,6 +1955,11 @@ typedef NS_ENUM(NSInteger, PhiGhostMaterializeOutcome) {
 - (void)setHostedFullscreen:(BOOL)fullscreen forWindowId:(int64_t)windowId;
 /// Complete an explicit-display request after the native shell has settled.
 - (void)hostedFullscreenTransitionDidCompleteForWindowId:(int64_t)windowId;
+/// Start the browser fullscreen Esc hold after native controls decline Esc.
+/// Call the returned block once on key-up or cancellation, even if the shell
+/// has since switched sessions. Nil leaves the event to AppKit.
+- (void (^ _Nullable)(void))beginHostedFullscreenEscapeForWindowId:(int64_t)windowId
+    NS_SWIFT_NAME(beginHostedFullscreenEscape(windowId:));
 
 /// Run only the presented browser's pre-responder shortcut handlers. The
 /// original event must belong to its shell. Handled includes intentionally

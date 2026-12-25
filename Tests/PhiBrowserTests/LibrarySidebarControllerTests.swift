@@ -140,14 +140,14 @@ final class LibrarySidebarControllerTests: XCTestCase {
         XCTAssertTrue(window.styleMask.contains(.fullSizeContentView))
 
         let split = try XCTUnwrap(nativeSplit(in: content))
-        XCTAssertEqual(split.arrangedSubviews.first?.frame.width ?? -1, 80, accuracy: 1,
+        XCTAssertEqual(split.arrangedSubviews.first?.frame.width ?? -1, 88, accuracy: 1,
                        "Standalone Library must open at the minimum sidebar width")
         func searchField(in view: NSView) -> NSSearchField? {
             if let field = view as? NSSearchField { return field }
             return view.subviews.lazy.compactMap { searchField(in: $0) }.first
         }
         let search = try XCTUnwrap(searchField(in: content))
-        for (requestedWidth, width): (CGFloat, CGFloat) in [(200, 200), (100, 100), (80, 80), (64, 80), (200, 200), (64, 80)] {
+        for (requestedWidth, width): (CGFloat, CGFloat) in [(200, 200), (100, 100), (88, 88), (64, 88), (200, 200), (64, 88)] {
             split.setPosition(requestedWidth, ofDividerAt: 0)
             RunLoop.main.run(until: Date().addingTimeInterval(0.1))
             XCTAssertEqual(split.arrangedSubviews.count, 2)
@@ -159,7 +159,7 @@ final class LibrarySidebarControllerTests: XCTestCase {
         module.navigationState.sidebarCollapsed.toggle()
         RunLoop.main.run(until: Date().addingTimeInterval(0.4))
         XCTAssertEqual(split.arrangedSubviews.count, 2)
-        XCTAssertEqual(split.arrangedSubviews.first?.frame.width ?? -1, 80, accuracy: 1)
+        XCTAssertEqual(split.arrangedSubviews.first?.frame.width ?? -1, 88, accuracy: 1)
         XCTAssertTrue(searchField(in: content) === search, "Collapsing must preserve the search field")
 
         for size in [NSSize(width: 1120, height: 780), NSSize(width: 900, height: 650)] {
@@ -260,7 +260,7 @@ final class LibrarySidebarControllerTests: XCTestCase {
         let plain = try searchFrame()
         XCTAssertEqual(window.frame.height - plain.midY, 26, accuracy: 1, "The title bar must not push Library down")
 
-        module.navigationState.windowControls = .leading
+        module.navigationState.hasWindowControls = true
         module.navigationState.searchRowOffset = -6
         let beside = try searchFrame()
         XCTAssertEqual(window.frame.height - beside.midY, 20, accuracy: 1)
@@ -268,8 +268,11 @@ final class LibrarySidebarControllerTests: XCTestCase {
         XCTAssertEqual(beside.minX, plain.minX, accuracy: 1, "The rail alone clears the window controls")
         XCTAssertEqual(beside.maxX, plain.maxX, accuracy: 1)
 
-        module.navigationState.windowControls = .trailing
-        XCTAssertEqual(window.frame.height - (try searchFrame()).midY, 66, accuracy: 1)
+        module.navigationState.railEdge = .trailing
+        let mirrored = try searchFrame()
+        XCTAssertEqual(window.frame.height - mirrored.midY, 20, accuracy: 1)
+        XCTAssertLessThanOrEqual(mirrored.maxX, 300 - 76, "The rail is on the right, under the window controls")
+        XCTAssertEqual(mirrored.width, beside.width, accuracy: 1)
         module.view.removeFromSuperview()
     }
 
@@ -301,6 +304,21 @@ final class LibrarySidebarControllerTests: XCTestCase {
         XCTAssertEqual(pane.frame.width, 640)
         XCTAssertEqual(page.frame.minX, 640, accuracy: 0.5)
 
+        container.setLibraryWidth(2000, animated: false)
+        container.view.layoutSubtreeIfNeeded()
+        XCTAssertEqual(pane.frame.width, 1160, "Some of the page stays in view")
+        XCTAssertEqual(window.frame.width, 1200)
+
+        container.setLibraryWidth(360, animated: false)
+        container.setLibraryWidth(2000, pushesPage: true, animated: false)
+        container.view.layoutSubtreeIfNeeded()
+        XCTAssertEqual(page.frame.minX, 1160, accuracy: 0.5)
+        XCTAssertEqual(page.frame.width, fullWidth - 360, accuracy: 0.5, "A pushed page keeps its width")
+        XCTAssertEqual(window.frame.width, 1200)
+        container.setLibraryWidth(640, animated: false)
+        container.view.layoutSubtreeIfNeeded()
+        XCTAssertEqual(page.frame.width, fullWidth - 640, accuracy: 0.5)
+
         window.orderFront(nil)
         container.hideLibrary(animated: true)
         container.view.layoutSubtreeIfNeeded()
@@ -308,10 +326,16 @@ final class LibrarySidebarControllerTests: XCTestCase {
         XCTAssertTrue(pane.superview === container.view, "Library shows until it has slid out")
         XCTAssertNotNil(page.layer?.mask)
         XCTAssertEqual(page.frame.width, fullWidth, accuracy: 0.5)
-        RunLoop.main.run(until: Date().addingTimeInterval(LibrarySlide.duration + 0.4))
+        RunLoop.main.run(until: Date().addingTimeInterval(LibrarySlide.Timing.slide.duration + 0.4))
         XCTAssertNil(pane.superview)
         XCTAssertNil(page.layer?.mask)
         XCTAssertEqual(page.frame.width, fullWidth, accuracy: 0.5)
+    }
+
+    func testSpacesWidthFitsEveryCard() {
+        let spaces = LibraryViewModule.Section.spaces
+        XCTAssertEqual([0, 2, 3, 12].map { spaces.sidebarWidth(spaceCount: $0) }, [684, 684, 946, 3304])
+        XCTAssertEqual(LibraryViewModule.Section.media.sidebarWidth(spaceCount: 12), 360)
     }
 
     func testEscapeClosesLibraryUnlessTextOrThePageHasIt() throws {
@@ -427,6 +451,218 @@ final class LibrarySidebarControllerTests: XCTestCase {
 
         open()
         XCTAssertFalse(controller.isLibraryOverlayVisible)
+    }
+
+    func testMediaPreviewTakesFocusFromTheBrowserWindow() throws {
+        let layoutMode = PhiPreferences.GeneralSettings.loadLayoutMode()
+        PhiPreferences.GeneralSettings.saveLayoutMode(.balanced)
+        defer { PhiPreferences.GeneralSettings.saveLayoutMode(layoutMode) }
+        let state = try makeState()
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1200, height: 800),
+                              styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let session = SpaceSessionWindowController(
+            window: window, windowId: state.windowId, profileId: state.profileId, spaceId: state.spaceId,
+            account: try XCTUnwrap(store).account, browserState: state, dormant: true)
+        window.contentViewController = session.mainSplitViewController
+        window.setContentSize(NSSize(width: 1200, height: 800))
+        let library = LibrarySidebarController(session: session)
+        defer {
+            library.dismiss(animated: false)
+            session.discardDormant()
+            window.close()
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
+        library.show(section: .media)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+        try XCTSkipUnless(window.isKeyWindow, "The test host is not the active app")
+
+        // The preview closes itself for an unknown item, so its focus is recorded rather than read afterwards.
+        var focused: [String] = []
+        var previewTookFocus = false
+        let observer = NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification, object: nil,
+                                                              queue: nil) { notification in
+            guard let focusedWindow = notification.object as? NSWindow else { return }
+            focused.append(String(describing: type(of: focusedWindow)))
+            if focusedWindow.parent === window { previewTookFocus = true }
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+        library.module.navigationState.mediaPreview = UUID()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        XCTAssertTrue(previewTookFocus, "Opening the preview moves focus to it; focused: \(focused), active: \(NSApp.isActive), "
+            + "key: \(window.isKeyWindow), visible: \(library.isVisible), children: \(window.childWindows ?? [])")
+
+        library.module.closeMediaPreview()
+        library.dismiss(animated: false)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        XCTAssertTrue(window.isKeyWindow, "Closing it gives focus back")
+    }
+
+    func testBrowserShortcutsLeaveTheFocusedMediaPreview() throws {
+        let module = LibraryViewModule(browserState: try makeState(), presentation: .sidebar)
+        func makeWindow() -> NSWindow {
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 700),
+                                  styleMask: [.titled], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            return window
+        }
+        let window = makeWindow()
+        let preview = makeWindow()
+        defer {
+            window.close()
+            preview.close()
+        }
+        window.contentView?.addSubview(module.view)
+        window.orderFront(nil)
+        preview.orderFront(nil)
+        module.previewWindow = preview
+        func press(_ command: CommandWrapper) throws {
+            let key = try XCTUnwrap(Shortcuts.key(for: command))
+            NSApp.sendEvent(try XCTUnwrap(NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: key.modifiers, timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: preview.windowNumber, context: nil, characters: key.characters,
+                charactersIgnoringModifiers: key.characters, isARepeat: false, keyCode: 0)))
+        }
+
+        let item = UUID()
+        module.navigationState.mediaPreview = item
+        try press(.IDC_ZOOM_PLUS)
+        XCTAssertEqual(module.navigationState.mediaPreview, item, "Other shortcuts leave the preview open")
+        for command in [CommandWrapper.PHI_TAB_SWITCHER_FORWARD, .PHI_TAB_SWITCHER_BACKWARD, .IDC_TAB_SEARCH,
+                        .PHI_TOGGLE_SIDEBAR, .PHI_TOGGLE_CHATBAR] {
+            module.navigationState.mediaPreview = item
+            try press(command)
+            XCTAssertNil(module.navigationState.mediaPreview, "\(command) goes to the browser window")
+        }
+        module.view.removeFromSuperview()
+    }
+
+    func testRailIsOnTheSidebarsSide() throws {
+        let layoutMode = PhiPreferences.GeneralSettings.loadLayoutMode()
+        let position = PhiPreferences.GeneralSettings.loadSidebarPosition()
+        PhiPreferences.GeneralSettings.saveLayoutMode(.balanced)
+        defer {
+            PhiPreferences.GeneralSettings.saveLayoutMode(layoutMode)
+            PhiPreferences.GeneralSettings.saveSidebarPosition(position)
+        }
+        let state = try makeState()
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1200, height: 800),
+                              styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let session = SpaceSessionWindowController(
+            window: window, windowId: state.windowId, profileId: state.profileId, spaceId: state.spaceId,
+            account: try XCTUnwrap(store).account, browserState: state, dormant: true)
+        defer {
+            session.discardDormant()
+            window.close()
+        }
+        let library = LibrarySidebarController(session: session)
+        for (side, edge) in [(SidebarPosition.left, HorizontalEdge.leading), (.right, .trailing)] {
+            PhiPreferences.GeneralSettings.saveSidebarPosition(side)
+            library.show(section: .history)
+            XCTAssertEqual(library.placement, .coveringTabs)
+            XCTAssertEqual(library.module.navigationState.railEdge, edge)
+            XCTAssertTrue(library.module.navigationState.hasWindowControls)
+            library.dismiss(animated: false)
+        }
+    }
+
+    func testStandaloneSplitMovesWithAPushedPage() throws {
+        let layoutMode = PhiPreferences.GeneralSettings.loadLayoutMode()
+        PhiPreferences.GeneralSettings.saveLayoutMode(.balanced)
+        defer { PhiPreferences.GeneralSettings.saveLayoutMode(layoutMode) }
+        let state = try makeState()
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1200, height: 800),
+                              styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let split = MainSplitViewController(state: state, hosted: false)
+        window.contentViewController = split
+        split.setSidebarCollapsed(false, animated: false)
+        window.setContentSize(NSSize(width: 1200, height: 800))
+        var page: NSRect {
+            split.view.layoutSubtreeIfNeeded()
+            let view = split.webContentContainerViewController.view
+            return view.convert(view.bounds, to: split.view)
+        }
+        let before = page
+        let onLeft = !SidebarPosition.isOnRight
+        let pane = LibraryPaneView(content: NSView(), themeSource: state.themeContext)
+
+        split.showLibrary(pane, width: 2000, pushesPage: true, animated: false)
+        XCTAssertEqual(page.width, before.width, accuracy: 1)
+        XCTAssertEqual(onLeft ? page.minX : 1200 - page.maxX, 1160, accuracy: 1)
+        XCTAssertEqual(pane.frame.width, 1160, accuracy: 1)
+        window.setContentSize(NSSize(width: 1000, height: 800))
+        XCTAssertEqual(split.view.bounds.width, 1000, "Library leaves the window free to get narrower")
+        XCTAssertEqual(onLeft ? page.minX : 1000 - page.maxX, 960, accuracy: 1)
+        window.setContentSize(NSSize(width: 1200, height: 800))
+
+        split.setLibraryWidth(360, animated: false)
+        XCTAssertEqual(page.width, 840, accuracy: 1.5)
+        XCTAssertEqual(onLeft ? page.minX : 1200 - page.maxX, 360, accuracy: 1.5)
+        split.setLibraryWidth(2000, pushesPage: true, animated: false)
+        split.hideLibrary(animated: false)
+        XCTAssertEqual(page.minX, before.minX, accuracy: 1)
+        XCTAssertEqual(page.width, before.width, accuracy: 1)
+    }
+
+    func testReopeningAtAnotherSectionBuildsOnlyThatOne() throws {
+        let module = LibraryViewModule(browserState: try makeState(), presentation: .sidebar)
+        let window = makeWindow(showing: module)
+        defer { window.close() }
+        module.navigationState.selection = .spaces
+        settle()
+        let sections = try XCTUnwrap(sectionsController(in: module.view))
+        XCTAssertEqual(Set(sections.pages.keys), [.downloads, .spaces], "Precondition.")
+        module.view.removeFromSuperview()
+        settle()
+
+        // As the Downloads button does.
+        module.navigationState.selection = .downloads
+        window.contentView?.addSubview(module.view)
+        XCTAssertEqual(Set(sections.pages.keys), [.downloads])
+        settle()
+        XCTAssertEqual(Set(sections.pages.keys), [.downloads])
+    }
+
+    func testComingBackToDownloadsRefreshesThem() throws {
+        let module = LibraryViewModule(browserState: try makeState(), presentation: .sidebar)
+        let window = makeWindow(showing: module)
+        defer { window.close() }
+        module.navigationState.selection = .media
+        settle()
+        var refreshes = 0
+        let subscription = module.downloadsManager.$isLoading.dropFirst().filter { $0 }.sink { _ in refreshes += 1 }
+        defer { subscription.cancel() }
+
+        module.navigationState.selection = .history
+        settle()
+        XCTAssertEqual(refreshes, 0)
+        module.navigationState.selection = .downloads
+        settle()
+        XCTAssertEqual(refreshes, 1)
+    }
+
+    private func makeWindow(showing module: LibraryViewModule) -> NSWindow {
+        let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 900, height: 600),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        module.view.frame = NSRect(x: 0, y: 0, width: 360, height: 600)
+        window.contentView?.addSubview(module.view)
+        window.orderFront(nil)
+        settle()
+        return window
+    }
+
+    private func settle() {
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+    }
+
+    private func sectionsController(in view: NSView) -> LibrarySectionsController? {
+        if let controller = view.nextResponder as? LibrarySectionsController { return controller }
+        return view.subviews.lazy.compactMap { self.sectionsController(in: $0) }.first
     }
 
     private func makeState() throws -> BrowserState {

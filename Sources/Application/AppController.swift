@@ -176,6 +176,7 @@ import PostHog
         // warmed and Chromium has finished launching.
         if isPostHogConfigured {
             observeProfileSpaceCountsForAnalytics()
+            AdaptiveDarkModePreference.updateEnabledMirror()
         }
         #if PHI_DATA_CORE_IMPORT_CHECK
         // The background check of whether the signed-in account's legacy

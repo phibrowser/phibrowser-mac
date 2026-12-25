@@ -15,6 +15,7 @@ buttons = (root / 'Sources/UserInterface/Sidebar/Bottom/SidebarBottomBar.swift')
 buttons = buttons[buttons.index('// MARK: - Feedback Button'):buttons.index('// MARK: - NSView Bridge')]
 source = source.replace('.frame(width: 24, height: 24)', '.frame(width: 24, height: 24).probe("profile")', 1)
 source = source.replace('SidebarLibraryButton(action: onLibraryTap, state: state)', 'SidebarLibraryButton(action: onLibraryTap, state: state).probe("library")')
+source = source.replace('SidebarArchiveButton(action: onArchiveTap)', 'SidebarArchiveButton(action: onArchiveTap).probe("archive")')
 source = source.replace('case .downloads: downloadButton', 'case .downloads: downloadButton.probe("download")')
 source = source.replace('MemoryButton(action: onMemoryTap)', 'MemoryButton(action: onMemoryTap).probe("memory")')
 source = source.replace('CardEntryButton(action: onCardEntryTap)', 'CardEntryButton(action: onCardEntryTap).probe("card")')

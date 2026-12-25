@@ -59,6 +59,9 @@ class WebContentHeaderState: ObservableObject {
     @Published var showFeedbackButton: Bool = false
     @Published var showDownloadButton: Bool = false
     @Published var showMemoryButton: Bool = false
+    /// Comfortable only; the other layouts have Library in the sidebar.
+    @Published var showLibraryButton: Bool = false
+    @Published var showArchiveButton: Bool = false
     @Published var showSidebarButton: Bool = false
     @Published var canGoBack: Bool = false
     @Published var canGoForward: Bool = false
@@ -86,6 +89,10 @@ class WebContentHeaderState: ObservableObject {
             && PhiPreferences.GeneralSettings.topBarShowsDownloads.loadValue()
         self.showMemoryButton = traditionalLayout && phiAIEnabled
             && PhiPreferences.GeneralSettings.topBarShowsMemory.loadValue()
+        self.showLibraryButton = traditionalLayout
+            && PhiPreferences.GeneralSettings.topBarShowsLibrary.loadValue()
+        self.showArchiveButton = traditionalLayout
+            && PhiPreferences.GeneralSettings.topBarShowsArchive.loadValue()
         self.showFeedbackButton = traditionalLayout
             && !ApplicationState.shared.isGuest
             && PhiPreferences.GeneralSettings.topBarShowsFeedback.loadValue()
@@ -368,7 +375,9 @@ class WebContentHeader: NSView {
 
         NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
             .map { _ in
-                [PhiPreferences.GeneralSettings.topBarShowsDownloads,
+                [PhiPreferences.GeneralSettings.topBarShowsLibrary,
+                 .topBarShowsArchive,
+                 .topBarShowsDownloads,
                  .topBarShowsMemory,
                  .topBarShowsFeedback,
                  .topBarShowsChat].map { $0.loadValue() }
@@ -553,6 +562,11 @@ class WebContentHeader: NSView {
                 && showsTopBarDownloads
             self.state.showMemoryButton = (traditionalLayout || (navigationAtTop && isCollapsed)) && phiAIEnabled && !isIncognito && !isInPlaceholder
                 && showsTopBarMemory
+            self.state.showLibraryButton = traditionalLayout && !isInPlaceholder
+                && PhiPreferences.GeneralSettings.topBarShowsLibrary.loadValue()
+            // Incognito cannot show History, which holds the archived tabs.
+            self.state.showArchiveButton = traditionalLayout && !isIncognito && !isInPlaceholder
+                && PhiPreferences.GeneralSettings.topBarShowsArchive.loadValue()
             self.state.showSidebarButton = !traditionalLayout && navigationAtTop && isCollapsed
             self.state.isIncognito = isIncognito
             self.state.isInPlaceholderMode = isInPlaceholder

@@ -4113,6 +4113,15 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
             message: message, keycap: keycap, id: id, windowId: controller.windowId)
     }
 
+    @objc(showContentFullscreenExitHint:message:keycap:)
+    func showContentFullscreenExitHint(_ windowId: Int64, message: String, keycap: String) -> (() -> Void)? {
+        guard Thread.isMainThread, !message.isEmpty, !keycap.isEmpty,
+              let controller = BrowserWindowControllersManager.shared.controller(for: Int(windowId)),
+              let window = controller.window else { return nil }
+        guard controller.isPresentedOrLegacy else { return {} }
+        return ContentFullscreenHintPanel.present(over: window, message: message, keycap: keycap)
+    }
+
     @objc(showToast:windowId:toastId:message:shareURL:duration:)
     func showToast(_ tabId: Int64, windowId: Int64, toastId: String,
                    message: String, shareURL: String, duration: TimeInterval) -> Bool {
@@ -4371,6 +4380,19 @@ extension PhiChromiumCoordinator {
         BrowserWindowControllersManager.shared
             .getBrowserState(for: windowId.intValue)?
             .opensAutoPeek(forLinkFrom: sourceTabId.intValue, urlString: url) ?? false
+    }
+
+    // Synchronous query from Chromium as it opens an extension popup no click
+    // asked for: where this window shows the extension's icon.
+    func extensionPopupAnchorRect(forExtensionId extensionId: String,
+                                  windowId: Int64) -> NSValue? {
+        MainActor.assumeIsolated {
+            BrowserWindowControllersManager.shared
+                .getBrowserState(for: windowId.intValue)?
+                .extensionManager.popupAnchors
+                .anchorRect(forExtensionId: extensionId)
+                .map(NSValue.init(rect:))
+        }
     }
 
     // Content blocking of a profile published a new rule generation or

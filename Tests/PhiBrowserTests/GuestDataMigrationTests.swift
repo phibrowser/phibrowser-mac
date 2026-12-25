@@ -568,6 +568,41 @@ final class GuestDataMigrationTests: XCTestCase {
         )
     }
 
+    @MainActor
+    func testMigrationMovesScreenshotsToTargetAccount() async throws {
+        let source = try makeStore(userID: "media-guest-\(UUID().uuidString)")
+        let target = try makeStore(userID: "media-target-\(UUID().uuidString)")
+        defer {
+            try? FileManager.default.removeItem(at: source.account.userDataStorage)
+            try? FileManager.default.removeItem(at: target.account.userDataStorage)
+        }
+        try seedSingleDefaultBookmark(in: source, guid: "media-bookmark")
+        try seedEmptyDefaultSpace(in: target)
+
+        let guestMedia = ScreenshotMediaStore(root: ScreenshotMediaStore.directory(for: source.account))
+        let targetMedia = ScreenshotMediaStore(root: ScreenshotMediaStore.directory(for: target.account))
+        let guestID = try XCTUnwrap(guestMedia.add(
+            pngData: Data("guest".utf8), sourceURL: nil, title: "Guest", captureKind: .area))
+        let existingID = try XCTUnwrap(targetMedia.add(
+            pngData: Data("existing".utf8), sourceURL: nil, title: "Existing", captureKind: .area))
+
+        let root = try makeTemporaryDirectory()
+        _ = try await GuestDataMigrationCoordinator.migrate(
+            sourceStore: source,
+            sourceDefaults: source.account.userDefaults,
+            sourceUserID: source.account.userID,
+            targetStore: target,
+            targetDefaults: target.account.userDefaults,
+            targetUserID: target.account.userID,
+            journalStore: GuestDataMigrationJournalStore(rootURL: root.appendingPathComponent("journal")),
+            receiptStore: GuestDataMigrationReceiptStore(rootURL: root.appendingPathComponent("receipts"))
+        )
+
+        XCTAssertEqual(try Data(contentsOf: targetMedia.originalURL(for: guestID)), Data("guest".utf8))
+        XCTAssertEqual(try Data(contentsOf: targetMedia.originalURL(for: existingID)), Data("existing".utf8))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: guestMedia.folderURL(for: guestID).path))
+    }
+
     func testStagedTombstoneAndRecreatedSourceStartsFollowUpMigration() async throws {
         let root = try makeTemporaryDirectory()
         let sourceDirectory = root

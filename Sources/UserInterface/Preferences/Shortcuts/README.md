@@ -309,13 +309,14 @@ Non-keyboard command entry points and menu item visibility are unchanged.
   detached copy of the item to recover its declared binding and report the
   conflict. Explicitly cleared bindings remain empty in the copy and stay excluded.
   Entries under `NSApp.servicesMenu` that are both hidden and disabled are excluded
-  from the snapshot. Independently, `AppController` reserves Command-Shift-A for
-  browser use by clearing that key from AppKit Services (`_processRequest:`).
+  from the snapshot. Independently, `AppController` reserves Command-Shift-A and
+  Command-Shift-L for browser use by clearing those keys from AppKit Services
+  (`_processRequest:`).
   It handles menu insertion, item changes, menu tracking and main-menu replacement,
   including detached Services copies. Service actions remain available by menu;
   other service keys and the user's system-wide Services preferences are unchanged.
   Chromium menu bindings and hidden accelerators are not suppressed. This policy
-  stays in effect when Tab Search is customized or disabled.
+  stays in effect when Tab Search or Library is customized or disabled.
 - Force Reload and Move Tab Left/Right are editable in their normal groups.
   Other recognized browser commands are discovered from the runtime inventory,
   available visible menu actions (including actions without a shortcut), and saved

@@ -511,51 +511,62 @@ async function main() {
     .filter((e) => e.target === 'pick-field' && ['mousedown', 'mouseup',
       'click', 'input', 'change'].includes(e.type))
     .map((e) => ({ type: e.type, trusted: e.trusted }))`
-  await H.js('scrollTo(0, 0); window.inputTrace = []')
-  const picked = await H.fillInput('#pick-field', 'Fig')
-  const pick = await H.js(`({
-    value: document.getElementById('pick-field').value,
-    trace: ${pickTrace}
-  })`)
-  const pickTypes = pick.trace.map((e) => e.type)
-  check('fillInput chooses a native select option by its visible label',
-        picked?.done === true && pick.value === 'f', pick.value)
-  const fromMenu = pickTypes.includes('mousedown')
-  if (fromMenu) {
-    check('a select picked from its held menu sees only trusted events',
-          pickTypes[0] === 'mousedown' && pick.trace.every((e) => e.trusted)
-            && pickTypes.filter((t) => t === 'input').length === 1
-            && pickTypes.filter((t) => t === 'change').length === 1
-            && pickTypes.indexOf('input') < pickTypes.indexOf('change'),
-          pickTypes.join(' '))
-    check('the held menu takes no release beyond the one the browser makes up',
-          pickTypes.filter((t) => t === 'mouseup').length <= 1,
-          pickTypes.join(' '))
-  } else {
+  // Ask the browser, not the page's trace, which build this is: a build that
+  // has the commands and still fills by the setter is the failure this
+  // section exists to catch. The probe names no real target and holds nothing.
+  const canHoldMenu = await H.cdp('PhiAgentSpace.captureSelectPopup',
+                                  { targetId: 'selftest-no-such-target', timeoutMs: 50 })
+    .then(() => true,
+          (err) => !/wasn't found|unknown method|method not found/i
+            .test(String(err?.message || '')))
+  if (!canHoldMenu) {
     console.log('  note: this Phi build cannot hold a select menu ' +
                 '(no PhiAgentSpace.captureSelectPopup); checking the setter path')
-    check('a build that cannot hold a select menu is set without any press',
-          !pickTypes.includes('mouseup') && !pickTypes.includes('click')
-            && pickTypes.includes('change'),
-          pickTypes.join(' '))
+  }
+  const fromMenu = (types, trace) =>
+    types.join(' ') === 'mousedown mouseup click input change click'
+      && trace.every((e) => e.trusted)
+  const fromSetter = (types, trace) =>
+    !types.some((t) => ['mousedown', 'mouseup', 'click'].includes(t))
+      && types.includes('input') && types.includes('change')
+      && trace.every((e) => !e.trusted)
+  const pickBy = async (value, options) => {
+    await H.js('window.inputTrace = []')
+    const result = await H.fillInput('#pick-field', value, options)
+    const seen = await H.js(`({
+      value: document.getElementById('pick-field').value,
+      trace: ${pickTrace}
+    })`)
+    return { result, ...seen, types: seen.trace.map((e) => e.type) }
   }
 
-  await H.js('window.inputTrace = []')
-  await H.fillInput('#pick-field', 'h')
-  const grouped = await H.js('document.getElementById("pick-field").value')
-  check('fillInput chooses a grouped select option by its value',
-        grouped === 'h', grouped)
+  await H.js('scrollTo(0, 0)')
+  const byLabel = await pickBy('Fig')
+  check('fillInput chooses a native select option by its visible label',
+        byLabel.result?.done === true && byLabel.value === 'f', byLabel.value)
+  if (canHoldMenu) {
+    // Blink's own sequence for a pick from the native menu: the press, the
+    // release and click it makes up for the release the menu swallows, the
+    // choice, and the click that follows a choice.
+    check('a select is picked from its held menu, as a person picks',
+          fromMenu(byLabel.types, byLabel.trace), byLabel.types.join(' '))
+  } else {
+    check('a build that cannot hold a select menu is set without any press',
+          fromSetter(byLabel.types, byLabel.trace), byLabel.types.join(' '))
+  }
 
-  await H.js('window.inputTrace = []')
-  await H.fillInput('#pick-field', 'a', { instant: true })
-  const instantPick = await H.js(`({
-    value: document.getElementById('pick-field').value,
-    trace: ${pickTrace}
-  })`)
+  const grouped = await pickBy('h')
+  check('fillInput chooses a grouped select option by its value',
+        grouped.value === 'h'
+          && (canHoldMenu ? fromMenu(grouped.types, grouped.trace)
+                          : fromSetter(grouped.types, grouped.trace)),
+        grouped.value + ' ' + grouped.types.join(' '))
+
+  const instantPick = await pickBy('a', { instant: true })
   check('an instant select fill uses the setter and never presses',
         instantPick.value === 'a'
-          && !instantPick.trace.some((e) => e.type === 'mousedown'),
-        instantPick.trace.map((e) => e.type).join(' '))
+          && fromSetter(instantPick.types, instantPick.trace),
+        instantPick.types.join(' '))
 
   // --- drag fidelity: press, held trusted motion, release -------------------
   await H.js('scrollTo(0, 0); window.inputTrace = []')

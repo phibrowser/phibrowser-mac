@@ -92,6 +92,28 @@ final class PinnedTabLayoutTests: XCTestCase {
         XCTAssertEqual(tabInfo(.standard, tabs: 1, width: 193).itemSize, NSSize(width: 177, height: 45))
     }
 
+    func testTilesKeepTheirSpacingAndFillTheWidth() throws {
+        func check(_ style: PinnedTabGridStyle, _ section: PinnedTabLayout.Section, spacing: CGFloat, line: UInt = #line) throws {
+            let layout = PinnedTabLayout()
+            layout.style = style
+            let isTabs = section == .tabs
+            _ = prepared(layout, extensions: isTabs ? 0 : 24, tabs: isTabs ? 24 : 0)
+            let frames = try (0..<24).map {
+                try XCTUnwrap(layout.layoutAttributesForItem(at: IndexPath(item: $0, section: section.rawValue))).frame
+            }
+            let nextRow = try XCTUnwrap(frames.first { $0.minY > frames[0].minY }, line: line)
+            XCTAssertEqual(frames[1].minX - frames[0].maxX, spacing, accuracy: 0.01, line: line)
+            XCTAssertEqual(nextRow.minY - frames[0].maxY, spacing, accuracy: 0.01, line: line)
+            XCTAssertEqual(frames.map(\.maxX).max() ?? 0, Self.width - 8, accuracy: 0.01, line: line)
+            XCTAssertEqual(frames[23].maxY + 8, layout.contentHeight, accuracy: 0.01, line: line)
+        }
+        try check(.standard, .tabs, spacing: 8)
+        try check(PinnedTabGridStyle(columns: 4), .tabs, spacing: 8)
+        try check(PinnedTabGridStyle(isCompact: true), .tabs, spacing: 4)
+        try check(PinnedTabGridStyle(columns: 4, isCompact: true), .tabs, spacing: 4)
+        try check(.standard, .extensions, spacing: 8)
+    }
+
     func testChosenColumnsKeepTheirWidthHoweverFewTabs() {
         let full = tabInfo(PinnedTabGridStyle(columns: 4), tabs: 8, width: 259)
         XCTAssertEqual(full.columns, 4)

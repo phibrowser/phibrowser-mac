@@ -33,9 +33,9 @@ class PinnedTabLayout: NSCollectionViewLayout {
         var numberOfRows: Int = 0
         var itemSize: NSSize = .zero
         var sectionHeight: CGFloat = 0
-        var spacing: CGFloat = 0
+        var spacing: CGFloat
 
-        static let empty = SectionMetrics()
+        static let empty = SectionMetrics(spacing: 0)
     }
 
     private struct LayoutInput: Equatable {
@@ -290,7 +290,8 @@ private extension PinnedTabLayout {
             numberOfColumns: columns,
             numberOfRows: rows,
             itemSize: NSSize(width: itemWidth, height: itemHeight),
-            sectionHeight: sectionHeight
+            sectionHeight: sectionHeight,
+            spacing: spacing
         )
     }
 

@@ -514,11 +514,17 @@ async function main() {
   // Ask the browser, not the page's trace, which build this is: a build that
   // has the commands and still fills by the setter is the failure this
   // section exists to catch. The probe names no real target and holds nothing.
-  const canHoldMenu = await H.cdp('PhiAgentSpace.captureSelectPopup',
-                                  { targetId: 'selftest-no-such-target', timeoutMs: 50 })
-    .then(() => true,
-          (err) => !/wasn't found|unknown method|method not found/i
-            .test(String(err?.message || '')))
+  const probe = await H.cdp('PhiAgentSpace.captureSelectPopup',
+                            { targetId: 'selftest-no-such-target', timeoutMs: 50 })
+    .then(() => 'answered', (err) => String(err?.message || err))
+  // A build with the command refuses the target; one without it does not
+  // know the method. Anything else (a timeout, a dropped socket) says nothing
+  // about the build, and guessing would fail the wrong path below.
+  const hasCommand = /No target with given id found/i.test(probe)
+  const lacksCommand = /wasn't found|unknown method|method not found/i.test(probe)
+  check('the select menu probe tells which build this is',
+        hasCommand !== lacksCommand, probe)
+  const canHoldMenu = hasCommand
   if (!canHoldMenu) {
     console.log('  note: this Phi build cannot hold a select menu ' +
                 '(no PhiAgentSpace.captureSelectPopup); checking the setter path')
@@ -526,10 +532,9 @@ async function main() {
   const fromMenu = (types, trace) =>
     types.join(' ') === 'mousedown mouseup click input change click'
       && trace.every((e) => e.trusted)
+  // The setter's whole footprint: one script-made input, then one change.
   const fromSetter = (types, trace) =>
-    !types.some((t) => ['mousedown', 'mouseup', 'click'].includes(t))
-      && types.includes('input') && types.includes('change')
-      && trace.every((e) => !e.trusted)
+    types.join(' ') === 'input change' && trace.every((e) => !e.trusted)
   const pickBy = async (value, options) => {
     await H.js('window.inputTrace = []')
     const result = await H.fillInput('#pick-field', value, options)

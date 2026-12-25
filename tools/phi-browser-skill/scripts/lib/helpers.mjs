@@ -5619,8 +5619,11 @@ const SELECT_MENU_GRACE_MS = 200
  * settled pointer.
  *
  * Not covered: a page that cancels the press and opens the picker from a
- * timer. The menu is held and the pick works, but Blink makes up the release
- * only for a menu opened by the press itself, so that page sees no mouseup.
+ * timer. A menu that opens within the grace after the press is held and the
+ * pick works, but Blink makes up the release only for a menu opened by the
+ * press itself, so that page sees no mouseup; one that opens later, after
+ * the wait has been ended, is nobody's: it opens natively for a person
+ * watching the page, as any menu the agent did not ask for does.
  */
 async function pickFromSelectMenu(client, sid, spec, str, pulse) {
   const targetId = state.targetId
@@ -5648,6 +5651,9 @@ async function pickFromSelectMenu(client, sid, spec, str, pulse) {
   const PLAN = `function (v) {
     var el = this
     var win = el.ownerDocument.defaultView || window
+    // The browser opens no menu for a hidden tab, and Blink has made up the
+    // release by the time it refuses: a press there cannot end in a pick.
+    if (el.ownerDocument.visibilityState !== 'visible') return null
     var opts = el.options
     var want = String(v).trim()
     var norm = function (t) { return String(t || '').replace(/\\s+/g, ' ').trim() }
@@ -5677,19 +5683,27 @@ async function pickFromSelectMenu(client, sid, spec, str, pulse) {
       count++
     }
     if (ordinal < 0) return null
+    // Whether this select is the one showing a menu (null: cannot tell).
+    var open = null
+    try { open = el.matches(':open') } catch (e) {}
     return { ordinal: ordinal, count: count, label: norm(opt.label),
-             value: opt.value }
+             value: opt.value, open: open }
   }`
-  // Whether a select, still in its document, holds the planned option.
-  const HOLDS = `function (value, label) {
+  // Whether a select, still in its document, holds the planned option. By
+  // value: a page may reword the chosen option's label ("Express (selected)").
+  const HOLDS = `function (value) {
     if (!this.isConnected) return false
     var sel = this.selectedOptions && this.selectedOptions[0]
-    if (!sel) return false
-    var norm = function (t) { return String(t || '').replace(/\\s+/g, ' ').trim() }
-    return sel.value === value && norm(sel.label) === label
+    return !!sel && sel.value === value
   }`
   const holds = (id, plan) =>
-    callOn(id, HOLDS, [{ value: plan.value }, { value: plan.label }]).catch(() => false)
+    callOn(id, HOLDS, [{ value: plan.value }]).catch(() => false)
+  // A refusal the browser gives because the page is the user's to drive now
+  // (they took control, or agents may not operate their Spaces): never
+  // worked around by the setter.
+  const userHoldsControl = (err) =>
+    /under user control|taken control of this tab|may not operate/i
+      .test(String(err?.message || ''))
 
   let pressed = false   // the page has had this pick's press
   let accepted = null   // the plan whose entry the browser took as the choice
@@ -5710,8 +5724,8 @@ async function pickFromSelectMenu(client, sid, spec, str, pulse) {
         // Ask first, press second: both ride one socket in send order, so the
         // browser is waiting for the menu by the time the press opens it.
         let pressAnswered = false
+        let refusal = null   // the browser refused to take the menu
         const asked = (async () => {
-          const started = Date.now()
           for (;;) {
             const since = Date.now()
             armed = true
@@ -5720,7 +5734,11 @@ async function pickFromSelectMenu(client, sid, spec, str, pulse) {
               menu = await client.send('PhiAgentSpace.captureSelectPopup',
                                        { targetId, timeoutMs: SELECT_MENU_WAIT_MS },
                                        undefined, SELECT_MENU_WAIT_MS + 4000)
-            } catch {
+            } catch (err) {
+              if (userHoldsControl(err)) {
+                armed = false
+                refusal = err
+              }
               return null   // unanswered: `armed` stays set, the way out clears it
             }
             armed = false
@@ -5730,11 +5748,9 @@ async function pickFromSelectMenu(client, sid, spec, str, pulse) {
             }
             // The browser waited its longest and the page is still busy with
             // the press: the menu it opens when it gets there must not come
-            // unasked. Wait again, as long as the press itself is given.
+            // unasked. Wait again, for as long as the press is unanswered.
             const waitedOut = Date.now() - since >= SELECT_MENU_WAIT_MS - 500
-            if (pressAnswered || !waitedOut || Date.now() - started > 30000) {
-              return menu
-            }
+            if (pressAnswered || !waitedOut) return menu
           }
         })()
         // undefined while the browser is still waiting.
@@ -5746,11 +5762,26 @@ async function pickFromSelectMenu(client, sid, spec, str, pulse) {
         try {
           await client.send('Input.dispatchMouseEvent',
                             { type: 'mousePressed', ...press }, sid)
+        } catch (err) {
+          // Unanswered or refused: whether the page has the press is not
+          // known. A button left down is the worse of the two mistakes.
+          await client.send('Input.dispatchMouseEvent',
+                            { type: 'mouseReleased', ...press }, sid, 5000)
+            .catch(() => null)
+          throw err
         } finally {
           pressAnswered = true
         }
         try { mirrorEffect('click', { x: pulse.x, y: pulse.y }) } catch {}
         let menu = await answer(SELECT_MENU_GRACE_MS)
+        if (refusal) {
+          // The page is the user's now and the press went out all the same:
+          // finish it, and say why nothing was filled.
+          await client.send('Input.dispatchMouseEvent',
+                            { type: 'mouseReleased', ...press }, sid, 5000)
+            .catch(() => null)
+          throw refusal
+        }
         if (!menu?.open) {
           // No native menu opened on the press (the page handles it itself):
           // finish it as the ordinary click it turned out to be. The wait
@@ -5781,7 +5812,9 @@ async function pickFromSelectMenu(client, sid, spec, str, pulse) {
         // menu was built from what they left (options added, removed or
         // reordered as the select was pressed).
         const plan = await callOn(objectId, PLAN, [{ value: str }]).catch(() => null)
-        if (!plan) return false
+        // The held menu is the page's next one, whichever select opened it:
+        // it is this select's only if this select is the one that is open.
+        if (!plan || plan.open === false) return false
         const norm = (t) => String(t || '').replace(/\s+/g, ' ').trim()
         const options = []
         menu.items.forEach((item, index) => {
@@ -5806,8 +5839,21 @@ async function pickFromSelectMenu(client, sid, spec, str, pulse) {
         state.ownerCheckedAt = 0
         await guardAgentControl()
 
+        // The menu is not built again when the page hides or shows an option
+        // under it, and Blink counts the entries afresh as it takes the
+        // choice: plan once more, and choose only if nothing moved.
+        const now = await callOn(objectId, PLAN, [{ value: str }]).catch(() => null)
+        if (!now || now.open === false || now.ordinal !== plan.ordinal ||
+            now.count !== plan.count || now.label !== plan.label ||
+            now.value !== plan.value) {
+          return false
+        }
+
         const chosen = await resolveMenu({ menuId: held, index: entry.index })
-          .catch(() => null)
+          .catch((err) => {
+            if (userHoldsControl(err)) throw err
+            return null
+          })
         // Not handled: the page closed or replaced its menu while it was held.
         if (!chosen?.handled) return false
         held = null
@@ -5840,9 +5886,15 @@ async function pickFromSelectMenu(client, sid, spec, str, pulse) {
       const replaced = !(await callOn(objectId, 'function () { return this.isConnected }')
         .catch(() => false))
       if (replaced) {
-        // The page built the select anew: what the target names now stands
-        // in its place. It may already hold the choice the page took.
-        return !!accepted && await holds(again, accepted)
+        // The page built the select anew. Before any choice, what the target
+        // names now stands in its place. After one, only if it holds that
+        // choice: otherwise it may be the next select ("the first empty
+        // one"), with the choice kept by a select the target no longer names.
+        if (!accepted) return false
+        if (await holds(again, accepted)) return true
+        throw new Error('fillInput: the page took the choice and rebuilt the ' +
+                        'select — look at the page again before filling ' +
+                        'anything else')
       }
     } finally {
       client.send('Runtime.releaseObject', { objectId: again }, sid).catch(() => {})
@@ -5895,7 +5947,10 @@ async function fillTargetValue(spec, target, str, { instant = false, label = 'fi
   const prep = await retryResolve(() => callOnTarget(spec, `function () {
     var el = this
     var tag = el.tagName
-    var typeable = tag === 'TEXTAREA' || el.isContentEditable
+    // A select is never typed into, not even one inside an editable region
+    // (it inherits isContentEditable): the typing path clicks, and a click
+    // on a native select opens its menu.
+    var typeable = (tag === 'TEXTAREA' || el.isContentEditable) && tag !== 'SELECT'
     if (tag === 'INPUT') {
       // Only free-text inputs take keystrokes (dates/checkboxes/files don't).
       var t = (el.getAttribute('type') || 'text').toLowerCase()

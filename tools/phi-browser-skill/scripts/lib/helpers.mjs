@@ -5505,10 +5505,14 @@ export async function drag(from, to, { button = 'left' } = {}) {
  * Fills an input/textarea/select/contenteditable target. Text fields are
  * pointed to, clicked, selected, and typed at a watchable pace (physical-key
  * text through key events; IME/emoji through CDP's composition insertion),
- * then verified by readback. Fields that reject or reformat typed input — masks,
- * pickers, SELECTs — fall back to the deterministic native value setter +
- * `input`/`change` events, so framework-bound fields (React/Vue) still
- * update; SELECTs match by value or visible option label. A real input hidden
+ * then verified by readback. A native drop-down SELECT is picked from its menu
+ * as a person picks: a real press opens the menu, which Phi holds instead of
+ * showing, and the choice (matched by value or visible option label) goes
+ * back through the menu's own channel, so the page gets trusted events. Fields
+ * that reject or reformat typed input — masks, pickers, and SELECTs on a Phi
+ * build that cannot hold a menu — fall back to the deterministic native value
+ * setter + `input`/`change` events, so framework-bound fields (React/Vue)
+ * still update; SELECTs match by value or visible option label. A real input hidden
  * by its own styling (the styled-widget pattern: display:none selects,
  * opacity-0 custom controls) skips the pointer phase and goes straight to the
  * setter. Returns `{done: true}`; when the field normalized/reformatted the
@@ -5551,6 +5555,162 @@ async function selectAllWithKeyboard(client, sid) {
     type: 'keyUp', key: meta.key, code: meta.code, modifiers: 0,
     windowsVirtualKeyCode: meta.keyCode, nativeVirtualKeyCode: meta.keyCode,
   }, sid)
+}
+
+// ---------------------------------------------------------------------------
+// Native <select> menus (PhiAgentSpace.captureSelectPopup)
+//
+// macOS draws a <select>'s menu natively and runs it in a loop of its own, so
+// no CDP input can pick from it or dismiss it. Phi can hold that menu instead
+// of showing it: asked ahead of the press, the browser answers with the menu's
+// entries, and the choice goes back through the channel the native menu
+// answers on. The page then sees what it sees when a person picks — a trusted
+// mousedown, the mouseup and click Blink makes up for the release the menu
+// swallows, then trusted input and change — where the value setter leaves
+// script-made (untrusted) input/change events and no press at all.
+
+/** null until probed; false once the app build is known to predate the
+ *  commands, so later fills go straight to the setter without a press. */
+let selectPopupSupported = null
+
+/** Whether this Phi build can hold a select menu for `targetId`. The probe is
+ *  a dismiss with nothing held: it changes nothing on the page, proves the
+ *  command exists and the target resolves, and clears a menu an interrupted
+ *  earlier pick may have left held. It MUST run before any press: on a build
+ *  without the commands a press on a select opens the native menu. */
+async function selectPopupAvailable(client, targetId) {
+  if (selectPopupSupported === false) return false
+  try {
+    await client.send('PhiAgentSpace.resolveSelectPopup', { targetId },
+                      undefined, 5000)
+    selectPopupSupported = true
+    return true
+  } catch (err) {
+    if (/wasn't found|unknown method|method not found/i
+          .test(String(err?.message || ''))) {
+      selectPopupSupported = false
+    }
+    return false
+  }
+}
+
+/**
+ * Picks the option `str` names (by value, else by visible label) from a
+ * native select's menu the way a person does. Returns true once the select
+ * holds that option. Returns false, with the page left as an ordinary click on
+ * the select leaves it at most, when the pick is not possible — the caller
+ * then falls back to the value setter. `pulse` is the settled pointer.
+ */
+async function pickFromSelectMenu(client, sid, spec, str, pulse) {
+  const targetId = state.targetId
+  if (!targetId || !(await selectPopupAvailable(client, targetId))) return false
+
+  // Read-only: which option, and where it sits among the menu's entries. The
+  // menu lists every option that is not display:none, in document order, with
+  // group labels and separators between them.
+  const plan = await callOnTarget(spec, `function (v) {
+    var el = this
+    var win = el.ownerDocument.defaultView || window
+    var opts = el.options
+    var want = String(v).trim()
+    var norm = function (t) { return String(t || '').replace(/\\s+/g, ' ').trim() }
+    var target = -1
+    for (var i = 0; i < opts.length; i++) {
+      if (opts[i].value === v) { target = i; break }
+    }
+    if (target < 0) {
+      for (i = 0; i < opts.length; i++) {
+        if (String(opts[i].label || opts[i].textContent || '').trim() === want) {
+          target = i; break
+        }
+      }
+    }
+    if (target < 0) return null
+    var opt = opts[target]
+    var group = opt.parentElement
+    if (opt.disabled || (group && group.tagName === 'OPTGROUP' && group.disabled)) {
+      return null
+    }
+    var ordinal = -1
+    var count = 0
+    for (i = 0; i < opts.length; i++) {
+      var style = win.getComputedStyle(opts[i])
+      if (style && style.display === 'none') continue
+      if (i === target) ordinal = count
+      count++
+    }
+    if (ordinal < 0) return null
+    return { ordinal: ordinal, count: count, label: norm(opt.label) }
+  }`, [str]).catch(() => null)
+  if (!plan) return false
+
+  const pause = (ms) => new Promise(resolve => setTimeout(resolve, ms))
+  const press = { x: pulse.x, y: pulse.y, button: 'left', clickCount: 1,
+                  pointerType: 'mouse' }
+  // Ask first, press second: both ride one socket in send order, so the
+  // browser is waiting for the menu by the time the press opens it.
+  const asked = client.send('PhiAgentSpace.captureSelectPopup',
+                            { targetId, timeoutMs: 1200 }, undefined, 6000)
+    .catch(() => null)
+  await client.send('Input.dispatchMouseEvent',
+                    { type: 'mousePressed', ...press }, sid)
+  const menu = await asked
+  try { mirrorEffect('click', { x: pulse.x, y: pulse.y }) } catch {}
+  if (!menu?.open) {
+    // No native menu opened (the page handles the press itself): finish the
+    // press as the ordinary click it turned out to be.
+    await pause(randomMs(20, 60))
+    await client.send('Input.dispatchMouseEvent',
+                      { type: 'mouseReleased', ...press }, sid)
+    return false
+  }
+  // The menu is held. From here on NO mouseReleased is sent for this press:
+  // the native menu swallows a person's release, and Blink has already given
+  // the page the mouseup that stands in for it.
+  const dismiss = () => client.send('PhiAgentSpace.resolveSelectPopup',
+                                    { targetId }, undefined, 5000)
+    .catch(() => null)
+
+  const norm = (t) => String(t || '').replace(/\s+/g, ' ').trim()
+  const options = []
+  menu.items.forEach((item, index) => {
+    if (item.type === 'option') options.push({ item, index })
+  })
+  const entry = options[plan.ordinal]
+  if (options.length !== plan.count || !entry || !entry.item.enabled ||
+      norm(entry.item.label) !== plan.label) {
+    // The menu is not the list this page showed a moment ago: do not guess.
+    await dismiss()
+    return false
+  }
+
+  // A person reads the menu and travels to the entry before choosing.
+  const from = Number.isInteger(menu.selectedIndex) && menu.selectedIndex >= 0
+    ? menu.selectedIndex : 0
+  const travel = Math.min(700, Math.abs(entry.index - from) * randomMs(35, 70))
+  await pause(randomMs(380, 720) + travel)
+
+  const chosen = await client.send('PhiAgentSpace.resolveSelectPopup',
+                                   { targetId, index: entry.index },
+                                   undefined, 5000).catch(() => null)
+  if (!chosen?.handled) {
+    // The page closed or replaced its menu while it was held.
+    await dismiss()
+    return false
+  }
+  // The choice travels browser -> page; wait for the select to hold it.
+  const deadline = Date.now() + 1500
+  for (;;) {
+    const holds = await callOnTarget(spec, `function (v) {
+      var el = this
+      var sel = el.selectedOptions && el.selectedOptions[0]
+      var lbl = sel ? String(sel.label || sel.textContent || '').trim() : ''
+      return el.value === v || lbl === String(v).trim()
+    }`, [str]).catch(() => false)
+    if (holds) return true
+    if (Date.now() > deadline) return false
+    await pause(40)
+  }
 }
 
 /** Shared fill machinery: resolve, point, click/focus, select, type-or-set,
@@ -5606,7 +5766,16 @@ async function fillTargetValue(spec, target, str, { instant = false, label = 'fi
     } else if (el.isContentEditable) {
       hasValue = el.textContent.length > 0
     }
-    return { typeable: typeable, hasValue: hasValue }
+    // A select whose menu macOS draws: a drop-down, not a list box (multiple
+    // or size > 1) and not a customizable select, both of which draw in the
+    // page and take ordinary clicks.
+    var nativeMenu = false
+    if (tag === 'SELECT' && !el.multiple && !(el.size > 1) && !el.disabled) {
+      var win = el.ownerDocument.defaultView || window
+      var style = win.getComputedStyle(el)
+      nativeMenu = !style || style.appearance !== 'base-select'
+    }
+    return { typeable: typeable, hasValue: hasValue, nativeMenu: nativeMenu }
   }`))
   if (!prep) throw new Error(label + ': target not found: ' + describeTarget(target))
 
@@ -5630,6 +5799,14 @@ async function fillTargetValue(spec, target, str, { instant = false, label = 'fi
              w: settled.w ?? rect.w, h: settled.h ?? rect.h }
     pulse = { x: settled.ix, y: settled.iy,
               w: Math.round((rect.w || 0) * s), h: Math.round((rect.h || 0) * s) }
+  }
+
+  if (!hiddenTarget && !instant && prep.nativeMenu && rect.w > 0 && rect.h > 0) {
+    // A native drop-down: pick from its menu as a person does. Anything short
+    // of a verified pick falls through to the deterministic setter below.
+    if (await pickFromSelectMenu(client, sid, spec, str, pulse)) {
+      return { done: true }
+    }
   }
 
   if (!hiddenTarget && !instant && prep.typeable && rect.w > 0 && rect.h > 0) {

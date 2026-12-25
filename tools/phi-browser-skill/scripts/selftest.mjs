@@ -49,10 +49,21 @@ body{height:2400px;margin:0}
 #input-field{position:absolute;left:120px;top:180px;width:280px;height:40px}
 #reject-field{position:absolute;left:120px;top:280px;width:280px;height:40px}
 #format-field{position:absolute;left:120px;top:380px;width:280px;height:40px}
+#pick-field{position:absolute;left:120px;top:480px;width:280px;height:40px}
 </style>
 <input id="input-field" value="old">
 <input id="reject-field" value="locked">
 <input id="format-field">
+<select id="pick-field">
+  <option value="a">Apple</option>
+  <optgroup label="Nuts">
+    <option value="h">Hazel</option>
+    <option value="p" disabled>Pecan</option>
+  </optgroup>
+  <option value="x" style="display:none">Hidden</option>
+  <hr>
+  <option value="f">Fig</option>
+</select>
 <button id="input-target">Input target</button><script>
 window.inputTrace = []
 window.inputClicked = false
@@ -489,6 +500,62 @@ async function main() {
         formatted?.done === true && formatted?.verified === false
           && formatValue === 'ABC',
         JSON.stringify({ formatted, formatValue }))
+
+  // --- native select: picked from its menu as a person picks ----------------
+  // The menu is native on macOS, where no CDP input reaches it. A Phi build
+  // with PhiAgentSpace.captureSelectPopup holds the menu instead of showing
+  // it and takes the choice through the menu's own channel; an older build
+  // gets the value setter, and must not be pressed at all (a press there
+  // opens the native menu, which nothing can dismiss).
+  const pickTrace = `window.inputTrace
+    .filter((e) => e.target === 'pick-field' && ['mousedown', 'mouseup',
+      'click', 'input', 'change'].includes(e.type))
+    .map((e) => ({ type: e.type, trusted: e.trusted }))`
+  await H.js('scrollTo(0, 0); window.inputTrace = []')
+  const picked = await H.fillInput('#pick-field', 'Fig')
+  const pick = await H.js(`({
+    value: document.getElementById('pick-field').value,
+    trace: ${pickTrace}
+  })`)
+  const pickTypes = pick.trace.map((e) => e.type)
+  check('fillInput chooses a native select option by its visible label',
+        picked?.done === true && pick.value === 'f', pick.value)
+  const fromMenu = pickTypes.includes('mousedown')
+  if (fromMenu) {
+    check('a select picked from its held menu sees only trusted events',
+          pickTypes[0] === 'mousedown' && pick.trace.every((e) => e.trusted)
+            && pickTypes.filter((t) => t === 'input').length === 1
+            && pickTypes.filter((t) => t === 'change').length === 1
+            && pickTypes.indexOf('input') < pickTypes.indexOf('change'),
+          pickTypes.join(' '))
+    check('the held menu takes no release beyond the one the browser makes up',
+          pickTypes.filter((t) => t === 'mouseup').length <= 1,
+          pickTypes.join(' '))
+  } else {
+    console.log('  note: this Phi build cannot hold a select menu ' +
+                '(no PhiAgentSpace.captureSelectPopup); checking the setter path')
+    check('a build that cannot hold a select menu is set without any press',
+          !pickTypes.includes('mouseup') && !pickTypes.includes('click')
+            && pickTypes.includes('change'),
+          pickTypes.join(' '))
+  }
+
+  await H.js('window.inputTrace = []')
+  await H.fillInput('#pick-field', 'h')
+  const grouped = await H.js('document.getElementById("pick-field").value')
+  check('fillInput chooses a grouped select option by its value',
+        grouped === 'h', grouped)
+
+  await H.js('window.inputTrace = []')
+  await H.fillInput('#pick-field', 'a', { instant: true })
+  const instantPick = await H.js(`({
+    value: document.getElementById('pick-field').value,
+    trace: ${pickTrace}
+  })`)
+  check('an instant select fill uses the setter and never presses',
+        instantPick.value === 'a'
+          && !instantPick.trace.some((e) => e.type === 'mousedown'),
+        instantPick.trace.map((e) => e.type).join(' '))
 
   // --- drag fidelity: press, held trusted motion, release -------------------
   await H.js('scrollTo(0, 0); window.inputTrace = []')

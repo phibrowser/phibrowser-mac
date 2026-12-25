@@ -34,10 +34,14 @@ sh scripts/download_phi_data_core.sh
 ```
 
 On the branch `feat/profile-out-of-account` (2026-12-25) the pin is a source pin
-(`source_only: true`) of the core's unreleased commit `9c74466` of its private development
+(`source_only: true`) of the core's unreleased commit `ce95eed` of its private development
 repository (ABI 1.71, data schema 13): `MakeProfileDeviceOnly` and the Profile rows'
 `in_account` and `leaving_account` (see "Converting a Profile between the user and the
-agents"). It is built locally: the sibling `../phi-data-core` is a link to a checkout of
+agents"). Since `ce95eed` (no ABI change) the core also adopts by itself a Profile that
+another device added while this Mac was closed: the first round after a launch brings it
+just after the launch's own Profile pass, and the core now asks for a pass again thirty
+seconds later instead of waiting for a round that the user asks for (a device run of
+2026-12-25 saw "Waiting to sync" until Sync Now). It is built locally: the sibling `../phi-data-core` is a link to a checkout of
 that commit with its built binding, and the download script cannot install it. A release
 pin replaces it once the core releases that work. Before that branch, since 2026-12-20,
 the pin named the core's public release `v0.7.0` (public revision `aa256d5`, ABI 1.70): an

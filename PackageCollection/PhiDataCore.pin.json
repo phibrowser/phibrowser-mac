@@ -2,7 +2,7 @@
   "abi_major": 1,
   "abi_minor": 71,
   "architecture": "arm64",
-  "core_revision": "9c744660d6413a3a62c0c8e9f0350b872410d9e6",
+  "core_revision": "ce95eedac177dcb21cf34dcae9285e79f1d725e7",
   "crypto": {
     "aes-gcm": "0.11.1",
     "chacha20": "0.10.2",

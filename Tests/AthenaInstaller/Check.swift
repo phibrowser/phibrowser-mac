@@ -77,6 +77,7 @@ enum Check {
 
     static func exercise() async throws {
         try checkMetadata()
+        try checkExtraction()
         if CommandLine.arguments.count == 1 {
             try await checkLocalTrial()
             return
@@ -102,13 +103,53 @@ enum Check {
         guard installed == url,
               let info = Bundle(url: installed)?.infoDictionary,
               info["AthenaPhiRuntime"] as? String == "paired",
-              info["AthenaPhiQASibling"] == nil else { throw CocoaError(.fileReadCorruptFile) }
+              info["AthenaPhiQASibling"] == nil, !quarantined(installed) else { throw CocoaError(.fileReadCorruptFile) }
         let reused = try await prepare()
         let after = try reused.resourceValues(forKeys: [.fileResourceIdentifierKey])
         guard reused == installed, before.fileResourceIdentifier?.isEqual(after.fileResourceIdentifier) == true
             else { throw CocoaError(.fileReadCorruptFile) }
         print("Verified paired installation and reuse in an isolated directory")
         try await checkLocalTrial(installed: installed)
+    }
+
+    static func quarantined(_ url: URL) -> Bool {
+        getxattr(url.path, "com.apple.quarantine", nil, 0, 0, XATTR_NOFOLLOW) >= 0
+    }
+
+    /// A browser that came through a web download hands its quarantine to the
+    /// ZIP inside it. The companion unpacked from that ZIP must not inherit it.
+    static func checkExtraction() throws {
+        let files = FileManager.default
+        let folder = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let file = folder.appendingPathComponent("source/Companion.app/Contents/Info.plist")
+        try files.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        defer { try? files.removeItem(at: folder) }
+        try Data("test".utf8).write(to: file)
+        let archive = folder.appendingPathComponent("Companion.zip")
+        let pack = Process()
+        pack.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
+        pack.arguments = ["-c", "-k", "--keepParent", folder.appendingPathComponent("source/Companion.app").path,
+                          archive.path]
+        try pack.run()
+        pack.waitUntilExit()
+        let downloaded = Array("0083;00000000;Browser;".utf8)
+        guard pack.terminationStatus == 0,
+              setxattr(archive.path, "com.apple.quarantine", downloaded, downloaded.count, 0, 0) == 0,
+              quarantined(archive) else { throw CocoaError(.fileWriteUnknown) }
+        let stage = folder.appendingPathComponent("stage")
+        try files.createDirectory(at: stage, withIntermediateDirectories: false)
+        let unpacked = stage.appendingPathComponent("Companion.app")
+        guard try AthenaCanaryInstaller.extract(archive, into: stage),
+              try Data(contentsOf: unpacked.appendingPathComponent("Contents/Info.plist")) == Data("test".utf8) else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        let inherited = files.enumerator(at: unpacked, includingPropertiesForKeys: nil)?
+            .compactMap { $0 as? URL }.filter(quarantined) ?? []
+        guard !quarantined(unpacked), inherited.isEmpty else {
+            print("FAIL: the unpacked companion inherited the quarantine of its archive")
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        print("Verified an unpacked companion does not inherit the quarantine of its archive")
     }
 
     static func checkLocalTrial(installed: URL? = nil) async throws {

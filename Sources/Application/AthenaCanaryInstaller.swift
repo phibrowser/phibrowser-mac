@@ -122,6 +122,20 @@ enum AthenaCanaryInstaller {
         return build.number
     }
 
+    // A browser that came through a web download hands its quarantine to the
+    // ZIP, and ditto would pass it on. A quarantined companion runs translocated
+    // from a new path at each launch, so macOS asks for Local Network access
+    // every time. The digest and the signature checked around this call are
+    // what vouch for the copy.
+    static func extract(_ archive: URL, into stage: URL) throws -> Bool {
+        let ditto = Process()
+        ditto.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
+        ditto.arguments = ["-x", "-k", "--noqtn", archive.path, stage.path]
+        try ditto.run()
+        ditto.waitUntilExit()
+        return ditto.terminationStatus == 0
+    }
+
     static func prepare(bundle: Bundle = .main, candidates: [URL] = candidateURLs,
                         destination: URL = installURL,
                         runningInstance: () async -> URL?,
@@ -150,13 +164,8 @@ enum AthenaCanaryInstaller {
         let stage = try files.url(for: .itemReplacementDirectory, in: .userDomainMask,
                                   appropriateFor: destination.deletingLastPathComponent(), create: true)
         defer { try? files.removeItem(at: stage) }
-        let extract = Process()
-        extract.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
-        extract.arguments = ["-x", "-k", archive.path, stage.path]
-        try extract.run()
-        extract.waitUntilExit()
         let staged = stage.appendingPathComponent(appName, isDirectory: true)
-        guard extract.terminationStatus == 0, verified(staged) else { throw CocoaError(.fileReadCorruptFile) }
+        guard try extract(archive, into: stage), verified(staged) else { throw CocoaError(.fileReadCorruptFile) }
         let extracted = try Build(at: staged)
         guard extracted.paired, extracted.number == build else { throw CocoaError(.fileReadCorruptFile) }
         try Task.checkCancellation()

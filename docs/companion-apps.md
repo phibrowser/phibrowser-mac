@@ -261,6 +261,18 @@ ZIP digest, stages and verifies the signed companion, then atomically installs
 it at `~/Applications/Athena Canary.app`. Upgrades only replace a verified
 bundle at this user path. Both first install and upgrade work offline.
 
+Since 2026-12-25 the staged copy does not inherit the quarantine of the ZIP
+(`ditto --noqtn`). A browser that arrived through a web download hands its
+quarantine to the embedded ZIP, and a companion that inherited it ran
+translocated from a new path at each launch. On the Mac where this was
+traced, macOS then asked for Local Network access at every launch and the
+first launch waited about 2.5 s for Gatekeeper. Without the quarantine,
+Gatekeeper no longer assesses the companion on its own at its first launch.
+What vouches for it is the browser's signature, which seals the ZIP and
+which Gatekeeper does assess, and the digest and signature checks above. An
+installation made before this change keeps its quarantine until a newer
+Athena replaces it.
+
 Since 2026-12-15 a CEF or fixture build with an equal timestamp is eligible
 for replacement. A newer incompatible destination is preserved and the UI
 asks for a browser update. Check again under the installer lock in case a
@@ -347,6 +359,8 @@ Pass two additional paths, an older signed CEF Canary and a newer signed
 QA sibling, to cover a refused quit, migration, mixed installations and
 a competing installation. Quit responses are injected. The file copies,
 code signature checks, extraction and atomic swaps are real.
+With or without a browser, the check also unpacks a quarantined ZIP of its
+own and requires the copy to carry no quarantine.
 Trials shipped without the browser updater require one manual replacement.
 The trial shares regular Canary's user data and credentials. To switch back, first copy
 `Contents/Resources/Switch to Regular Canary.command` out of the browser,

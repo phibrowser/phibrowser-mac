@@ -136,8 +136,9 @@ enum DataCoreAdmission {
     /// `startOverRequests` says that the build's sync service has the routes
     /// of a request to start sync over and that the app answers and makes
     /// such requests (`OpenRequest.start_over_requests`, core ABI 1.61 to
-    /// 1.64; `DataCoreSyncBackend.offersStartOver`, the builds that talk to
-    /// the staging service). The guest's store never syncs and never sets it.
+    /// 1.64; `DataCoreSyncBackend.offersStartOver`, every build since the
+    /// merge of the dev line at `ea473d12`). The guest's store never syncs
+    /// and never sets it.
     static func request(owner: DataCoreMountOwner,
                         accountDirectory: URL,
                         startOverRequests: Bool = false,

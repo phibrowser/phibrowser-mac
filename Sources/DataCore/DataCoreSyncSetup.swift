@@ -55,8 +55,8 @@ enum DataCoreFreshSignIn: Equatable, Sendable {
 }
 
 /// What the setup needs to offer starting over: the works and the user's
-/// fresh sign-in. Nil offers nothing (`DataCoreSyncBackend.offersStartOver`:
-/// only builds that talk to the staging service).
+/// fresh sign-in. Nil offers nothing (`DataCoreSyncBackend.offersStartOver`
+/// false, which no build is today).
 struct DataCoreStartOverContext {
     let works: DataCoreStartOverWorks
     /// The interactive sign-in that the service checks (a sign-in of about

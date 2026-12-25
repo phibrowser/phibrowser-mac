@@ -25,16 +25,16 @@ enum DataCoreSyncBackend {
     }
 
     /// Whether this build offers starting sync over (PHI-2002) and answers
-    /// another device's request to start over: the builds that talk to the
-    /// staging service, which has the routes (`/keys/v1/reset-requests`);
-    /// production does not yet. It follows `baseURL` branch for branch, as the
-    /// development line's `KeyEnvelopeAPIClient.resetRequestsAvailable` at
-    /// `3d5863f2` does, and the owner's decision of 2026-12-08 keeps asking to
-    /// start over to test builds. The mount passes it to the core as
+    /// another device's request to start over. Every build does, as on the
+    /// development line since `7065e3b4` (`KeyEnvelopeAPIClient
+    /// .resetRequestsAvailable` is true): both services have the routes
+    /// (`/keys/v1/reset-requests`), staging since 2026-12-01 and production
+    /// since 2026-12-09. The owner's decision of 2026-12-08 kept asking to
+    /// test builds because production had no routes then. A build for a
+    /// service without the routes must make this false: such a service
+    /// answers 404 without a code. The mount passes it to the core as
     /// `OpenRequest.start_over_requests` (`DataCoreAdmission.request`).
-    static var offersStartOver: Bool {
-        usesStagingSyncBackend
-    }
+    static var offersStartOver: Bool { true }
 
     private static var usesStagingSyncBackend: Bool {
         #if DEBUG

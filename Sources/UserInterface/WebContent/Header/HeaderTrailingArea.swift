@@ -11,6 +11,23 @@ enum HeaderTrailingLayout {
     static let rowHeight: CGFloat = 26
 }
 
+/// Everything in the page header but the sidebar button, in its default order.
+enum HeaderItem: String, ArrangeableItem {
+    case back
+    case forward
+    case reload
+    case addressBar
+    case extensions
+    case memory
+    case library
+    case archive
+    case downloads
+    case feedback
+    case chat
+
+    var isNavigation: Bool { [.back, .forward, .reload].contains(self) }
+}
+
 enum MoreMenuItemIcon {
     case system(String)
     case image(Image)
@@ -80,8 +97,13 @@ struct HeaderMoreButton: View {
     }
 }
 
+/// The buttons on one side of the address bar. The trailing side also has the
+/// More menu, for the buttons of either side that do not fit.
 struct HeaderTrailingArea: View {
     @Environment(\.colorScheme) private var colorScheme
+    let items: [HeaderItem]
+    let isTrailing: Bool
+    let navigationButton: (HeaderItem) -> AnyView
     let availableWidth: CGFloat
     let pinnedExtensions: [Extension]
     var showExtensions = true
@@ -91,7 +113,6 @@ struct HeaderTrailingArea: View {
     let showArchive: Bool
     let showFeedback: Bool
     let showChat: Bool
-    let isInPlaceholderMode: Bool
 
     let extensionManager: ExtensionManager?
     let browserState: BrowserState?
@@ -110,6 +131,7 @@ struct HeaderTrailingArea: View {
         static let buttonSize = HeaderExtensionLayout.buttonSize
         static let extensionSpacing = HeaderExtensionLayout.itemSpacing
         static let slotPadding: CGFloat = 6
+        static let navigationSpacing: CGFloat = 8
         static let trailingPadding: CGFloat = 6
 
         static let extensionMenuWidth = buttonSize
@@ -133,19 +155,47 @@ struct HeaderTrailingArea: View {
         var showArchive: Bool
         var showFeedback: Bool
         var moreItems: [MoreMenuItem]
+
+        func fits(_ item: HeaderItem) -> Bool {
+            switch item {
+            case .memory: return showMemory
+            case .library: return showLibrary
+            case .archive: return showArchive
+            case .downloads: return showDownload
+            case .feedback: return showFeedback
+            case .back, .forward, .reload, .addressBar, .extensions, .chat: return true
+            }
+        }
     }
 
     var body: some View {
         let config = resolveLayout(for: availableWidth)
-        variant(
-            pinned: Array(pinnedExtensions.prefix(config.visiblePinnedCount)),
-            memory: config.showMemory,
-            library: config.showLibrary,
-            archive: config.showArchive,
-            download: config.showDownload,
-            feedback: config.showFeedback,
-            moreItems: config.moreItems
-        )
+        let shown = items.filter { config.fits($0) }
+        // The More menu ends the row, but for Chat.
+        let endsWithChat = isTrailing && shown.last == .chat
+        let main = endsWithChat ? Array(shown.dropLast()) : shown
+        HStack(alignment: .center, spacing: 0) {
+            ForEach(Array(main.enumerated()), id: \.element) { index, item in
+                itemView(item, config: config)
+                    .padding(.leading, index == 0 ? 0 : Self.gap(between: main[index - 1], and: item))
+            }
+
+            if isTrailing, !config.moreItems.isEmpty {
+                moreButton(config.moreItems)
+                    .padding(.leading, main.isEmpty ? 0 : Metrics.slotPadding)
+            }
+
+            if endsWithChat {
+                chatButton
+                    .padding(.leading, main.isEmpty && config.moreItems.isEmpty ? 0 : Metrics.slotPadding)
+            }
+        }
+        .frame(height: HeaderTrailingLayout.rowHeight)
+        .padding(.trailing, isTrailing ? Metrics.trailingPadding : 0)
+    }
+
+    private static func gap(between previous: HeaderItem, and next: HeaderItem) -> CGFloat {
+        previous.isNavigation && next.isNavigation ? Metrics.navigationSpacing : Metrics.slotPadding
     }
 
     /// Which trailing items fit at a given width: everything about the
@@ -274,76 +324,51 @@ struct HeaderTrailingArea: View {
     }
 
     @ViewBuilder
-    private func variant(
-        pinned: [Extension],
-        memory: Bool,
-        library: Bool,
-        archive: Bool,
-        download: Bool,
-        feedback: Bool,
-        moreItems: [MoreMenuItem]
-    ) -> some View {
-        HStack(alignment: .center, spacing: 0) {
-            if showExtensions && !isInPlaceholderMode {
-                extensionArea(pinned: pinned)
-            }
-
-            if memory {
-                MemoryButton(action: onMemoryTap, useCircularHoverShape: true)
-                    .padding(.leading, 6)
-            }
-
-            if library {
-                LibraryButtonSwiftUI(action: toggleLibrary, useCircularHoverShape: true)
-                    .accessibilityIdentifier("header.libraryButton")
-                    .padding(.leading, 6)
-            }
-
-            if archive {
-                SidebarArchiveButton(action: openArchive, useCircularHoverShape: true)
-                    .accessibilityIdentifier("header.archiveButton")
-                    .padding(.leading, 6)
-            }
-
-            if download {
-                downloadButton
-                    .padding(.leading, 6)
-            }
-
-            if !moreItems.isEmpty {
-                let downloadCollapsed = moreItems.contains { $0.id == "download" }
-                HeaderMoreButton(items: moreItems) { item in
-                    handleMoreItemTap(item)
-                }
-                .padding(.leading, 6)
-                .popover(
-                    isPresented: downloadCollapsed ? $isDownloadPopoverShown : .constant(false),
-                    arrowEdge: .bottom
-                ) {
-                    downloadPopoverContent
-                }
-            }
-
-            if feedback {
-                FeedbackButtonSwiftUI(
-                    action: onFeedbackTap,
-                    useCircularHoverShape: true
-                )
-                .padding(.leading, 6)
-            }
-
-            if showChat {
-                ChatButton(
-                    action: onChatTap,
-                    contentWidth: ChatButton.preferredContentWidth,
-                    contentHeight: HeaderTrailingLayout.rowHeight
-                )
-                .background(chatAnchorBackground)
-                .padding(.leading, 6)
-            }
+    private func itemView(_ item: HeaderItem, config: LayoutConfig) -> some View {
+        switch item {
+        case .back, .forward, .reload:
+            navigationButton(item)
+        case .addressBar:
+            EmptyView()
+        case .extensions:
+            extensionArea(pinned: Array(pinnedExtensions.prefix(config.visiblePinnedCount)))
+        case .memory:
+            MemoryButton(action: onMemoryTap, useCircularHoverShape: true)
+        case .library:
+            LibraryButtonSwiftUI(action: toggleLibrary, useCircularHoverShape: true)
+                .accessibilityIdentifier("header.libraryButton")
+        case .archive:
+            SidebarArchiveButton(action: openArchive, useCircularHoverShape: true)
+                .accessibilityIdentifier("header.archiveButton")
+        case .downloads:
+            downloadButton
+        case .feedback:
+            FeedbackButtonSwiftUI(action: onFeedbackTap, useCircularHoverShape: true)
+        case .chat:
+            chatButton
         }
-        .frame(height: HeaderTrailingLayout.rowHeight)
-        .padding(.trailing, 6)
+    }
+
+    private func moreButton(_ items: [MoreMenuItem]) -> some View {
+        let downloadCollapsed = items.contains { $0.id == "download" }
+        return HeaderMoreButton(items: items) { item in
+            handleMoreItemTap(item)
+        }
+        .popover(
+            isPresented: downloadCollapsed ? $isDownloadPopoverShown : .constant(false),
+            arrowEdge: .bottom
+        ) {
+            downloadPopoverContent
+        }
+    }
+
+    private var chatButton: some View {
+        ChatButton(
+            action: onChatTap,
+            contentWidth: ChatButton.preferredContentWidth,
+            contentHeight: HeaderTrailingLayout.rowHeight
+        )
+        .background(chatAnchorBackground)
     }
 
     @ViewBuilder

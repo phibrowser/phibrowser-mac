@@ -59,12 +59,15 @@ class WebContentHeaderState: ObservableObject {
     @Published var showFeedbackButton: Bool = false
     @Published var showDownloadButton: Bool = false
     @Published var showMemoryButton: Bool = false
-    /// Comfortable only; the other layouts have Library in the sidebar.
+    /// Comfortable, and Balanced with a collapsed sidebar once Tinker adds
+    /// them; the sidebar has both otherwise.
     @Published var showLibraryButton: Bool = false
     @Published var showArchiveButton: Bool = false
     @Published var showSidebarButton: Bool = false
     /// Balanced only: buttons Tinker hides.
     @Published var hiddenBalancedItems: BalancedHeaderItems = []
+    /// Tinker rearranges the items in Balanced only.
+    @Published var itemOrder: [HeaderItem] = HeaderItem.allCases
     @Published var canGoBack: Bool = false
     @Published var canGoForward: Bool = false
     @Published var loadingProgress: Double = 0
@@ -100,6 +103,7 @@ class WebContentHeaderState: ObservableObject {
             && PhiPreferences.GeneralSettings.topBarShowsFeedback.loadValue()
         self.allowsWindowDrag = layoutMode == .balanced
         self.hiddenBalancedItems = layoutMode == .balanced ? Tinker.hiddenBalancedHeaderItems() : []
+        self.itemOrder = layoutMode == .balanced ? Tinker.balancedHeaderOrder() : HeaderItem.allCases
         self.showChatButton = false
     }
 
@@ -377,14 +381,15 @@ class WebContentHeader: NSView {
             .store(in: &cancellables)
 
         NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
-            .map { _ -> ([Bool], BalancedHeaderItems) in
+            .map { _ -> ([Bool], BalancedHeaderItems, [HeaderItem]) in
                 ([PhiPreferences.GeneralSettings.topBarShowsLibrary,
                   .topBarShowsArchive,
                   .topBarShowsDownloads,
                   .topBarShowsMemory,
                   .topBarShowsFeedback,
                   .topBarShowsChat].map { $0.loadValue() },
-                 Tinker.hiddenBalancedHeaderItems())
+                 Tinker.hiddenBalancedHeaderItems(),
+                 Tinker.balancedHeaderOrder())
             }
             .removeDuplicates(by: ==)
             .receive(on: DispatchQueue.main)
@@ -540,6 +545,7 @@ class WebContentHeader: NSView {
         let phiAIEnabled = UserDefaults.standard.bool(forKey: PhiPreferences.AISettings.phiAIEnabled.rawValue)
         let isGuest = ApplicationState.shared.isGuest
         let hiddenBalancedItems = layoutMode == .balanced ? Tinker.hiddenBalancedHeaderItems() : []
+        let itemOrder = layoutMode == .balanced ? Tinker.balancedHeaderOrder() : HeaderItem.allCases
         // The Comfortable top bar honors its own button settings; Balanced
         // only borrows these buttons while the sidebar is collapsed, and
         // Tinker can hide them there.
@@ -555,6 +561,12 @@ class WebContentHeader: NSView {
         let showsTopBarChat = traditionalLayout
             ? PhiPreferences.GeneralSettings.topBarShowsChat.loadValue()
             : !hiddenBalancedItems.contains(.chat)
+        let showsTopBarLibrary = traditionalLayout
+            ? PhiPreferences.GeneralSettings.topBarShowsLibrary.loadValue()
+            : !hiddenBalancedItems.contains(.library)
+        let showsTopBarArchive = traditionalLayout
+            ? PhiPreferences.GeneralSettings.topBarShowsArchive.loadValue()
+            : !hiddenBalancedItems.contains(.archive)
 
         DispatchQueue.main.async { [weak self] in
             guard let self = self else { return }
@@ -572,13 +584,14 @@ class WebContentHeader: NSView {
                 && showsTopBarDownloads
             self.state.showMemoryButton = (traditionalLayout || (navigationAtTop && isCollapsed)) && phiAIEnabled && !isIncognito && !isInPlaceholder
                 && showsTopBarMemory
-            self.state.showLibraryButton = traditionalLayout && !isInPlaceholder
-                && PhiPreferences.GeneralSettings.topBarShowsLibrary.loadValue()
+            self.state.showLibraryButton = (traditionalLayout || (navigationAtTop && isCollapsed)) && !isInPlaceholder
+                && showsTopBarLibrary
             // Incognito cannot show History, which holds the archived tabs.
-            self.state.showArchiveButton = traditionalLayout && !isIncognito && !isInPlaceholder
-                && PhiPreferences.GeneralSettings.topBarShowsArchive.loadValue()
+            self.state.showArchiveButton = (traditionalLayout || (navigationAtTop && isCollapsed)) && !isIncognito && !isInPlaceholder
+                && showsTopBarArchive
             self.state.showSidebarButton = !traditionalLayout && navigationAtTop && isCollapsed
             self.state.hiddenBalancedItems = hiddenBalancedItems
+            self.state.itemOrder = itemOrder
             self.state.isIncognito = isIncognito
             self.state.isInPlaceholderMode = isInPlaceholder
         }

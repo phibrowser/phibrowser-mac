@@ -41,7 +41,8 @@ final class TinkerTests: XCTestCase {
         XCTAssertNil(Tinker.omniboxTextSize(from: defaults))
         XCTAssertFalse(Tinker.fullScreenWithoutMargin(from: defaults))
         XCTAssertEqual(Tinker.pinnedTabGridStyle(from: defaults), .standard)
-        XCTAssertEqual(Tinker.hiddenBalancedHeaderItems(from: defaults), [])
+        XCTAssertEqual(Tinker.hiddenBalancedHeaderItems(from: defaults), [.library, .archive])
+        XCTAssertEqual(Tinker.balancedHeaderOrder(from: defaults), HeaderItem.allCases)
         XCTAssertEqual(Tinker.summary(from: defaults), "")
     }
 
@@ -61,6 +62,10 @@ final class TinkerTests: XCTestCase {
         Tinker.set(4, for: .pageMargin, in: defaults)
         Tinker.set(BalancedHeaderItems([.back, .chat]).rawValue, for: .hiddenBalancedHeaderItems, in: defaults)
         XCTAssertEqual(Tinker.summary(from: defaults), "pageMargin=4, hiddenBalancedHeaderItems=back+chat")
+        Tinker.set(BalancedHeaderItems().rawValue, for: .hiddenBalancedHeaderItems, in: defaults)
+        Tinker.set("chat,back", for: .balancedHeaderOrder, in: defaults)
+        XCTAssertEqual(Tinker.summary(from: defaults), "pageMargin=4, hiddenBalancedHeaderItems=none, balancedHeaderOrder="
+            + "chat+back+forward+reload+addressBar+extensions+memory+library+archive+downloads+feedback")
 
         Tinker.resetAll(in: defaults)
 
@@ -198,5 +203,37 @@ final class TinkerTests: XCTestCase {
         }
         XCTAssertEqual(fit(showExtensions: false).visiblePinnedCount, 0)
         XCTAssertTrue(fit(showExtensions: false).showDownload)
+    }
+
+    private func strip(_ order: [HeaderItem] = HeaderItem.allCases) -> TinkerHeaderStrip {
+        TinkerHeaderStrip(order: order, width: 356)
+    }
+
+    func testMiniatureHeaderFillsItsWidthAndFindsItsButtons() {
+        let strip = strip()
+        XCTAssertEqual(strip.itemWidth(.addressBar), 116)
+        XCTAssertEqual(strip.minX(of: .chat) + TinkerHeaderStrip.buttonWidth, 356)
+        XCTAssertEqual(strip.button(at: 12), .back)
+        XCTAssertNil(strip.button(at: strip.minX(of: .addressBar) + 20), "The address bar cannot be hidden")
+        let end = strip.minX(of: .extensions) - 2 * TinkerHeaderStrip.addressBarInset
+        XCTAssertEqual(strip.button(at: end - 1), .copyURL)
+        XCTAssertEqual(strip.button(at: end - 23), .siteMemories)
+        XCTAssertEqual(strip.button(at: end - 45), .reader)
+        XCTAssertNil(strip.button(at: 400))
+    }
+
+    func testDraggingPushesNeighborsAsideAndSettles() {
+        for item in HeaderItem.allCases {
+            var current = strip()
+            let travel = Array(stride(from: CGFloat(0), through: 356 - current.itemWidth(item), by: 1))
+            for minX in travel + travel.reversed() {
+                let order = current.order(dragging: item, to: minX)
+                current = strip(order)
+                XCTAssertEqual(current.order(dragging: item, to: minX), order, "\(item) flickers at \(minX)")
+                if minX == travel.last { XCTAssertEqual(order.last, item) }
+            }
+            XCTAssertEqual(current.order.first, item)
+            XCTAssertEqual(current.order.filter { $0 != item }, HeaderItem.allCases.filter { $0 != item })
+        }
     }
 }

@@ -26,7 +26,8 @@ struct TinkerView: View {
     @AppStorage(Tinker.Key.pinnedTabColumns.rawValue) private var pinnedTabColumns: Int?
     @AppStorage(Tinker.Key.compactPinnedTabs.rawValue) private var compactPinnedTabs = false
     @AppStorage(Tinker.Key.hiddenBalancedHeaderItems.rawValue)
-    private var hiddenHeaderItems: BalancedHeaderItems = []
+    private var hiddenHeaderItems: BalancedHeaderItems = .hiddenByDefault
+    @AppStorage(Tinker.Key.balancedHeaderOrder.rawValue) private var storedHeaderOrder = ""
 
     @AppStorage(PhiPreferences.GeneralSettings.edgeToEdgeWebContent.rawValue)
     private var edgeToEdge = PhiPreferences.GeneralSettings.edgeToEdgeWebContent.defaultValue
@@ -120,12 +121,20 @@ struct TinkerView: View {
             }
 
             section(
-                NSLocalizedString("tinker.header.sectionTitle", value: "Header buttons in the Balanced layout", comment: "Tinker panel - Title of the section that chooses which buttons the page header shows in the Balanced layout"),
-                accessory: resetButton(.hiddenBalancedHeaderItems, isChanged: !hiddenHeaderItems.isEmpty)
+                NSLocalizedString("tinker.header.sectionTitle", value: "Header buttons in the Balanced layout", comment: "Tinker panel - Title of the section that chooses which buttons the page header shows in the Balanced layout, and in what order"),
+                accessory: resetButton(.hiddenBalancedHeaderItems, .balancedHeaderOrder, isChanged: isHeaderChanged)
             ) {
-                TinkerHeaderButtonsEditor(hiddenItems: hiddenHeaderItems) { hidden in
-                    Tinker.set(hidden.isEmpty ? nil : hidden.rawValue, for: .hiddenBalancedHeaderItems)
-                }
+                TinkerHeaderEditor(
+                    hiddenItems: hiddenHeaderItems,
+                    order: HeaderItem.order(from: storedHeaderOrder),
+                    onHiddenItemsChange: { hidden in
+                        Tinker.set(hidden == .hiddenByDefault ? nil : hidden.rawValue, for: .hiddenBalancedHeaderItems)
+                    },
+                    onOrderChange: { order in
+                        Tinker.set(order == HeaderItem.allCases ? nil : HeaderItem.storedValue(of: order),
+                                   for: .balancedHeaderOrder)
+                    }
+                )
             }
 
             footer
@@ -133,7 +142,7 @@ struct TinkerView: View {
         .padding(.horizontal, 20)
         .padding(.top, 8)
         .padding(.bottom, 20)
-        .frame(width: 380)
+        .frame(width: 420)
         .fixedSize(horizontal: false, vertical: true)
         .background {
             Color.clear
@@ -156,10 +165,14 @@ struct TinkerView: View {
         }
     }
 
+    private var isHeaderChanged: Bool {
+        hiddenHeaderItems != .hiddenByDefault || !storedHeaderOrder.isEmpty
+    }
+
     private var hasChanges: Bool {
         pageMargin != nil || fullScreenWithoutMargin || pageCornerRadius != nil
             || sidebarTextSize != nil || addressBarTextSize != nil || omniboxTextSize != nil
-            || pinnedTabColumns != nil || compactPinnedTabs || !hiddenHeaderItems.isEmpty
+            || pinnedTabColumns != nil || compactPinnedTabs || isHeaderChanged
     }
 
     private func section(
@@ -250,10 +263,10 @@ struct TinkerView: View {
         }
     }
 
-    private func resetButton(_ key: Tinker.Key, isChanged: Bool) -> some View {
+    private func resetButton(_ keys: Tinker.Key..., isChanged: Bool) -> some View {
         let title = NSLocalizedString("tinker.resetButton", value: "Reset", comment: "Tinker panel - Tooltip and accessibility label of the small button that returns one adjustment to its default")
         return Button {
-            Tinker.set(nil, for: key)
+            keys.forEach { Tinker.set(nil, for: $0) }
         } label: {
             Image(systemName: "arrow.counterclockwise")
                 .font(.system(size: 11, weight: .medium))

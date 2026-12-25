@@ -97,6 +97,7 @@ struct WebContentHeaderView: View {
             HStack(spacing: 0) {
                 leadingButtons
                     .padding(.leading, edgePadding)
+                    .layoutPriority(2)
 
                 if state.showAddressBar {
                     WebContentAddressBarView(
@@ -119,30 +120,8 @@ struct WebContentHeaderView: View {
 
                 Spacer(minLength: 0)
 
-                HeaderTrailingArea(
-                    availableWidth: trailingAvailableWidth,
-                    pinnedExtensions: extensionsModel.visiblePinnedExtensions,
-                    showExtensions: !state.hiddenBalancedItems.contains(.extensions),
-                    showDownload: state.showDownloadButton,
-                    showMemory: state.showMemoryButton,
-                    showLibrary: state.showLibraryButton,
-                    showArchive: state.showArchiveButton,
-                    showFeedback: state.showFeedbackButton,
-                    showChat: state.showChatButton,
-                    isInPlaceholderMode: state.isInPlaceholderMode,
-                    extensionManager: browserState?.extensionManager,
-                    browserState: browserState,
-                    downloadViewModel: downloadViewModel,
-                    isDownloadPopoverShown: $state.isDownloadPopoverShown,
-                    isExtensionPopoverShown: $isExtensionPopoverShown,
-                    onFeedbackTap: onFeedbackTap,
-                    onChatTap: onChatTap,
-                    onMemoryTap: onMemoryTap,
-                    onDownloadTap: onDownloadTap,
-                    onChatAnchorResolved: onChatAnchorResolved
-                )
-                .frame(height: HeaderTrailingLayout.rowHeight)
-                .layoutPriority(2)
+                itemsArea(itemSides.trailing, isTrailing: true)
+                    .layoutPriority(2)
 
                 if state.showSidebarButton && isSidebarOnRight {
                     sidebarButton
@@ -240,45 +219,98 @@ struct WebContentHeaderView: View {
         )
     }
 
-    // MARK: - Leading Buttons
+    // MARK: - Items
 
-    @ViewBuilder
+    /// The items shown before and after the address bar.
+    private var itemSides: (leading: [HeaderItem], trailing: [HeaderItem]) {
+        let sides = state.itemOrder.split(separator: .addressBar, omittingEmptySubsequences: false)
+            .map { $0.filter(isShown) }
+        return (sides.first ?? [], sides.last ?? [])
+    }
+
+    private func isShown(_ item: HeaderItem) -> Bool {
+        switch item {
+        case .back: return state.showNavigationButtons && !state.hiddenBalancedItems.contains(.back)
+        case .forward: return state.showNavigationButtons && !state.hiddenBalancedItems.contains(.forward)
+        case .reload: return state.showNavigationButtons && !state.hiddenBalancedItems.contains(.reload)
+        case .addressBar: return state.showAddressBar
+        case .extensions: return !state.isInPlaceholderMode && !state.hiddenBalancedItems.contains(.extensions)
+        case .memory: return state.showMemoryButton
+        case .library: return state.showLibraryButton
+        case .archive: return state.showArchiveButton
+        case .downloads: return state.showDownloadButton
+        case .feedback: return state.showFeedbackButton
+        case .chat: return state.showChatButton
+        }
+    }
+
+    private func itemsArea(_ items: [HeaderItem], isTrailing: Bool) -> some View {
+        HeaderTrailingArea(
+            items: items,
+            isTrailing: isTrailing,
+            navigationButton: { AnyView(navigationButton($0)) },
+            availableWidth: trailingAvailableWidth,
+            pinnedExtensions: extensionsModel.visiblePinnedExtensions,
+            showExtensions: !state.hiddenBalancedItems.contains(.extensions),
+            showDownload: state.showDownloadButton,
+            showMemory: state.showMemoryButton,
+            showLibrary: state.showLibraryButton,
+            showArchive: state.showArchiveButton,
+            showFeedback: state.showFeedbackButton,
+            showChat: state.showChatButton,
+            extensionManager: browserState?.extensionManager,
+            browserState: browserState,
+            downloadViewModel: downloadViewModel,
+            isDownloadPopoverShown: $state.isDownloadPopoverShown,
+            isExtensionPopoverShown: $isExtensionPopoverShown,
+            onFeedbackTap: onFeedbackTap,
+            onChatTap: onChatTap,
+            onMemoryTap: onMemoryTap,
+            onDownloadTap: onDownloadTap,
+            onChatAnchorResolved: onChatAnchorResolved
+        )
+    }
+
     private var leadingButtons: some View {
-        HStack(spacing: 8) {
+        let items = itemSides.leading
+        return HStack(spacing: 8) {
             if state.showSidebarButton && !isSidebarOnRight {
                 sidebarButton
             }
-
-            if state.showNavigationButtons {
-                if !state.hiddenBalancedItems.contains(.back) {
-                    NavigationButton(
-                        systemName: "chevron.left",
-                        isEnabled: state.canGoBack,
-                        accessibilityLabel: NSLocalizedString("browser.webContentHeader.backButton.accessibilityLabel", value: "Back", comment: "Web content header - Accessibility description for back navigation button"),
-                        onSecondaryClick: onBackSecondaryClick,
-                        action: onBackTap
-                    )
-                }
-
-                if !state.hiddenBalancedItems.contains(.forward) {
-                    NavigationButton(
-                        systemName: "chevron.right",
-                        isEnabled: state.canGoForward,
-                        accessibilityLabel: NSLocalizedString("browser.webContentHeader.forwardButton.accessibilityLabel", value: "Forward", comment: "Web content header - Accessibility description for forward navigation button"),
-                        onSecondaryClick: onForwardSecondaryClick,
-                        action: onForwardTap
-                    )
-                }
-
-                if !state.hiddenBalancedItems.contains(.reload) {
-                    RefreshStopNavigationButton(
-                        isProgressVisible: state.isProgressVisible,
-                        onRefreshTap: onRefreshTap,
-                        onRefreshSecondaryClick: onRefreshSecondaryClick,
-                        onStopLoadingTap: onStopLoadingTap
-                    )
-                }
+            if !items.isEmpty {
+                itemsArea(items, isTrailing: false)
             }
+        }
+    }
+
+    @ViewBuilder
+    private func navigationButton(_ item: HeaderItem) -> some View {
+        switch item {
+        case .back:
+            NavigationButton(
+                systemName: "chevron.left",
+                isEnabled: state.canGoBack,
+                accessibilityLabel: NSLocalizedString("browser.webContentHeader.backButton.accessibilityLabel", value: "Back", comment: "Web content header - Accessibility description for back navigation button"),
+                onSecondaryClick: onBackSecondaryClick,
+                action: onBackTap
+            )
+        case .forward:
+            NavigationButton(
+                systemName: "chevron.right",
+                isEnabled: state.canGoForward,
+                accessibilityLabel: NSLocalizedString("browser.webContentHeader.forwardButton.accessibilityLabel", value: "Forward", comment: "Web content header - Accessibility description for forward navigation button"),
+                onSecondaryClick: onForwardSecondaryClick,
+                action: onForwardTap
+            )
+        case .reload:
+            RefreshStopNavigationButton(
+                isProgressVisible: state.isProgressVisible,
+                onRefreshTap: onRefreshTap,
+                onRefreshSecondaryClick: onRefreshSecondaryClick,
+                onStopLoadingTap: onStopLoadingTap
+            )
+        default:
+            EmptyView()
         }
     }
 }

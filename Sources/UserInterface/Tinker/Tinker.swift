@@ -20,6 +20,7 @@ enum Tinker {
         case pinnedTabColumns = "tinkerPinnedTabColumns"
         case compactPinnedTabs = "tinkerCompactPinnedTabs"
         case hiddenBalancedHeaderItems = "tinkerHiddenBalancedHeaderItems"
+        case balancedHeaderOrder = "tinkerBalancedHeaderOrder"
     }
 
     static let pageMarginRange = 0...16
@@ -82,7 +83,12 @@ enum Tinker {
     }
 
     static func hiddenBalancedHeaderItems(from defaults: UserDefaults = .standard) -> BalancedHeaderItems {
-        BalancedHeaderItems(rawValue: defaults.integer(forKey: Key.hiddenBalancedHeaderItems.rawValue))
+        (defaults.object(forKey: Key.hiddenBalancedHeaderItems.rawValue) as? Int)
+            .map(BalancedHeaderItems.init(rawValue:)) ?? .hiddenByDefault
+    }
+
+    static func balancedHeaderOrder(from defaults: UserDefaults = .standard) -> [HeaderItem] {
+        HeaderItem.order(from: defaults.string(forKey: Key.balancedHeaderOrder.rawValue) ?? "")
     }
 
     /// The stored adjustments as `name=value` pairs, attached to feedback
@@ -90,10 +96,15 @@ enum Tinker {
     static func summary(from defaults: UserDefaults = .standard) -> String {
         Key.allCases.compactMap { key in
             guard let value = defaults.object(forKey: key.rawValue) else { return nil }
-            if key == .hiddenBalancedHeaderItems {
-                return "\(key)=\(hiddenBalancedHeaderItems(from: defaults).names.joined(separator: "+"))"
+            switch key {
+            case .hiddenBalancedHeaderItems:
+                let names = hiddenBalancedHeaderItems(from: defaults).names
+                return "\(key)=\(names.isEmpty ? "none" : names.joined(separator: "+"))"
+            case .balancedHeaderOrder:
+                return "\(key)=\(balancedHeaderOrder(from: defaults).map(\.rawValue).joined(separator: "+"))"
+            default:
+                return "\(key)=\(value)"
             }
-            return "\(key)=\(value)"
         }
         .joined(separator: ", ")
     }
@@ -118,11 +129,17 @@ struct BalancedHeaderItems: OptionSet, Hashable {
     static let downloads = BalancedHeaderItems(rawValue: 1 << 8)
     static let feedback = BalancedHeaderItems(rawValue: 1 << 9)
     static let chat = BalancedHeaderItems(rawValue: 1 << 10)
+    static let library = BalancedHeaderItems(rawValue: 1 << 11)
+    static let archive = BalancedHeaderItems(rawValue: 1 << 12)
+
+    /// Balanced has these two in the sidebar; the header gets them on request.
+    static let hiddenByDefault: BalancedHeaderItems = [.library, .archive]
 
     private static let namesByItem: [(BalancedHeaderItems, String)] = [
         (.back, "back"), (.forward, "forward"), (.reload, "reload"), (.reader, "reader"),
         (.siteMemories, "siteMemories"), (.copyURL, "copyURL"), (.extensions, "extensions"),
         (.memory, "memory"), (.downloads, "downloads"), (.feedback, "feedback"), (.chat, "chat"),
+        (.library, "library"), (.archive, "archive"),
     ]
 
     var names: [String] {

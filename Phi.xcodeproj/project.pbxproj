@@ -703,6 +703,7 @@
 		DEBE00000000000000000007 /* DeveloperSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DEBE00000000000000000004 /* DeveloperSettingsView.swift */; };
 		DF045385175149B59BBFFA40 /* TabDataModelSchemaV15.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0C2A2FD59AD3451284F4E7B6 /* TabDataModelSchemaV15.swift */; };
 		E680A0492AFB617C2CD67D52 /* TinkerControls.swift in Sources */ = {isa = PBXBuildFile; fileRef = 87DB17AF6D78CC7E9F7924ED /* TinkerControls.swift */; };
+		E680A0492AFB617C2CD67D53 /* TinkerHeaderEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 87DB17AF6D78CC7E9F7924EE /* TinkerHeaderEditor.swift */; };
 		EA9211000000000000000001 /* LibrarySidebarController.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA9211000000000000000002 /* LibrarySidebarController.swift */; };
 		EA92110000000000000000A1 /* LibrarySlide.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA92110000000000000000A2 /* LibrarySlide.swift */; };
 		EA92110000000000000000B1 /* LibraryOverlayController.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA92110000000000000000B2 /* LibraryOverlayController.swift */; };
@@ -1248,6 +1249,7 @@
 		7C0A10013041000100000001 /* SentinelTelemetryConsentSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SentinelTelemetryConsentSync.swift; sourceTree = "<group>"; };
 		8417101CC460A0D12720DE81 /* Cocoa.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Cocoa.framework; path = Platforms/MacOSX.platform/Developer/SDKs/MacOSX15.0.sdk/System/Library/Frameworks/Cocoa.framework; sourceTree = DEVELOPER_DIR; };
 		87DB17AF6D78CC7E9F7924ED /* TinkerControls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TinkerControls.swift; sourceTree = "<group>"; };
+		87DB17AF6D78CC7E9F7924EE /* TinkerHeaderEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TinkerHeaderEditor.swift; sourceTree = "<group>"; };
 		897C09EE2F6BEDA000E5CA9B /* IMChannelAPIClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IMChannelAPIClient.swift; sourceTree = "<group>"; };
 		897C09F02F6BEDA000E5CA9B /* IMChannelsSettingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IMChannelsSettingView.swift; sourceTree = "<group>"; };
 		897C09F22F6BEDA000E5CA9B /* IMChannelsViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IMChannelsViewModel.swift; sourceTree = "<group>"; };
@@ -2613,6 +2615,7 @@
 			children = (
 				6A846A264EF4261EEC9F04C8 /* Tinker.swift */,
 				87DB17AF6D78CC7E9F7924ED /* TinkerControls.swift */,
+				87DB17AF6D78CC7E9F7924EE /* TinkerHeaderEditor.swift */,
 				531F03AFD4E15308D22B879E /* TinkerPanelPresenter.swift */,
 				AB3951AF6C583C33255C106E /* TinkerView.swift */,
 			);
@@ -4475,6 +4478,7 @@
 				8EE5BEEC2F14FF9800698D7D /* TabCloseButton.swift in Sources */,
 				001EA87E7C4988A0FFB21052 /* Tinker.swift in Sources */,
 				E680A0492AFB617C2CD67D52 /* TinkerControls.swift in Sources */,
+				E680A0492AFB617C2CD67D53 /* TinkerHeaderEditor.swift in Sources */,
 				D64D6B715497CFA104B93CAD /* TinkerPanelPresenter.swift in Sources */,
 				D4F6F36A1D410FCD0B0A44B8 /* TinkerView.swift in Sources */,
 				881CAE5213BC976ACACCC2BD /* AdvancedSettingsView.swift in Sources */,

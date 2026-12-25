@@ -600,7 +600,17 @@ bookmark while the store is not in use. By the owner's decision of 2026-12-01 it
 second after a store problem stands, `AccountDataCore.presentStoreProblem` shows an alert on the
 browser's window with the problem's line, "Your Spaces, pinned tabs and bookmarks aren't shown
 until it can be opened. Nothing was deleted.", "Try Again" (which opens the store again) and "Not
-Now"; once in a run, and again after a "Try Again" that failed. The run also showed that the device list, asked for while the store was
+Now"; once in a run, and again after a "Try Again" that failed. The alert closes by itself
+when its problem no longer holds (2026-12-25, after a device run in which the note of a running
+import, "Importing this account's data from an earlier version of Phi…", stayed on screen for
+minutes after the import had activated and the store had mounted): a store that opens, or
+another problem, ends the sheet (`AccountDataCore.storeProblemChanged`, the rule
+`DataCoreStoreAlertChange`). After the note of an import the import's outcome is told anew, so a
+refused or failed import is still shown; after a failure the alert stays once a run. "Try Again"
+on the note of a running import, or after the store opened, starts nothing: `start` returns the
+running import's refusal or the running mount. Hostless witnesses of the rule:
+`SyncReportTests.testTheStoreAlertClosesWhenItsProblemNoLongerHolds` and
+`testAnImportThatActivatesEndsItsNoteInTheFeed`; the sheet's code itself has no hostless test. The run also showed that the device list, asked for while the store was
 not in use, stayed at "Couldn't load sync information": since then the pane reads the list again
 when the line clears, and when the mount's sync becomes ready while the list holds no answer
 (compiled; the app code of the pane has no hostless test). Witness of the feed:

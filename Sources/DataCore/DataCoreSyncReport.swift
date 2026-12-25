@@ -234,6 +234,25 @@ enum DataCoreStoreProblem: Equatable, Sendable {
     }
 }
 
+/// What the browser window's alert about the store (`AccountDataCore`'s
+/// store alert) does when the store problem changes while it is shown.
+enum DataCoreStoreAlertChange: Equatable, Sendable {
+    /// The alert still tells the current problem.
+    case keep
+    /// The alert's text no longer holds: it closes by itself. `tellNext`
+    /// says whether a later problem of this run is told again: after the
+    /// note of an import that runs, the import's end is news (a failure must
+    /// be seen); after a failure the alert stays once a run.
+    case close(tellNext: Bool)
+
+    /// The change for an alert that tells `shown` when the problem became
+    /// `current` (nil: the store is in use).
+    static func of(shown: DataCoreStoreProblem, current: DataCoreStoreProblem?) -> DataCoreStoreAlertChange {
+        guard shown != current else { return .keep }
+        return .close(tellNext: shown == .importing)
+    }
+}
+
 /// The store problem of one account, for the Sync pane: set when an admission
 /// refuses the store, a mount fails or a mounted runtime ends, and cleared by
 /// the next mount that delivers its first data. A mount other than the latest

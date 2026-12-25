@@ -115,4 +115,36 @@ final class SyncReportTests: XCTestCase {
             XCTAssertFalse(problem.message.isEmpty)
         }
     }
+
+    /// The window's alert about the store follows the problem: the note of a
+    /// running import closes when the import ends, in a store that is in use
+    /// or in a failure, which is then told; a failure's alert closes when the
+    /// store opens and stays once a run otherwise.
+    func testTheStoreAlertClosesWhenItsProblemNoLongerHolds() {
+        XCTAssertEqual(DataCoreStoreAlertChange.of(shown: .importing, current: .importing), .keep)
+        XCTAssertEqual(DataCoreStoreAlertChange.of(shown: .importing, current: nil), .close(tellNext: true))
+        for failure in [DataCoreStoreProblem.importFailed, .importNeedsRepair, .importWaitsForSync, .refused] {
+            XCTAssertEqual(DataCoreStoreAlertChange.of(shown: .importing, current: failure), .close(tellNext: true))
+        }
+        XCTAssertEqual(DataCoreStoreAlertChange.of(shown: .mountFailed, current: .mountFailed), .keep)
+        XCTAssertEqual(DataCoreStoreAlertChange.of(shown: .mountFailed, current: nil), .close(tellNext: false))
+        XCTAssertEqual(DataCoreStoreAlertChange.of(shown: .runtimeEnded, current: .mountFailed),
+                       .close(tellNext: false))
+    }
+
+    /// The import's sequence as the feed gives it (a device run, 2026-12-25):
+    /// the import sets `importing` under its attempt, and the activation's
+    /// mount clears it under the next one. The alert's rule sees the end.
+    func testAnImportThatActivatesEndsItsNoteInTheFeed() {
+        let feed = DataCoreStoreProblemFeed()
+        let seen = TimingLines()
+        let observation = feed.observe { seen.add($0.map { "\($0)" } ?? "none") }
+        let importing = feed.begin()
+        feed.set(.importing, attempt: importing)
+        let mount = feed.begin()
+        feed.set(nil, attempt: mount)
+        XCTAssertEqual(seen.all, ["none", "importing", "none"])
+        XCTAssertEqual(DataCoreStoreAlertChange.of(shown: .importing, current: feed.problem), .close(tellNext: true))
+        observation.cancel()
+    }
 }

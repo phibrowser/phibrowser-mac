@@ -169,8 +169,13 @@ final class AccountDataCore: @unchecked Sendable {
     /// Shows `presentStoreProblem` for a store that is not in use.
     private var storeAlert: DataCoreSyncStatusObservation?
     /// Whether this run already told the user about the store; guarded by
-    /// `lock`. "Try Again" of the alert clears it.
+    /// `lock`. "Try Again" of the alert clears it, and so does the alert of an
+    /// import that closes by itself (`DataCoreStoreAlertChange`).
     private var storeAlertShown = false
+    /// The alert that the window shows about the store, with the problem it
+    /// tells, while it is shown: it closes by itself when the problem changes
+    /// (an import that ends, a store that opens).
+    @MainActor private var storeSheet: (alert: NSAlert, window: NSWindow, problem: DataCoreStoreProblem)?
     /// The app's durable record of a cleanup of this store (step A7b): the
     /// barrier of `quiesceSync`, the artifact receipts and a pending work.
     let cleanupRecord: DataCoreCleanupRecord
@@ -229,11 +234,11 @@ final class AccountDataCore: @unchecked Sendable {
         }
         // The owner's decision of 2026-12-01: the window says why it is empty.
         // A moment later, so that a mount that is opened again at once (a
-        // runtime that ended) says nothing.
+        // runtime that ended) says nothing. An alert whose problem no longer
+        // holds closes at once.
         storeAlert = storeProblem.observe { [weak self] problem in
-            guard let problem else { return }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
-                MainActor.assumeIsolated { self?.presentStoreProblem(problem, tries: 5) }
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated { self?.storeProblemChanged(problem) }
             }
         }
         launchMirror = syncStatus.observe { state in
@@ -947,6 +952,24 @@ final class AccountDataCore: @unchecked Sendable {
         if again { open() }
     }
 
+    /// The store problem changed: an alert that tells another problem closes
+    /// (`DataCoreStoreAlertChange`), and a problem is told a moment later.
+    @MainActor
+    private func storeProblemChanged(_ problem: DataCoreStoreProblem?) {
+        if let shown = storeSheet,
+           case .close(let tellNext) = DataCoreStoreAlertChange.of(shown: shown.problem, current: problem) {
+            storeSheet = nil
+            if tellNext { lock.withLock { storeAlertShown = false } }
+            AppLogInfo("[PhiDataCore] account \(accountID): the window's alert about the store closes "
+                + "(\(shown.problem) -> \(problem.map { "\($0)" } ?? "in use"))")
+            shown.window.endSheet(shown.alert.window, returnCode: .abort)
+        }
+        guard let problem else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+            MainActor.assumeIsolated { self?.presentStoreProblem(problem, tries: 5) }
+        }
+    }
+
     /// Tells the user, on the browser's window, that the account's data is
     /// not in use, once in a run: the window shows no Space, Pin or bookmark
     /// then, and nothing else says why. "Try Again" opens the store again and
@@ -978,8 +1001,15 @@ final class AccountDataCore: @unchecked Sendable {
                                                      comment: "Sync settings - opens the account's local data again"))
         alert.addButton(withTitle: NSLocalizedString("sync.core.store.alert.later", value: "Not Now",
                                                      comment: "Alert on the browser window - leaves the store as it is"))
-        alert.beginSheetModal(for: window) { [weak self] response in
-            guard response == .alertFirstButtonReturn, let self else { return }
+        storeSheet = (alert, window, problem)
+        alert.beginSheetModal(for: window) { [weak self, weak alert] response in
+            guard let self else { return }
+            if self.storeSheet?.alert === alert { self.storeSheet = nil }
+            // `.abort`: the alert closed by itself (`storeProblemChanged`).
+            // "Try Again" while the import runs or after the store opened
+            // starts nothing new: `start` returns the refusal of the running
+            // import or the mount that runs.
+            guard response == .alertFirstButtonReturn else { return }
             self.lock.withLock { self.storeAlertShown = false }
             self.open()
         }

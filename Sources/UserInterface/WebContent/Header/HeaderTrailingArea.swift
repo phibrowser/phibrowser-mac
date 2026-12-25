@@ -28,6 +28,16 @@ enum HeaderItem: String, ArrangeableItem {
     var isNavigation: Bool { [.back, .forward, .reload].contains(self) }
 }
 
+/// Everything in the page header's address bar, in its default order.
+enum AddressBarItem: String, ArrangeableItem {
+    case text
+    case reader
+    case siteMemories
+    case copyURL
+    case menu
+    case adaptiveTint
+}
+
 enum MoreMenuItemIcon {
     case system(String)
     case image(Image)

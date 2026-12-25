@@ -109,7 +109,8 @@ struct WebContentHeaderView: View {
                         isProgressVisible: state.isProgressVisible,
                         backgroundColor: state.pageBackgroundColor.map { Color(nsColor: $0) },
                         allowsWindowDrag: state.allowsWindowDrag,
-                        hiddenItems: state.hiddenBalancedItems,
+                        hiddenButtons: state.hiddenButtons,
+                        itemOrder: state.addressBarOrder,
                         onOpenLocationBar: onOpenLocationBar,
                         onAnchorResolved: onAnchorResolved
                     )
@@ -148,7 +149,7 @@ struct WebContentHeaderView: View {
         .onChange(of: isSidebarOnRight) {
             trailingFit = currentTrailingFit
         }
-        .onChange(of: state.hiddenBalancedItems) {
+        .onChange(of: state.hiddenButtons) {
             trailingFit = currentTrailingFit
         }
         .environment(\.phiAppearance, state.pageAppearance ?? appearance)
@@ -182,7 +183,7 @@ struct WebContentHeaderView: View {
         HeaderTrailingArea.widthFit(
             availableWidth: trailingAvailableWidth,
             pinnedCount: extensionsModel.visiblePinnedExtensions.count,
-            showExtensions: !state.hiddenBalancedItems.contains(.extensions),
+            showExtensions: !state.hiddenButtons.contains(.extensions),
             showDownload: state.showDownloadButton,
             showMemory: state.showMemoryButton,
             showLibrary: state.showLibraryButton,
@@ -196,8 +197,8 @@ struct WebContentHeaderView: View {
         var count = 0
         if state.showSidebarButton && !isSidebarOnRight { count += 1 }
         if state.showNavigationButtons {
-            count += [BalancedHeaderItems.back, .forward, .reload]
-                .filter { !state.hiddenBalancedItems.contains($0) }.count
+            count += [HeaderButtons.back, .forward, .reload]
+                .filter { !state.hiddenButtons.contains($0) }.count
         }
         let buttonsWidth: CGFloat = count > 0
             ? CGFloat(count) * 24 + CGFloat(count - 1) * 8
@@ -230,11 +231,11 @@ struct WebContentHeaderView: View {
 
     private func isShown(_ item: HeaderItem) -> Bool {
         switch item {
-        case .back: return state.showNavigationButtons && !state.hiddenBalancedItems.contains(.back)
-        case .forward: return state.showNavigationButtons && !state.hiddenBalancedItems.contains(.forward)
-        case .reload: return state.showNavigationButtons && !state.hiddenBalancedItems.contains(.reload)
+        case .back: return state.showNavigationButtons && !state.hiddenButtons.contains(.back)
+        case .forward: return state.showNavigationButtons && !state.hiddenButtons.contains(.forward)
+        case .reload: return state.showNavigationButtons && !state.hiddenButtons.contains(.reload)
         case .addressBar: return state.showAddressBar
-        case .extensions: return !state.isInPlaceholderMode && !state.hiddenBalancedItems.contains(.extensions)
+        case .extensions: return !state.isInPlaceholderMode && !state.hiddenButtons.contains(.extensions)
         case .memory: return state.showMemoryButton
         case .library: return state.showLibraryButton
         case .archive: return state.showArchiveButton
@@ -251,7 +252,7 @@ struct WebContentHeaderView: View {
             navigationButton: { AnyView(navigationButton($0)) },
             availableWidth: trailingAvailableWidth,
             pinnedExtensions: extensionsModel.visiblePinnedExtensions,
-            showExtensions: !state.hiddenBalancedItems.contains(.extensions),
+            showExtensions: !state.hiddenButtons.contains(.extensions),
             showDownload: state.showDownloadButton,
             showMemory: state.showMemoryButton,
             showLibrary: state.showLibraryButton,

@@ -21,6 +21,10 @@ enum Tinker {
         case compactPinnedTabs = "tinkerCompactPinnedTabs"
         case hiddenBalancedHeaderItems = "tinkerHiddenBalancedHeaderItems"
         case balancedHeaderOrder = "tinkerBalancedHeaderOrder"
+        case hiddenComfortableHeaderItems = "tinkerHiddenComfortableHeaderItems"
+        case comfortableHeaderOrder = "tinkerComfortableHeaderOrder"
+        case balancedAddressBarOrder = "tinkerBalancedAddressBarOrder"
+        case comfortableAddressBarOrder = "tinkerComfortableAddressBarOrder"
     }
 
     static let pageMarginRange = 0...16
@@ -43,6 +47,9 @@ enum Tinker {
     static func resetAll(in defaults: UserDefaults = .standard) {
         let changesTextSize = textSizeKeys.contains { defaults.object(forKey: $0.rawValue) != nil }
         Key.allCases.forEach { defaults.removeObject(forKey: $0.rawValue) }
+        for layout in headerLayouts {
+            setHeaderArrangement(.standard(in: layout), in: layout, defaults: defaults)
+        }
         if changesTextSize {
             NotificationCenter.default.post(name: InterfaceTextSize.didChangeNotification, object: nil)
         }
@@ -82,13 +89,63 @@ enum Tinker {
         )
     }
 
-    static func hiddenBalancedHeaderItems(from defaults: UserDefaults = .standard) -> BalancedHeaderItems {
-        (defaults.object(forKey: Key.hiddenBalancedHeaderItems.rawValue) as? Int)
-            .map(BalancedHeaderItems.init(rawValue:)) ?? .hiddenByDefault
+    /// The layouts whose page header Tinker arranges, each on its own.
+    static let headerLayouts: [LayoutMode] = [.balanced, .comfortable]
+
+    private static func headerKeys(in layout: LayoutMode) -> (hidden: Key, order: Key, addressBarOrder: Key)? {
+        switch layout {
+        case .balanced: return (.hiddenBalancedHeaderItems, .balancedHeaderOrder, .balancedAddressBarOrder)
+        case .comfortable: return (.hiddenComfortableHeaderItems, .comfortableHeaderOrder, .comfortableAddressBarOrder)
+        case .performance: return nil
+        }
     }
 
-    static func balancedHeaderOrder(from defaults: UserDefaults = .standard) -> [HeaderItem] {
-        HeaderItem.order(from: defaults.string(forKey: Key.balancedHeaderOrder.rawValue) ?? "")
+    static func headerArrangement(in layout: LayoutMode, from defaults: UserDefaults = .standard) -> HeaderArrangement {
+        var arrangement = HeaderArrangement.standard(in: layout)
+        guard let keys = headerKeys(in: layout) else { return arrangement }
+        if let hidden = defaults.object(forKey: keys.hidden.rawValue) as? Int {
+            arrangement.hidden = HeaderButtons(rawValue: hidden)
+        }
+        if layout == .comfortable {
+            for (button, setting) in HeaderButtons.comfortableSettings {
+                if setting.loadValue(from: defaults) {
+                    arrangement.hidden.remove(button)
+                } else {
+                    arrangement.hidden.insert(button)
+                }
+            }
+        }
+        let items = arrangement.order
+        arrangement.order = HeaderItem.order(from: defaults.string(forKey: keys.order.rawValue) ?? "")
+            .filter(items.contains)
+        arrangement.addressBarOrder = AddressBarItem.order(
+            from: defaults.string(forKey: keys.addressBarOrder.rawValue) ?? "")
+        return arrangement
+    }
+
+    static func setHeaderArrangement(
+        _ arrangement: HeaderArrangement, in layout: LayoutMode, defaults: UserDefaults = .standard
+    ) {
+        guard let keys = headerKeys(in: layout) else { return }
+        var hidden = arrangement.hidden
+        let standard = HeaderArrangement.standard(in: layout)
+        var hiddenByDefault = standard.hidden
+        if layout == .comfortable {
+            for (button, setting) in HeaderButtons.comfortableSettings {
+                let isShown = !hidden.contains(button)
+                if setting.loadValue(from: defaults) != isShown {
+                    defaults.set(isShown, forKey: setting.rawValue)
+                }
+                hidden.remove(button)
+                hiddenByDefault.remove(button)
+            }
+        }
+        set(hidden == hiddenByDefault ? nil : hidden.rawValue, for: keys.hidden, in: defaults)
+        set(arrangement.order == standard.order ? nil : HeaderItem.storedValue(of: arrangement.order),
+            for: keys.order, in: defaults)
+        set(arrangement.addressBarOrder == standard.addressBarOrder
+                ? nil : AddressBarItem.storedValue(of: arrangement.addressBarOrder),
+            for: keys.addressBarOrder, in: defaults)
     }
 
     /// The stored adjustments as `name=value` pairs, attached to feedback
@@ -97,11 +154,11 @@ enum Tinker {
         Key.allCases.compactMap { key in
             guard let value = defaults.object(forKey: key.rawValue) else { return nil }
             switch key {
-            case .hiddenBalancedHeaderItems:
-                let names = hiddenBalancedHeaderItems(from: defaults).names
+            case .hiddenBalancedHeaderItems, .hiddenComfortableHeaderItems:
+                let names = HeaderButtons(rawValue: value as? Int ?? 0).names
                 return "\(key)=\(names.isEmpty ? "none" : names.joined(separator: "+"))"
-            case .balancedHeaderOrder:
-                return "\(key)=\(balancedHeaderOrder(from: defaults).map(\.rawValue).joined(separator: "+"))"
+            case .balancedHeaderOrder, .comfortableHeaderOrder, .balancedAddressBarOrder, .comfortableAddressBarOrder:
+                return "\(key)=\((value as? String ?? "").replacingOccurrences(of: ",", with: "+"))"
             default:
                 return "\(key)=\(value)"
             }
@@ -114,32 +171,65 @@ enum Tinker {
     }
 }
 
-/// Buttons of the Balanced page header that Tinker can hide.
-struct BalancedHeaderItems: OptionSet, Hashable {
+/// How a layout's page header is set up: what it leaves out and in what order
+/// the rest comes.
+struct HeaderArrangement: Equatable {
+    var hidden: HeaderButtons = []
+    var order = HeaderItem.allCases
+    var addressBarOrder = AddressBarItem.allCases
+
+    /// `order` with the items it leaves out in their usual places: Balanced
+    /// borrows some of the sidebar's buttons while the sidebar is collapsed.
+    var completeOrder: [HeaderItem] {
+        HeaderItem.order(from: HeaderItem.storedValue(of: order))
+    }
+
+    static func standard(in layout: LayoutMode) -> HeaderArrangement {
+        switch layout {
+        case .balanced:
+            // The rest belongs to the sidebar.
+            return HeaderArrangement(order: [.back, .forward, .reload, .addressBar, .extensions, .chat])
+        case .comfortable:
+            let hidden = HeaderButtons.comfortableSettings.filter { !$0.1.defaultValue }.map(\.0)
+            return HeaderArrangement(hidden: HeaderButtons(hidden))
+        case .performance:
+            return HeaderArrangement()
+        }
+    }
+}
+
+/// Buttons of the page header that Tinker can hide.
+struct HeaderButtons: OptionSet, Hashable {
     let rawValue: Int
 
-    static let back = BalancedHeaderItems(rawValue: 1 << 0)
-    static let forward = BalancedHeaderItems(rawValue: 1 << 1)
-    static let reload = BalancedHeaderItems(rawValue: 1 << 2)
-    static let reader = BalancedHeaderItems(rawValue: 1 << 3)
-    static let siteMemories = BalancedHeaderItems(rawValue: 1 << 4)
-    static let copyURL = BalancedHeaderItems(rawValue: 1 << 5)
-    static let extensions = BalancedHeaderItems(rawValue: 1 << 6)
-    static let memory = BalancedHeaderItems(rawValue: 1 << 7)
-    static let downloads = BalancedHeaderItems(rawValue: 1 << 8)
-    static let feedback = BalancedHeaderItems(rawValue: 1 << 9)
-    static let chat = BalancedHeaderItems(rawValue: 1 << 10)
-    static let library = BalancedHeaderItems(rawValue: 1 << 11)
-    static let archive = BalancedHeaderItems(rawValue: 1 << 12)
+    static let back = HeaderButtons(rawValue: 1 << 0)
+    static let forward = HeaderButtons(rawValue: 1 << 1)
+    static let reload = HeaderButtons(rawValue: 1 << 2)
+    static let reader = HeaderButtons(rawValue: 1 << 3)
+    static let siteMemories = HeaderButtons(rawValue: 1 << 4)
+    static let copyURL = HeaderButtons(rawValue: 1 << 5)
+    static let extensions = HeaderButtons(rawValue: 1 << 6)
+    static let memory = HeaderButtons(rawValue: 1 << 7)
+    static let downloads = HeaderButtons(rawValue: 1 << 8)
+    static let feedback = HeaderButtons(rawValue: 1 << 9)
+    static let chat = HeaderButtons(rawValue: 1 << 10)
+    static let library = HeaderButtons(rawValue: 1 << 11)
+    static let archive = HeaderButtons(rawValue: 1 << 12)
+    static let adaptiveTint = HeaderButtons(rawValue: 1 << 13)
 
-    /// Balanced has these two in the sidebar; the header gets them on request.
-    static let hiddenByDefault: BalancedHeaderItems = [.library, .archive]
+    /// Shared with the tab strip's Toolbar Buttons menu, so either place
+    /// turns these on and off for both.
+    static let comfortableSettings: [(HeaderButtons, PhiPreferences.GeneralSettings)] = [
+        (.library, .topBarShowsLibrary), (.archive, .topBarShowsArchive),
+        (.downloads, .topBarShowsDownloads), (.memory, .topBarShowsMemory),
+        (.feedback, .topBarShowsFeedback), (.chat, .topBarShowsChat),
+    ]
 
-    private static let namesByItem: [(BalancedHeaderItems, String)] = [
+    private static let namesByItem: [(HeaderButtons, String)] = [
         (.back, "back"), (.forward, "forward"), (.reload, "reload"), (.reader, "reader"),
         (.siteMemories, "siteMemories"), (.copyURL, "copyURL"), (.extensions, "extensions"),
         (.memory, "memory"), (.downloads, "downloads"), (.feedback, "feedback"), (.chat, "chat"),
-        (.library, "library"), (.archive, "archive"),
+        (.library, "library"), (.archive, "archive"), (.adaptiveTint, "adaptiveTint"),
     ]
 
     var names: [String] {

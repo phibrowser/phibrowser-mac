@@ -25,9 +25,8 @@ struct TinkerView: View {
     @AppStorage(Tinker.Key.omniboxTextSize.rawValue) private var omniboxTextSize: Int?
     @AppStorage(Tinker.Key.pinnedTabColumns.rawValue) private var pinnedTabColumns: Int?
     @AppStorage(Tinker.Key.compactPinnedTabs.rawValue) private var compactPinnedTabs = false
-    @AppStorage(Tinker.Key.hiddenBalancedHeaderItems.rawValue)
-    private var hiddenHeaderItems: BalancedHeaderItems = .hiddenByDefault
-    @AppStorage(Tinker.Key.balancedHeaderOrder.rawValue) private var storedHeaderOrder = ""
+    @State private var headers = Self.loadHeaders()
+    @State private var headerLayout = Self.headerLayout(for: PhiPreferences.GeneralSettings.loadLayoutMode())
 
     @AppStorage(PhiPreferences.GeneralSettings.edgeToEdgeWebContent.rawValue)
     private var edgeToEdge = PhiPreferences.GeneralSettings.edgeToEdgeWebContent.defaultValue
@@ -121,20 +120,15 @@ struct TinkerView: View {
             }
 
             section(
-                NSLocalizedString("tinker.header.sectionTitle", value: "Header buttons in the Balanced layout", comment: "Tinker panel - Title of the section that chooses which buttons the page header shows in the Balanced layout, and in what order"),
-                accessory: resetButton(.hiddenBalancedHeaderItems, .balancedHeaderOrder, isChanged: isHeaderChanged)
-            ) {
-                TinkerHeaderEditor(
-                    hiddenItems: hiddenHeaderItems,
-                    order: HeaderItem.order(from: storedHeaderOrder),
-                    onHiddenItemsChange: { hidden in
-                        Tinker.set(hidden == .hiddenByDefault ? nil : hidden.rawValue, for: .hiddenBalancedHeaderItems)
-                    },
-                    onOrderChange: { order in
-                        Tinker.set(order == HeaderItem.allCases ? nil : HeaderItem.storedValue(of: order),
-                                   for: .balancedHeaderOrder)
+                NSLocalizedString("tinker.header.sectionTitle", value: "Header buttons", comment: "Tinker panel - Title of the section that chooses which buttons the page header shows, and in what order; tabs beside it switch between the layouts"),
+                accessory: HStack(spacing: 8) {
+                    headerLayoutPicker
+                    resetButton(isChanged: header != .standard(in: headerLayout)) {
+                        setHeader(.standard(in: headerLayout))
                     }
-                )
+                }
+            ) {
+                TinkerHeaderEditor(layout: headerLayout, arrangement: header, onChange: setHeader)
             }
 
             footer
@@ -142,13 +136,52 @@ struct TinkerView: View {
         .padding(.horizontal, 20)
         .padding(.top, 8)
         .padding(.bottom, 20)
-        .frame(width: 420)
+        .frame(width: 460)
         .fixedSize(horizontal: false, vertical: true)
         .background {
             Color.clear
                 .themedBackground(PhiPreferences.fixedWindowBackground)
                 .ignoresSafeArea()
         }
+        // The tab strip's menu changes some of Comfortable's buttons too.
+        .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
+            .receive(on: DispatchQueue.main)) { _ in
+            headers = Self.loadHeaders()
+        }
+        .onChange(of: layoutModeRawValue) {
+            headerLayout = Self.headerLayout(for: PhiPreferences.GeneralSettings.loadLayoutMode())
+        }
+    }
+
+    // MARK: Header buttons
+
+    private var header: HeaderArrangement {
+        headers[headerLayout] ?? .standard(in: headerLayout)
+    }
+
+    private func setHeader(_ arrangement: HeaderArrangement) {
+        headers[headerLayout] = arrangement
+        Tinker.setHeaderArrangement(arrangement, in: headerLayout)
+    }
+
+    private static func loadHeaders() -> [LayoutMode: HeaderArrangement] {
+        Dictionary(uniqueKeysWithValues: Tinker.headerLayouts.map { ($0, Tinker.headerArrangement(in: $0)) })
+    }
+
+    private static func headerLayout(for layout: LayoutMode) -> LayoutMode {
+        Tinker.headerLayouts.contains(layout) ? layout : .balanced
+    }
+
+    private var headerLayoutPicker: some View {
+        Picker(NSLocalizedString("tinker.header.layoutPicker", value: "Layout", comment: "Tinker panel - Accessibility label of the tabs that switch the Header buttons section between the Balanced and Comfortable layouts"), selection: $headerLayout) {
+            ForEach(Tinker.headerLayouts) { layout in
+                Text(layout.displayName).tag(layout)
+            }
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .controlSize(.small)
+        .fixedSize()
     }
 
     private var footer: some View {
@@ -165,14 +198,11 @@ struct TinkerView: View {
         }
     }
 
-    private var isHeaderChanged: Bool {
-        hiddenHeaderItems != .hiddenByDefault || !storedHeaderOrder.isEmpty
-    }
-
     private var hasChanges: Bool {
         pageMargin != nil || fullScreenWithoutMargin || pageCornerRadius != nil
             || sidebarTextSize != nil || addressBarTextSize != nil || omniboxTextSize != nil
-            || pinnedTabColumns != nil || compactPinnedTabs || isHeaderChanged
+            || pinnedTabColumns != nil || compactPinnedTabs
+            || headers.contains { $0.value != .standard(in: $0.key) }
     }
 
     private func section(
@@ -216,7 +246,7 @@ struct TinkerView: View {
             .opacity(unavailableNote == nil ? 1 : 0.4)
             .contentShape(Rectangle())
             .help(unavailableNote ?? "")
-            resetButton(key, isChanged: isChanged)
+            resetButton(isChanged: isChanged) { Tinker.set(nil, for: key) }
         }
         .frame(height: 38)
     }
@@ -263,11 +293,9 @@ struct TinkerView: View {
         }
     }
 
-    private func resetButton(_ keys: Tinker.Key..., isChanged: Bool) -> some View {
+    private func resetButton(isChanged: Bool, reset: @escaping () -> Void) -> some View {
         let title = NSLocalizedString("tinker.resetButton", value: "Reset", comment: "Tinker panel - Tooltip and accessibility label of the small button that returns one adjustment to its default")
-        return Button {
-            keys.forEach { Tinker.set(nil, for: $0) }
-        } label: {
+        return Button(action: reset) {
             Image(systemName: "arrow.counterclockwise")
                 .font(.system(size: 11, weight: .medium))
                 .themedForeground(.textSecondary)

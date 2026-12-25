@@ -5,46 +5,32 @@
 
 import SwiftUI
 
-/// Where the miniature header's items sit: buttons share one width and the
-/// address bar takes what is left.
-struct TinkerHeaderStrip {
-    static let buttonWidth: CGFloat = 24
-    static let addressBarInset: CGFloat = 4
-    static let addressBarButtonWidth: CGFloat = 22
-    static let addressBarButtons: [BalancedHeaderItems] = [.reader, .siteMemories, .copyURL]
-
-    let order: [HeaderItem]
+/// A row of buttons of one width around one item that takes what is left.
+struct TinkerStrip<Item: Hashable> {
+    let order: [Item]
+    let flexibleItem: Item
     let width: CGFloat
+    let buttonWidth: CGFloat
 
-    func itemWidth(_ item: HeaderItem) -> CGFloat {
-        item == .addressBar ? max(0, width - CGFloat(order.count - 1) * Self.buttonWidth) : Self.buttonWidth
+    func itemWidth(_ item: Item) -> CGFloat {
+        item == flexibleItem ? max(0, width - CGFloat(order.count - 1) * buttonWidth) : buttonWidth
     }
 
-    func minX(of item: HeaderItem) -> CGFloat {
+    func minX(of item: Item) -> CGFloat {
         order.prefix { $0 != item }.reduce(0) { $0 + itemWidth($1) }
     }
 
-    private func midX(of item: HeaderItem) -> CGFloat {
+    private func midX(of item: Item) -> CGFloat {
         minX(of: item) + itemWidth(item) / 2
     }
 
-    func item(at x: CGFloat) -> HeaderItem? {
+    func item(at x: CGFloat) -> Item? {
         order.first { (minX(of: $0)..<minX(of: $0) + itemWidth($0)).contains(x) }
-    }
-
-    /// The button at `x`; nil on the address bar's own text.
-    func button(at x: CGFloat) -> BalancedHeaderItems? {
-        guard let item = item(at: x) else { return nil }
-        guard item == .addressBar else { return item.button }
-        let buttons = Self.addressBarButtons
-        let end = minX(of: item) + itemWidth(item) - 2 * Self.addressBarInset
-        let index = ((x - end) / Self.addressBarButtonWidth).rounded(.down) + CGFloat(buttons.count)
-        return index >= 0 && index < CGFloat(buttons.count) ? buttons[Int(index)] : nil
     }
 
     /// The order once `item`, dragged to `minX`, has pushed aside each
     /// neighbor whose middle it covers.
-    func order(dragging item: HeaderItem, to minX: CGFloat) -> [HeaderItem] {
+    func order(dragging item: Item, to minX: CGFloat) -> [Item] {
         var strip = self
         let maxX = minX + itemWidth(item)
         while let index = strip.order.firstIndex(of: item) {
@@ -56,15 +42,84 @@ struct TinkerHeaderStrip {
             } else {
                 break
             }
-            strip = TinkerHeaderStrip(order: order, width: width)
+            strip = TinkerStrip(order: order, flexibleItem: flexibleItem, width: width, buttonWidth: buttonWidth)
         }
         return strip.order
     }
 }
 
+/// What a press in the miniature header takes hold of. The address bar's text
+/// and the blank around its buttons stand for the whole address bar.
+enum TinkerHeaderTarget: Hashable {
+    case header(HeaderItem)
+    case addressBar(AddressBarItem)
+
+    /// What hides the target; nil for one that is always shown.
+    var button: HeaderButtons? {
+        switch self {
+        case .header(let item): return item.button
+        case .addressBar(let item): return item.button
+        }
+    }
+}
+
+/// Where the miniature header's items sit. The address bar is a strip of its
+/// own inside the header's.
+struct TinkerHeaderGeometry {
+    static let addressBarInset: CGFloat = 8
+
+    let arrangement: HeaderArrangement
+    let width: CGFloat
+
+    var header: TinkerStrip<HeaderItem> {
+        TinkerStrip(order: arrangement.order, flexibleItem: .addressBar, width: width, buttonWidth: 24)
+    }
+
+    var addressBar: TinkerStrip<AddressBarItem> {
+        TinkerStrip(
+            order: arrangement.addressBarOrder, flexibleItem: .text,
+            width: max(0, header.itemWidth(.addressBar) - 2 * Self.addressBarInset), buttonWidth: 22
+        )
+    }
+
+    func target(at x: CGFloat) -> TinkerHeaderTarget? {
+        guard let item = header.item(at: x) else { return nil }
+        if item == .addressBar,
+           let inner = addressBar.item(at: x - header.minX(of: .addressBar) - Self.addressBarInset), inner != .text {
+            return .addressBar(inner)
+        }
+        return .header(item)
+    }
+
+    /// In the target's own strip.
+    func minX(of target: TinkerHeaderTarget) -> CGFloat {
+        switch target {
+        case .header(let item): return header.minX(of: item)
+        case .addressBar(let item): return addressBar.minX(of: item)
+        }
+    }
+
+    /// The farthest a drag may take the target: address bar buttons stay in the address bar.
+    func maxMinX(of target: TinkerHeaderTarget) -> CGFloat {
+        switch target {
+        case .header(let item): return header.width - header.itemWidth(item)
+        case .addressBar(let item): return addressBar.width - addressBar.itemWidth(item)
+        }
+    }
+
+    func arrangement(dragging target: TinkerHeaderTarget, to minX: CGFloat) -> HeaderArrangement {
+        var arrangement = arrangement
+        switch target {
+        case .header(let item): arrangement.order = header.order(dragging: item, to: minX)
+        case .addressBar(let item): arrangement.addressBarOrder = addressBar.order(dragging: item, to: minX)
+        }
+        return arrangement
+    }
+}
+
 extension HeaderItem {
-    /// What hides the item in Balanced; nil for the address bar, which always stays.
-    var button: BalancedHeaderItems? {
+    /// What hides the item; nil for the address bar, which always stays.
+    var button: HeaderButtons? {
         switch self {
         case .back: return .back
         case .forward: return .forward
@@ -81,23 +136,36 @@ extension HeaderItem {
     }
 }
 
-/// A miniature of the Balanced page header. Clicking a button hides it from
-/// the header or brings it back; dragging an item moves it.
+extension AddressBarItem {
+    /// What hides the item; nil for the text and the menu, which always stay.
+    var button: HeaderButtons? {
+        switch self {
+        case .text, .menu: return nil
+        case .reader: return .reader
+        case .siteMemories: return .siteMemories
+        case .copyURL: return .copyURL
+        case .adaptiveTint: return .adaptiveTint
+        }
+    }
+}
+
+/// A miniature of a layout's page header. Clicking a button hides it from
+/// the header or brings it back; dragging an item moves it, an address bar
+/// button only within the address bar.
 struct TinkerHeaderEditor: View {
     private static let height: CGFloat = 28
     private static let dragThreshold: CGFloat = 4
 
     private struct Drag {
-        let item: HeaderItem
+        let target: TinkerHeaderTarget
         let startX: CGFloat
         var minX: CGFloat
-        var order: [HeaderItem]
+        var arrangement: HeaderArrangement
     }
 
-    let hiddenItems: BalancedHeaderItems
-    let order: [HeaderItem]
-    let onHiddenItemsChange: (BalancedHeaderItems) -> Void
-    let onOrderChange: ([HeaderItem]) -> Void
+    let layout: LayoutMode
+    let arrangement: HeaderArrangement
+    let onChange: (HeaderArrangement) -> Void
 
     @AppStorage(PhiPreferences.GeneralSettings.layoutModeKey)
     private var layoutModeRawValue: String = PhiPreferences.GeneralSettings.loadLayoutMode().rawValue
@@ -107,12 +175,12 @@ struct TinkerHeaderEditor: View {
     @GestureState private var isPressed = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private var strip: TinkerHeaderStrip {
-        TinkerHeaderStrip(order: drag?.order ?? order, width: width)
+    private var geometry: TinkerHeaderGeometry {
+        TinkerHeaderGeometry(arrangement: drag?.arrangement ?? arrangement, width: width)
     }
 
-    private var hoveredButton: BalancedHeaderItems? {
-        drag == nil ? hoverX.flatMap(strip.button(at:)) : nil
+    private var hoveredTarget: TinkerHeaderTarget? {
+        drag?.target ?? hoverX.flatMap(geometry.target(at:))
     }
 
     private var moveAnimation: Animation? {
@@ -123,8 +191,14 @@ struct TinkerHeaderEditor: View {
         VStack(alignment: .leading, spacing: 8) {
             ZStack(alignment: .topLeading) {
                 Color.clear
-                ForEach(strip.order, id: \.self) { item in
-                    itemView(item)
+                ForEach(geometry.header.order, id: \.self) { item in
+                    arranged(.header(item)) {
+                        if item == .addressBar {
+                            addressBar
+                        } else {
+                            button(.header(item), width: geometry.header.buttonWidth, height: Self.height)
+                        }
+                    }
                 }
             }
             .frame(height: Self.height)
@@ -134,7 +208,7 @@ struct TinkerHeaderEditor: View {
                 if case .active(let location) = phase { hoverX = location.x } else { hoverX = nil }
             }
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
-            // Also ends a drag the system cancelled.
+            // A drag the system cancelled changes nothing.
             .onChange(of: isPressed) {
                 if !isPressed { withAnimation(moveAnimation) { drag = nil } }
             }
@@ -152,15 +226,21 @@ struct TinkerHeaderEditor: View {
             .onChanged { value in
                 if drag == nil {
                     guard abs(value.translation.width) >= Self.dragThreshold,
-                          let item = strip.item(at: value.startLocation.x) else { return }
-                    let minX = strip.minX(of: item)
-                    drag = Drag(item: item, startX: minX, minX: minX, order: order)
+                          let target = geometry.target(at: value.startLocation.x) else { return }
+                    let minX = geometry.minX(of: target)
+                    drag = Drag(target: target, startX: minX, minX: minX, arrangement: arrangement)
                 }
                 moveDrag(by: value.translation.width)
             }
             .onEnded { value in
-                guard drag == nil, let button = strip.button(at: value.startLocation.x),
-                      button == strip.button(at: value.location.x),
+                if let drag {
+                    // The real header follows once the item is dropped.
+                    if drag.arrangement != arrangement { onChange(drag.arrangement) }
+                    withAnimation(moveAnimation) { self.drag = nil }
+                    return
+                }
+                let target = geometry.target(at: value.startLocation.x)
+                guard let button = target?.button, target == geometry.target(at: value.location.x),
                       (0...Self.height).contains(value.location.y) else { return }
                 toggle(button)
             }
@@ -168,63 +248,81 @@ struct TinkerHeaderEditor: View {
 
     private func moveDrag(by translation: CGFloat) {
         guard var drag else { return }
-        let minX = min(max(drag.startX + translation, 0), width - strip.itemWidth(drag.item))
-        let newOrder = strip.order(dragging: drag.item, to: minX)
-        let isMoved = newOrder != drag.order
+        let minX = min(max(drag.startX + translation, 0), geometry.maxMinX(of: drag.target))
+        let newArrangement = geometry.arrangement(dragging: drag.target, to: minX)
+        let isMoved = newArrangement != drag.arrangement
         drag.minX = minX
-        drag.order = newOrder
+        drag.arrangement = newArrangement
         self.drag = drag
         if isMoved {
             NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .drawCompleted)
-            onOrderChange(newOrder)
         }
     }
 
-    private func toggle(_ button: BalancedHeaderItems) {
-        onHiddenItemsChange(hiddenItems.symmetricDifference(button))
+    private func toggle(_ button: HeaderButtons) {
+        var arrangement = arrangement
+        arrangement.hidden.formSymmetricDifference(button)
+        onChange(arrangement)
     }
 
-    private func move(_ item: HeaderItem, by step: Int) {
-        guard let index = order.firstIndex(of: item), order.indices.contains(index + step) else { return }
-        var newOrder = order
-        newOrder.swapAt(index, index + step)
-        onOrderChange(newOrder)
+    private func move(_ target: TinkerHeaderTarget, by step: Int) {
+        func moved<Item: Equatable>(_ item: Item, in order: [Item]) -> [Item] {
+            var order = order
+            guard let index = order.firstIndex(of: item), order.indices.contains(index + step) else { return order }
+            order.swapAt(index, index + step)
+            return order
+        }
+        var newArrangement = arrangement
+        switch target {
+        case .header(let item): newArrangement.order = moved(item, in: arrangement.order)
+        case .addressBar(let item): newArrangement.addressBarOrder = moved(item, in: arrangement.addressBarOrder)
+        }
+        if newArrangement != arrangement { onChange(newArrangement) }
     }
 
     // MARK: Items
 
-    private func itemView(_ item: HeaderItem) -> some View {
-        let isDragged = drag?.item == item
-        let title = Self.title(of: item)
-        return Group {
-            if let button = item.button {
-                buttonIcon(button, icon: Self.icon(of: item))
-                    .frame(width: TinkerHeaderStrip.buttonWidth, height: Self.height)
-                    .background { itemBackground(Circle(), isDragged: isDragged, fill: hoveredButton == button ? .hover : .clear) }
-                    .accessibilityRepresentation { Toggle(title, isOn: visibility(of: button)) }
-            } else {
-                addressBar(isDragged: isDragged)
+    /// Puts an item in its place and lets the keyboard and VoiceOver work it.
+    private func arranged(_ target: TinkerHeaderTarget, @ViewBuilder content: () -> some View) -> some View {
+        let isDragged = drag?.target == target
+        return content()
+            .contentShape(.focusEffect, Capsule())
+            .focusable(interactions: .activate)
+            .onKeyPress(.space) {
+                guard let button = target.button else { return .ignored }
+                toggle(button)
+                return .handled
             }
-        }
-        .contentShape(.focusEffect, Capsule())
-        .focusable(interactions: .activate)
-        .onKeyPress(.space) {
-            guard let button = item.button else { return .ignored }
-            toggle(button)
-            return .handled
-        }
-        .onKeyPress(.leftArrow) { move(item, by: -1); return .handled }
-        .onKeyPress(.rightArrow) { move(item, by: 1); return .handled }
-        .accessibilityAction(named: NSLocalizedString("tinker.header.moveLeftAction", value: "Move Left", comment: "Tinker panel - Accessibility action that moves an item of the page header one place to the left")) {
-            move(item, by: -1)
-        }
-        .accessibilityAction(named: NSLocalizedString("tinker.header.moveRightAction", value: "Move Right", comment: "Tinker panel - Accessibility action that moves an item of the page header one place to the right")) {
-            move(item, by: 1)
-        }
-        .scaleEffect(isDragged && !reduceMotion ? 1.06 : 1)
-        .offset(x: isDragged ? drag?.minX ?? 0 : strip.minX(of: item))
-        .animation(isDragged ? nil : moveAnimation, value: strip.order)
-        .zIndex(isDragged ? 1 : 0)
+            .onKeyPress(.leftArrow) { move(target, by: -1); return .handled }
+            .onKeyPress(.rightArrow) { move(target, by: 1); return .handled }
+            .accessibilityAction(named: NSLocalizedString("tinker.header.moveLeftAction", value: "Move Left", comment: "Tinker panel - Accessibility action that moves an item of the page header one place to the left")) {
+                move(target, by: -1)
+            }
+            .accessibilityAction(named: NSLocalizedString("tinker.header.moveRightAction", value: "Move Right", comment: "Tinker panel - Accessibility action that moves an item of the page header one place to the right")) {
+                move(target, by: 1)
+            }
+            .scaleEffect(isDragged && !reduceMotion ? 1.06 : 1)
+            .offset(x: isDragged ? drag?.minX ?? 0 : geometry.minX(of: target))
+            .animation(isDragged ? nil : moveAnimation, value: geometry.arrangement.order)
+            .animation(isDragged ? nil : moveAnimation, value: geometry.arrangement.addressBarOrder)
+            .zIndex(isDragged ? 1 : 0)
+    }
+
+    private func button(_ target: TinkerHeaderTarget, width: CGFloat, height: CGFloat) -> some View {
+        let title = Self.title(of: target)
+        return buttonIcon(Self.icon(of: target), isShown: target.button.map { !arrangement.hidden.contains($0) } ?? true)
+            .frame(width: width, height: height)
+            .background {
+                itemBackground(Circle(), isDragged: drag?.target == target,
+                               fill: drag == nil && hoveredTarget == target && target.button != nil ? .hover : .clear)
+            }
+            .accessibilityRepresentation {
+                if let button = target.button {
+                    Toggle(title, isOn: visibility(of: button))
+                } else {
+                    Text(title)
+                }
+            }
     }
 
     private func itemBackground(_ shape: some Shape, isDragged: Bool, fill: ThemedColor) -> some View {
@@ -238,39 +336,37 @@ struct TinkerHeaderEditor: View {
         }
     }
 
-    private func addressBar(isDragged: Bool) -> some View {
-        HStack(spacing: 0) {
+    private var addressBar: some View {
+        let strip = geometry.addressBar
+        return ZStack(alignment: .leading) {
             Capsule()
                 .fill(Color.primary.opacity(0.12))
-                .frame(height: 4)
-                .padding(.horizontal, 8)
-            ForEach(TinkerHeaderStrip.addressBarButtons, id: \.self) { button in
-                buttonIcon(button, icon: Self.addressBarIcon(of: button))
-                    .frame(width: TinkerHeaderStrip.addressBarButtonWidth, height: Self.height - 2)
-                    .background { Circle().themedFill(hoveredButton == button ? .hover : .clear) }
-                    .accessibilityRepresentation {
-                        Toggle(Self.addressBarTitle(of: button), isOn: visibility(of: button))
-                    }
+                .frame(width: max(0, strip.itemWidth(.text) - 12), height: 4)
+                .offset(x: strip.minX(of: .text) + 6)
+                .animation(moveAnimation, value: strip.order)
+            ForEach(strip.order.filter { $0 != .text }, id: \.self) { item in
+                arranged(.addressBar(item)) {
+                    button(.addressBar(item), width: strip.buttonWidth, height: Self.height - 6)
+                }
             }
         }
-        .padding(.trailing, TinkerHeaderStrip.addressBarInset)
+        .frame(width: strip.width, height: Self.height, alignment: .leading)
+        .padding(.horizontal, TinkerHeaderGeometry.addressBarInset / 2)
         .background {
-            itemBackground(Capsule(), isDragged: isDragged, fill: .clear)
+            itemBackground(Capsule(), isDragged: drag?.target == .header(.addressBar), fill: .clear)
             Capsule().fill(Color.primary.opacity(0.06))
         }
-        .padding(.horizontal, TinkerHeaderStrip.addressBarInset)
-        .frame(width: strip.itemWidth(.addressBar), height: Self.height)
+        .padding(.horizontal, TinkerHeaderGeometry.addressBarInset / 2)
         .accessibilityElement(children: .contain)
-        .accessibilityLabel(Self.title(of: .addressBar))
+        .accessibilityLabel(Self.title(of: .header(.addressBar)))
     }
 
-    private func visibility(of button: BalancedHeaderItems) -> Binding<Bool> {
-        Binding(get: { !hiddenItems.contains(button) }, set: { _ in toggle(button) })
+    private func visibility(of button: HeaderButtons) -> Binding<Bool> {
+        Binding(get: { !arrangement.hidden.contains(button) }, set: { _ in toggle(button) })
     }
 
-    private func buttonIcon(_ button: BalancedHeaderItems, icon: MoreMenuItemIcon) -> some View {
-        let isShown = !hiddenItems.contains(button)
-        return Group {
+    private func buttonIcon(_ icon: MoreMenuItemIcon, isShown: Bool) -> some View {
+        Group {
             switch icon {
             case .system(let name):
                 Image(systemName: name)
@@ -299,22 +395,33 @@ struct TinkerHeaderEditor: View {
 
     /// Names the item under the pointer; the icons carry no labels.
     private var caption: String {
-        if let item = drag?.item ?? hoverX.flatMap(strip.item(at:)) {
-            if item == .addressBar {
-                if let hoveredButton { return Self.addressBarTitle(of: hoveredButton) }
-                return NSLocalizedString("tinker.header.addressBarCaption", value: "Address bar (always shown)", comment: "Tinker panel - Caption naming the address bar while the pointer is on it in the miniature of the page header; unlike the buttons it can be moved but not hidden")
-            }
-            // Balanced shows these in the sidebar while it is open.
-            let needsCollapsedSidebar: [HeaderItem] = [.memory, .library, .archive, .downloads, .feedback]
-            guard needsCollapsedSidebar.contains(item) else { return Self.title(of: item) }
+        if let target = hoveredTarget {
+            guard target.button == nil else { return Self.title(of: target) }
             return String(
-                format: NSLocalizedString("tinker.header.collapsedSidebarCaption", value: "%@ (only while the sidebar is collapsed)", comment: "Tinker panel - Caption naming the header button under the pointer when that button is in the header only while the sidebar is collapsed; %@ is the button's name, such as Downloads"),
-                Self.title(of: item)
+                format: NSLocalizedString("tinker.header.alwaysShownCaption", value: "%@ (always shown)", comment: "Tinker panel - Caption naming the part of the page header under the pointer when it can be moved but not hidden; %@ is its name, such as Address bar"),
+                Self.title(of: target)
             )
         }
-        return layoutModeRawValue == LayoutMode.balanced.rawValue
+        return layoutModeRawValue == layout.rawValue
             ? NSLocalizedString("tinker.header.hint", value: "Click a button to hide or show it. Drag to rearrange.", comment: "Tinker panel - Hint under the miniature of the page header, whose buttons can be clicked to hide or show them and dragged to change their order")
-            : NSLocalizedString("tinker.header.otherLayoutHint", value: "You’ll see these changes in the Balanced layout.", comment: "Tinker panel - Hint under the miniature of the page header while another layout is in use, where the changes have no effect")
+            : String(
+                format: NSLocalizedString("tinker.header.otherLayoutHint", value: "You’ll see these changes in the %@ layout.", comment: "Tinker panel - Hint under the miniature of a layout's page header while another layout is in use, where the changes have no effect; %@ is the layout's name, such as Balanced"),
+                layout.displayName
+            )
+    }
+
+    private static func title(of target: TinkerHeaderTarget) -> String {
+        switch target {
+        case .header(let item): return title(of: item)
+        case .addressBar(let item): return title(of: item)
+        }
+    }
+
+    private static func icon(of target: TinkerHeaderTarget) -> MoreMenuItemIcon {
+        switch target {
+        case .header(let item): return icon(of: item)
+        case .addressBar(let item): return icon(of: item)
+        }
     }
 
     private static func title(of item: HeaderItem) -> String {
@@ -349,19 +456,38 @@ struct TinkerHeaderEditor: View {
         }
     }
 
-    private static func addressBarTitle(of button: BalancedHeaderItems) -> String {
-        switch button {
+    private static func title(of item: AddressBarItem) -> String {
+        switch item {
+        case .text: return TinkerView.addressBarTitle
         case .reader: return NSLocalizedString("tinker.header.readerView", value: "Reader View", comment: "Tinker panel - Name of the Reader View button in the page header's address bar")
         case .siteMemories: return NSLocalizedString("tinker.header.siteMemories", value: "Site Memories", comment: "Tinker panel - Name of the Manage Site Memories button in the page header's address bar")
-        default: return NSLocalizedString("tinker.header.copyURL", value: "Copy URL", comment: "Tinker panel - Name of the Copy URL button in the page header's address bar")
+        case .copyURL: return NSLocalizedString("tinker.header.copyURL", value: "Copy URL", comment: "Tinker panel - Name of the Copy URL button in the page header's address bar")
+        case .menu: return NSLocalizedString("tinker.header.siteMenu", value: "Site Menu", comment: "Tinker panel - Name of the button in the page header's address bar that opens a menu for the current website, with items such as Share and Site Settings")
+        case .adaptiveTint: return WebContentAddressBarMenuPresenter.adaptiveDarkModeTitle
         }
     }
 
-    private static func addressBarIcon(of button: BalancedHeaderItems) -> MoreMenuItemIcon {
-        switch button {
+    private static func icon(of item: AddressBarItem) -> MoreMenuItemIcon {
+        switch item {
+        case .text: return .system("magnifyingglass")
         case .reader: return .system("doc.plaintext")
         case .siteMemories: return .image(Image("memory-manage-icon").renderingMode(.template))
-        default: return .system("link")
+        case .copyURL: return .system("link")
+        case .menu: return .image(menuIcon)
+        case .adaptiveTint:
+            return AdaptiveDarkModePageState.icon(isDark: true).map { .image(Image(nsImage: $0)) } ?? .system("moon")
         }
+    }
+
+    /// The two sliders the address bar's button animates.
+    private static let menuIcon = Image(size: CGSize(width: 24, height: 24)) { context in
+        var path = Path()
+        path.addEllipse(in: CGRect(x: 2, y: 4, width: 6, height: 6))
+        path.move(to: CGPoint(x: 11, y: 7))
+        path.addLine(to: CGPoint(x: 23, y: 7))
+        path.addEllipse(in: CGRect(x: 16, y: 15, width: 6, height: 6))
+        path.move(to: CGPoint(x: 1, y: 18))
+        path.addLine(to: CGPoint(x: 13, y: 18))
+        context.stroke(path, with: .foreground, style: StrokeStyle(lineWidth: 2, lineCap: .round))
     }
 }

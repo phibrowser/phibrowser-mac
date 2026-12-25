@@ -154665,14 +154665,14 @@
         }
       }
     },
-    "tinker.header.addressBarCaption" : {
-      "comment" : "Tinker panel - Caption naming the address bar while the pointer is on it in the miniature of the page header; unlike the buttons it can be moved but not hidden",
+    "tinker.header.alwaysShownCaption" : {
+      "comment" : "Tinker panel - Caption naming the part of the page header under the pointer when it can be moved but not hidden; %@ is its name, such as Address bar",
       "extractionState" : "extracted_with_value",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "new",
-            "value" : "Address bar (always shown)"
+            "value" : "%@ (always shown)"
           }
         }
       }
@@ -154697,18 +154697,6 @@
           "stringUnit" : {
             "state" : "new",
             "value" : "Chat"
-          }
-        }
-      }
-    },
-    "tinker.header.collapsedSidebarCaption" : {
-      "comment" : "Tinker panel - Caption naming the header button under the pointer when that button is in the header only while the sidebar is collapsed; %@ is the button's name, such as Downloads",
-      "extractionState" : "extracted_with_value",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "%@ (only while the sidebar is collapsed)"
           }
         }
       }
@@ -154785,6 +154773,18 @@
         }
       }
     },
+    "tinker.header.layoutPicker" : {
+      "comment" : "Tinker panel - Accessibility label of the tabs that switch the Header buttons section between the Balanced and Comfortable layouts",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Layout"
+          }
+        }
+      }
+    },
     "tinker.header.memory" : {
       "comment" : "Tinker panel - Name of the page header's Browser Memory button",
       "extractionState" : "extracted_with_value",
@@ -154822,13 +154822,13 @@
       }
     },
     "tinker.header.otherLayoutHint" : {
-      "comment" : "Tinker panel - Hint under the miniature of the page header while another layout is in use, where the changes have no effect",
+      "comment" : "Tinker panel - Hint under the miniature of a layout's page header while another layout is in use, where the changes have no effect; %@ is the layout's name, such as Balanced",
       "extractionState" : "extracted_with_value",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "new",
-            "value" : "You’ll see these changes in the Balanced layout."
+            "value" : "You’ll see these changes in the %@ layout."
           }
         }
       }
@@ -154858,13 +154858,13 @@
       }
     },
     "tinker.header.sectionTitle" : {
-      "comment" : "Tinker panel - Title of the section that chooses which buttons the page header shows in the Balanced layout, and in what order",
+      "comment" : "Tinker panel - Title of the section that chooses which buttons the page header shows, and in what order; tabs beside it switch between the layouts",
       "extractionState" : "extracted_with_value",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "new",
-            "value" : "Header buttons in the Balanced layout"
+            "value" : "Header buttons"
           }
         }
       }
@@ -154877,6 +154877,18 @@
           "stringUnit" : {
             "state" : "new",
             "value" : "Site Memories"
+          }
+        }
+      }
+    },
+    "tinker.header.siteMenu" : {
+      "comment" : "Tinker panel - Name of the button in the page header's address bar that opens a menu for the current website, with items such as Share and Site Settings",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Site Menu"
           }
         }
       }

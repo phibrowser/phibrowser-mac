@@ -193,6 +193,31 @@ struct ScreenshotAnnotation: Identifiable, Codable, Equatable, Sendable {
     }
 }
 
+// Media documents outlive app versions; a field missing from an older file takes its default.
+extension ScreenshotAnnotationStyle {
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let defaults = Self()
+        color = try container.decodeIfPresent(ScreenshotColor.self, forKey: .color) ?? defaults.color
+        width = try container.decodeIfPresent(CGFloat.self, forKey: .width) ?? defaults.width
+        arrowHeadLength = try container.decodeIfPresent(CGFloat.self, forKey: .arrowHeadLength) ?? defaults.arrowHeadLength
+        fontSize = try container.decodeIfPresent(CGFloat.self, forKey: .fontSize) ?? defaults.fontSize
+        filled = try container.decodeIfPresent(Bool.self, forKey: .filled) ?? defaults.filled
+    }
+}
+
+extension ScreenshotAnnotation {
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        kind = try container.decode(Kind.self, forKey: .kind)
+        id = try container.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        points = try container.decodeIfPresent([CGPoint].self, forKey: .points) ?? []
+        frame = try container.decodeIfPresent(CGRect.self, forKey: .frame) ?? .zero
+        text = try container.decodeIfPresent(String.self, forKey: .text) ?? ""
+        style = try container.decodeIfPresent(ScreenshotAnnotationStyle.self, forKey: .style) ?? ScreenshotAnnotationStyle()
+    }
+}
+
 /// CGImage is immutable; annotation arrays are copied by value before background export.
 struct ScreenshotSnapshot: @unchecked Sendable {
     let source: CGImage

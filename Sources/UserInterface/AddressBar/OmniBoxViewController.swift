@@ -14,8 +14,16 @@ class OmniBoxViewController: NSViewController {
     weak var actionDelegate: OmniBoxActionDelegate?
     
     // Published property for content size changes
-    @Published var contentSize: NSSize = NSSize(width: boxWidth, height: 57)
+    @Published var contentSize: NSSize = NSSize(width: boxWidth, height: OmniBoxViewController.inputHeight)
     static let boxWidth = 680.0
+    static var inputHeight: CGFloat {
+        InterfaceTextSize.current.rowHeight(InterfaceTextSize.Base.Height.omniboxInput)
+    }
+    static let maxVisibleSuggestions = 5
+    static var maxSuggestionHeight: CGFloat {
+        CGFloat(maxVisibleSuggestions) * OmniBoxSuggestionView.rowHeight
+            + OmniBoxSuggestionView.topPadding + OmniBoxSuggestionView.bottomPadding
+    }
     // MARK: - UI Components
     
     private lazy var backgroundContainer: NSView = {
@@ -86,10 +94,7 @@ class OmniBoxViewController: NSViewController {
     
     private var suggestionViewHeightConstraint: NSLayoutConstraint?
     
-    private let baseHeight: CGFloat = 57
-    private let suggestionRowHeight: CGFloat = 44
-    private let maxVisibleSuggestions: Int = 5
-    private let maxSuggestionHeight: CGFloat = 226
+    private var baseHeight: CGFloat { Self.inputHeight }
     
     var openningFromCurrenTab: Bool { viewModel.opennedFromCurrentTab }
     var showsSwitchToTabHintForTesting: Bool { showsSwitchToTabHint }
@@ -160,15 +165,12 @@ class OmniBoxViewController: NSViewController {
         inputeAreaContainer.addSubview(keywordHintLabel)
         searchEngineBadge.wantsLayer = true
         searchEngineBadge.clipsToBounds = false
-        searchEngineBadge.layer?.cornerRadius = 12
         searchEngineBadge.layer?.shadowOffset = .zero
         searchEngineBadge.layer?.shadowRadius = 7
         searchEngineBadge.layer?.shadowOpacity = 0.2
-        searchEngineLabel.font = .systemFont(ofSize: 13, weight: .semibold)
         searchEngineLabel.textColor = .white
         searchEngineLabel.lineBreakMode = .byTruncatingTail
         searchEngineLabel.maximumNumberOfLines = 1
-        keywordHintLabel.font = .systemFont(ofSize: 11)
         keywordHintLabel.textColor = .secondaryLabelColor
         keywordHintLabel.lineBreakMode = .byTruncatingTail
         searchEngineBadge.isHidden = true
@@ -176,6 +178,48 @@ class OmniBoxViewController: NSViewController {
         backgroundContainer.addSubview(suggestionView)
         backgroundContainer.addSubview(separatorView)
         setupConstraints()
+        applyTextSizeFonts()
+        applyIconScaling()
+    }
+
+    /// The default size keeps glyphs and favicons at their natural size;
+    /// larger text sizes scale the icon up with the text.
+    private func applyIconScaling() {
+        iconImageView.imageScaling = InterfaceTextSize.current == .standard
+            ? .scaleProportionallyDown : .scaleProportionallyUpOrDown
+        iconImageView.snp.updateConstraints { make in
+            make.width.height.equalTo(Self.iconSize)
+        }
+    }
+
+    private func applyTextSizeFonts() {
+        let size = InterfaceTextSize.current
+        searchEngineLabel.font = size.font(InterfaceTextSize.Base.Font.title, weight: .semibold)
+        keywordHintLabel.font = size.font(InterfaceTextSize.Base.Font.caption)
+        searchEngineBadge.layer?.cornerRadius = Self.searchEngineBadgeHeight / 2
+    }
+
+    private static var iconSize: CGFloat {
+        InterfaceTextSize.current.faviconSize(InterfaceTextSize.Base.Icon.favicon)
+    }
+
+    private static var searchEngineBadgeHeight: CGFloat {
+        InterfaceTextSize.current.rowHeight(InterfaceTextSize.Base.Height.omniboxSearchEngineBadge)
+    }
+
+    private func interfaceTextSizeDidChange() {
+        applyTextSizeFonts()
+        textField.applyTextSize()
+        inputeAreaContainer.snp.updateConstraints { make in
+            make.height.equalTo(baseHeight)
+        }
+        searchEngineBadge.snp.updateConstraints { make in
+            make.height.equalTo(Self.searchEngineBadgeHeight)
+        }
+        applyIconScaling()
+        let suggestions = viewModel.state.suggestions
+        updateSuggestions(suggestions)
+        updateSuggestionViewHeight(for: suggestions.count)
     }
     
     private func setupConstraints() {
@@ -199,7 +243,7 @@ class OmniBoxViewController: NSViewController {
         iconImageView.snp.makeConstraints { make in
             make.leading.equalToSuperview().offset(16)
             make.centerY.equalToSuperview()
-            make.width.height.equalTo(16)
+            make.width.height.equalTo(Self.iconSize)
         }
         
         textField.snp.makeConstraints { make in
@@ -211,7 +255,7 @@ class OmniBoxViewController: NSViewController {
         searchEngineBadge.snp.makeConstraints { make in
             make.leading.equalTo(iconImageView.snp.trailing).offset(8)
             make.centerY.equalTo(iconImageView)
-            make.height.equalTo(24)
+            make.height.equalTo(Self.searchEngineBadgeHeight)
             make.width.lessThanOrEqualTo(160)
         }
         searchEngineLabel.snp.makeConstraints { make in
@@ -281,6 +325,11 @@ class OmniBoxViewController: NSViewController {
             }
             .store(in: &cancellables)
         
+        NotificationCenter.default.publisher(for: InterfaceTextSize.didChangeNotification)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.interfaceTextSizeDidChange() }
+            .store(in: &cancellables)
+
         viewModel.state.$isShowingSuggestions
             .receive(on: DispatchQueue.main)
             .sink { [weak self] isShowing in
@@ -460,10 +509,10 @@ class OmniBoxViewController: NSViewController {
     private func calculateSuggestionViewHeight(for suggestionCount: Int) -> CGFloat {
         if suggestionCount == 0 {
             return 0
-        } else if suggestionCount <= maxVisibleSuggestions {
-            return CGFloat(suggestionCount) * suggestionRowHeight + OmniBoxSuggestionView.topPadding + OmniBoxSuggestionView.bottomPadding
+        } else if suggestionCount <= Self.maxVisibleSuggestions {
+            return CGFloat(suggestionCount) * OmniBoxSuggestionView.rowHeight + OmniBoxSuggestionView.topPadding + OmniBoxSuggestionView.bottomPadding
         } else {
-            return maxSuggestionHeight
+            return Self.maxSuggestionHeight
         }
     }
     

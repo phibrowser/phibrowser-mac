@@ -74,14 +74,13 @@ final class NavigationPaletteLayer: CALayer {
                     noiseOpacity: noiseLayer.superlayer == nil ? 0 : (noiseLayer.presentation() ?? noiseLayer).opacity)
     }
 
-    func animate(from fill: Fill, duration: TimeInterval, startTime: CFTimeInterval,
+    func animate(from fill: Fill, duration: TimeInterval,
                  timing: CAMediaTimingFunction, key: String) {
         func ramp(_ layer: CALayer, _ path: String, from: Any?, to: Any?, key: String) {
             let animation = CABasicAnimation(keyPath: path)
             animation.fromValue = from
             animation.toValue = to
             animation.duration = duration
-            animation.beginTime = layer.convertTime(startTime, from: nil)
             animation.timingFunction = timing
             layer.add(animation, forKey: key)
         }
@@ -312,7 +311,7 @@ class ColoredVisualEffectView: NSVisualEffectView {
             colorView.layer?.backgroundColor = makeBackgroundColor().cgColor
         }
         guard changesAppearance, let previousFill, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
-        animateFill(from: previousFill, duration: 0.3, startTime: CACurrentMediaTime(),
+        animateFill(from: previousFill, duration: 0.3,
                     timing: CAMediaTimingFunction(controlPoints: 0.22, 1, 0.36, 1), key: "phi.appearanceRamp")
     }
 
@@ -336,20 +335,20 @@ class ColoredVisualEffectView: NSVisualEffectView {
 
     var presentedFillColor: CGColor? { presentedFill?.primary }
 
-    /// Core Animation keeps the fill ramp in step with the caller's clock.
-    func animateFill(from: NavigationPaletteLayer.Fill, duration: TimeInterval, startTime: CFTimeInterval,
+    /// Starts with the transaction it is added in, as every animation
+    /// without a begin time does, so it stays in step with the others there.
+    func animateFill(from: NavigationPaletteLayer.Fill, duration: TimeInterval,
                      timing: CAMediaTimingFunction = CAMediaTimingFunction(name: .easeInEaseOut),
                      key: String = "phi.fillRamp") {
         guard duration > 0 else { return }
         if !paletteLayer.isHidden {
-            paletteLayer.animate(from: from, duration: duration, startTime: startTime, timing: timing, key: key)
+            paletteLayer.animate(from: from, duration: duration, timing: timing, key: key)
         } else if let layer = colorView.layer {
             let ramp = CABasicAnimation(keyPath: "backgroundColor")
             ramp.fromValue = from.primary
             ramp.toValue = layer.backgroundColor
             ramp.duration = duration
             ramp.timingFunction = timing
-            ramp.beginTime = layer.convertTime(startTime, from: nil)
             layer.add(ramp, forKey: key)
         }
     }

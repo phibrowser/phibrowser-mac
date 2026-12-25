@@ -94,6 +94,35 @@ final class ShortcutDispatchIntegrationTests: XCTestCase {
         }
     }
 
+    func testKioskBookmarksCurrentPageFromMenuAndCommand() throws {
+        let app = try XCTUnwrap(AppController.shared)
+        try withController(kiosk: true) { controller, window in
+            BrowserWindowControllersManager.shared.noteWindowBecameKey(window)
+            let state = controller.browserState
+            for (index, route) in ["menu", "command"].enumerated() {
+                let url = "https://example.test/bookmark-\(route)"
+                let tab = Tab(guid: 1001 + index, url: url, isActive: true, index: 0, title: route)
+                state.tabs = [tab]
+                state.focusingTab = tab
+                if route == "menu" {
+                    let action = #selector(AppController.bookmarkThisTab(_:))
+                    let item = NSMenuItem(title: "Bookmark This Tab", action: action, keyEquivalent: "d")
+                    item.tag = CommandWrapper.IDC_BOOKMARK_THIS_TAB.rawValue
+                    XCTAssertTrue(app.validateUserInterfaceItem(item))
+                    XCTAssertTrue(NSApp.sendAction(action, to: app, from: item))
+                } else {
+                    let command = Int32(CommandWrapper.IDC_BOOKMARK_THIS_TAB.rawValue)
+                    XCTAssertTrue(CommandDispatcher.dispatchCommand(command, window: window))
+                }
+                let deadline = Date().addingTimeInterval(2)
+                while state.bookmarkManager.findBookmark(byURL: url) == nil, Date() < deadline {
+                    RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+                }
+                XCTAssertNotNil(state.bookmarkManager.findBookmark(byURL: url), route)
+            }
+        }
+    }
+
     func testDisabledAndReboundCommandsDoNotConsumeTheirOldKey() throws {
         try withController { _, window in
             configure([.PHI_COPY_URL: .disabled])
@@ -134,10 +163,57 @@ final class ShortcutDispatchIntegrationTests: XCTestCase {
         }
     }
 
+    func testLibraryShortcutTogglesLibraryAndCanBeReboundOrDisabled() throws {
+        let original = ShortcutsKey(characters: "l", modifiers: [.command, .shift])
+        let replacement = ShortcutsKey(characters: "k", modifiers: .control)
+        XCTAssertEqual(Shortcuts.key(for: .PHI_TOGGLE_LIBRARY), original)
+        XCTAssertTrue(Shortcuts.configurableCommands.contains(.PHI_TOGGLE_LIBRARY))
+        try withController { controller, window in
+            let session = try XCTUnwrap(controller as? SpaceSessionWindowController)
+            for (overrides, key) in [([:], original), ([.PHI_TOGGLE_LIBRARY: .custom(replacement)], replacement)]
+                as [([CommandWrapper: ShortcutOverride], ShortcutsKey)] {
+                configure(overrides)
+                XCTAssertTrue(CommandDispatcher.handleKeyEquivalent(try event(key, in: window), window: window))
+                XCTAssertTrue(session.isLibraryVisible)
+                XCTAssertTrue(CommandDispatcher.handleKeyEquivalent(try event(key, in: window), window: window))
+                XCTAssertFalse(session.isLibraryVisible)
+            }
+            XCTAssertFalse(CommandDispatcher.handleKeyEquivalent(try event(original, in: window), window: window))
+            configure([.PHI_TOGGLE_LIBRARY: .disabled])
+            XCTAssertFalse(CommandDispatcher.handleKeyEquivalent(try event(original, in: window), window: window))
+        }
+        configure([:])
+        try withController(kiosk: true) { _, window in
+            XCTAssertFalse(CommandDispatcher.handleKeyEquivalent(try event(original, in: window), window: window))
+        }
+    }
+
+    func testProfileMenuOffersLibraryAfterExtensionsWithItsShortcut() throws {
+        let app = try XCTUnwrap(AppController.shared)
+        let menu = NSMenu()
+        app.populateProfileMenu(menu)
+        let extensions = menu.indexOfItem(withTag: CommandWrapper.IDC_MANAGE_EXTENSIONS.rawValue)
+        let library = try XCTUnwrap(menu.item(withTag: CommandWrapper.PHI_TOGGLE_LIBRARY.rawValue))
+        XCTAssertEqual(menu.index(of: library), extensions + 1)
+        XCTAssertEqual(library.keyEquivalent, "L")
+        XCTAssertEqual(library.keyEquivalentModifierMask, .command)
+        try withController { controller, window in
+            BrowserWindowControllersManager.shared.noteWindowBecameKey(window)
+            XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(library.action), to: library.target, from: library))
+            XCTAssertTrue(try XCTUnwrap(controller as? SpaceSessionWindowController).isLibraryVisible)
+        }
+    }
+
+    func testLibraryShortcutHasNoDefaultConflict() throws {
+        let key = try XCTUnwrap(Shortcuts.key(for: .PHI_TOGGLE_LIBRARY))
+        let inventory = Shortcuts.bindingInventory(additionalBindings: Shortcuts.additionalBindings())
+        XCTAssertEqual(Set(inventory.occupants(of: key).map(\.commandID)), [CommandWrapper.PHI_TOGGLE_LIBRARY.rawValue])
+    }
+
     func testPageCommandsDoNotClaimSettingsOrOtherNonBrowserWindows() throws {
         let window = makeWindow()
         defer { window.close() }
-        XCTAssertNil(SpaceSessionControllersManager.shared.findControllerWith(window: window))
+        XCTAssertNil(BrowserWindowControllersManager.shared.findControllerWith(window: window))
         for command in [CommandWrapper.PHI_COPY_URL, .PHI_SHARE_PAGE, .PHI_TOGGLE_READER, .PHI_SAVE_FOR_LATER,
                         .PHI_CAPTURE_FULL_PAGE, .PHI_CAPTURE_AREA] {
             assignInspectKey(to: command)
@@ -243,26 +319,26 @@ final class ShortcutDispatchIntegrationTests: XCTestCase {
     }
 
     private func withController(kiosk: Bool = false,
-                                _ body: (SpaceSessionController, NSWindow) throws -> Void) throws {
+                                _ body: (BrowserWindowController, NSWindow) throws -> Void) throws {
         let window = makeWindow()
-        let controller: SpaceSessionController
+        let controller: BrowserWindowController
         if kiosk {
             controller = KioskBrowserWindowController(window: window, windowId: 987654322,
                 browserType: .kiosk, profileId: LocalStore.defaultProfileId, account: store.account)
         } else {
             let state = BrowserState(windowId: 987654322, localStore: store,
                                      profileId: LocalStore.defaultProfileId, spaceId: UUID().uuidString)
-            controller = SpaceSessionController(window: window, windowId: state.windowId,
+            controller = SpaceSessionWindowController(window: window, windowId: state.windowId,
                 profileId: state.profileId, spaceId: state.spaceId, account: store.account,
                 browserState: state, dormant: true)
         }
         defer {
             OverlayToastCenter.shared.clearWindow(windowId: controller.windowId)
-            if !kiosk { controller.discardDormant() }
+            (controller as? SpaceSessionWindowController)?.discardDormant()
             window.close()
             withExtendedLifetime(controller) {}
         }
-        XCTAssertTrue(SpaceSessionControllersManager.shared.findControllerWith(window: window) === controller)
+        XCTAssertTrue(BrowserWindowControllersManager.shared.findControllerWith(window: window) === controller)
         try body(controller, window)
     }
 

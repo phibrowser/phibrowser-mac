@@ -137,6 +137,14 @@ extension BrowserState {
         guard answer.ids.count == transferTabs.count else {
             throw CrossWindowPinnedDropError.tabNotFound(tabId)
         }
+        // The dev line carries each tab's custom icon inside its legacy
+        // creation write; the core's creation writes none, so the icons follow
+        // the durable unit (`carryPinIcons`).
+        for (id, icon) in zip(answer.ids, transferTabs.map(\.customIcon)) {
+            if let icon {
+                targetState.pinStore.submit(.setIcon(id: id, at: targetState.pinPlace, icon: icon))
+            }
+        }
 
         applyCrossWindowPinnedIdentifiers(
             Dictionary(uniqueKeysWithValues: zip(transferTabs.map(\.guid), answer.ids)),

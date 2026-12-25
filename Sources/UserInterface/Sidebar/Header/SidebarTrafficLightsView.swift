@@ -7,7 +7,7 @@ import Cocoa
 
 /// The window's close, minimize and zoom buttons in the floating sidebar's
 /// header, while the titlebar's own are hidden for the collapsed column
-/// (`SpaceSessionController.applyTrafficLightVisibility`).
+/// (`SpaceSessionWindowController.applyTrafficLightVisibility`).
 ///
 /// Fresh instances from `NSWindow.standardWindowButton(_:for:)`, the public
 /// way to have the real buttons outside the titlebar: they act on the window

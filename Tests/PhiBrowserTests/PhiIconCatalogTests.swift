@@ -9,7 +9,7 @@ import XCTest
 
 final class PhiIconCatalogTests: XCTestCase {
     func testCatalogUsesUniqueSemanticAssetNames() {
-        XCTAssertEqual(PhiIconCatalog.all.count, 158)
+        XCTAssertEqual(PhiIconCatalog.all.count, 316 + 40)
         XCTAssertEqual(Set(PhiIconCatalog.allIds).count, PhiIconCatalog.all.count)
         XCTAssertEqual(PhiIconCatalog.all.first?.assetName, "phi-icon-mail")
         XCTAssertEqual(PhiIconCatalog.all.last?.assetName, "phi-icon-backtick")
@@ -28,6 +28,17 @@ final class PhiIconCatalogTests: XCTestCase {
         XCTAssertEqual(PhiIconCatalog.icon(named: "1")?.assetName, "phi-icon-number-1")
         XCTAssertEqual(PhiIconCatalog.icon(named: "A")?.assetName, "phi-icon-letter-a")
         XCTAssertEqual(PhiIconCatalog.icon(named: "?")?.assetName, "phi-icon-question-mark")
+    }
+
+    func testOriginalPlayAndCogKeepTheirIdsAlongsidePlainVariants() {
+        XCTAssertEqual(PhiIconCatalog.canonicalId(for: "phi-icon-20"), "phi-icon-play")
+        XCTAssertEqual(PhiIconCatalog.canonicalId(for: "phi-icon-28"), "phi-icon-cog")
+
+        for name in ["play", "play-plain", "cog", "cog-plain", "cog-8-tooth"] {
+            let id = "phi-icon-\(name)"
+            XCTAssertEqual(PhiIconCatalog.icon(named: name)?.assetName, id)
+            XCTAssertEqual(IconPickerSelection.fromStorageValue("phi:\(id)"), .phiIcon(id: id))
+        }
     }
 
     func testLegacyNumberedIdsResolveByArtwork() {

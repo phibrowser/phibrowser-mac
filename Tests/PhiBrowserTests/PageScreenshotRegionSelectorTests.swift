@@ -187,4 +187,121 @@ final class PageScreenshotRegionSelectorTests: XCTestCase {
         XCTAssertEqual(scrollCount, 0)
     }
 
+    private func hitRect(_ point: CGPoint) -> CGRect { CGRect(x: point.x, y: point.y, width: 50, height: 40) }
+    private func padded(_ rect: CGRect, in overlay: NSView) -> CGRect {
+        let side = PageScreenshotRegionSelector.elementPadding
+        let padding = viewport.pageDelta(from: CGSize(width: side, height: side), in: overlay.bounds)
+        return rect.insetBy(dx: -padding.width, dy: -padding.height)
+    }
+
+    func testClickCapturesTheHoveredElementAndLargerMovesStillDrag() async throws {
+        let (window, host, page) = fixture()
+        defer { window.close() }
+        let hovered = expectation(description: "Hovered point tested")
+        hovered.assertForOverFulfill = false
+        let selection = Task {
+            await PageScreenshotRegionSelector.select(over: page, viewport: viewport, scroll: { _ in self.viewport }, hitTest: { point in
+                if point == CGPoint(x: 210, y: 650) { hovered.fulfill() }
+                return self.hitRect(point)
+            }, isValid: { true })
+        }
+        await Task.yield()
+        let overlay = try XCTUnwrap(host.subviews.compactMap { $0 as? PageScreenshotRegionSelector }.first)
+        overlay.mouseMoved(with: try event(.mouseMoved, CGPoint(x: 200, y: 150), in: overlay))
+        await fulfillment(of: [hovered], timeout: 2)
+        overlay.mouseDown(with: try event(.leftMouseDown, CGPoint(x: 202, y: 151), in: overlay))
+        overlay.mouseDragged(with: try event(.leftMouseDragged, CGPoint(x: 203, y: 152), in: overlay))
+        overlay.mouseUp(with: try event(.leftMouseUp, CGPoint(x: 203, y: 152), in: overlay))
+        let result = await selection.value
+        XCTAssertEqual(result?.rect, padded(CGRect(x: 210, y: 650, width: 50, height: 40), in: overlay))
+        XCTAssertNil(overlay.superview)
+
+        let dragged = Task {
+            await PageScreenshotRegionSelector.select(over: page, viewport: viewport, scroll: { _ in self.viewport },
+                                                      hitTest: { self.hitRect($0) }, isValid: { true })
+        }
+        await Task.yield()
+        let dragOverlay = try XCTUnwrap(host.subviews.compactMap { $0 as? PageScreenshotRegionSelector }.first)
+        dragOverlay.mouseDown(with: try event(.leftMouseDown, CGPoint(x: 200, y: 150), in: dragOverlay))
+        dragOverlay.mouseUp(with: try event(.leftMouseUp, CGPoint(x: 210, y: 150 + PageScreenshotRegionSelector.clickTolerance), in: dragOverlay))
+        let dragResult = await dragged.value
+        XCTAssertEqual(dragResult?.rect, CGRect(x: 210, y: 650, width: 10, height: PageScreenshotRegionSelector.clickTolerance))
+    }
+
+    func testClickAwayFromStaleHoverQueriesTheClickPoint() async throws {
+        let (window, host, page) = fixture()
+        defer { window.close() }
+        let hovered = expectation(description: "Hovered point tested")
+        hovered.assertForOverFulfill = false
+        let selection = Task {
+            await PageScreenshotRegionSelector.select(over: page, viewport: viewport, scroll: { _ in self.viewport }, hitTest: { point in
+                if point == CGPoint(x: 210, y: 650) { hovered.fulfill() }
+                return self.hitRect(point)
+            }, isValid: { true })
+        }
+        await Task.yield()
+        let overlay = try XCTUnwrap(host.subviews.compactMap { $0 as? PageScreenshotRegionSelector }.first)
+        overlay.mouseMoved(with: try event(.mouseMoved, CGPoint(x: 200, y: 150), in: overlay))
+        await fulfillment(of: [hovered], timeout: 2)
+        overlay.mouseDown(with: try event(.leftMouseDown, CGPoint(x: 400, y: 300), in: overlay))
+        overlay.mouseUp(with: try event(.leftMouseUp, CGPoint(x: 400, y: 300), in: overlay))
+        let result = await selection.value
+        XCTAssertEqual(result?.rect, padded(CGRect(x: 410, y: 800, width: 50, height: 40), in: overlay))
+    }
+
+    func testClickWithoutElementKeepsSelectingAndDragStillWorks() async throws {
+        let (window, host, page) = fixture()
+        defer { window.close() }
+        let selection = Task {
+            await PageScreenshotRegionSelector.select(over: page, viewport: viewport, scroll: { _ in self.viewport },
+                                                      hitTest: { _ in nil }, isValid: { true })
+        }
+        await Task.yield()
+        let overlay = try XCTUnwrap(host.subviews.compactMap { $0 as? PageScreenshotRegionSelector }.first)
+        overlay.mouseDown(with: try event(.leftMouseDown, CGPoint(x: 30, y: 30), in: overlay))
+        overlay.mouseUp(with: try event(.leftMouseUp, CGPoint(x: 30, y: 30), in: overlay))
+        for _ in 0..<5 { await Task.yield() }
+        XCTAssertNotNil(overlay.superview)
+        overlay.mouseDown(with: try event(.leftMouseDown, CGPoint(x: 60, y: 80), in: overlay))
+        overlay.mouseUp(with: try event(.leftMouseUp, CGPoint(x: 240, y: 240), in: overlay))
+        let result = await selection.value
+        XCTAssertEqual(result?.rect, CGRect(x: 70, y: 580, width: 180, height: 160))
+    }
+
+    func testWheelWhileHoveringWaitsForTheHitTestThenScrollsAndRetests() async throws {
+        let (window, host, page) = fixture()
+        defer { window.close() }
+        var resumeHit: CheckedContinuation<CGRect?, Error>?
+        var scrolls: [CGSize] = []
+        let hitStarted = expectation(description: "Hit test started")
+        let retested = expectation(description: "Hit test after scroll")
+        let selection = Task {
+            await PageScreenshotRegionSelector.select(over: page, viewport: viewport, scroll: { delta in
+                scrolls.append(delta)
+                return PageScreenshotViewport(rect: CGRect(x: 10, y: 600, width: 600, height: 400),
+                                              viewSize: CGSize(width: 600, height: 400), scale: 1)
+            }, hitTest: { point in
+                if point == CGPoint(x: 210, y: 650) {
+                    hitStarted.fulfill()
+                    return try await withCheckedThrowingContinuation { resumeHit = $0 }
+                }
+                if point == CGPoint(x: 210, y: 750) { retested.fulfill() }
+                return nil
+            }, isValid: { true })
+        }
+        await Task.yield()
+        let overlay = try XCTUnwrap(host.subviews.compactMap { $0 as? PageScreenshotRegionSelector }.first)
+        overlay.mouseMoved(with: try event(.mouseMoved, CGPoint(x: 200, y: 150), in: overlay))
+        await fulfillment(of: [hitStarted], timeout: 2)
+        overlay.scrollWheel(with: try wheel(-100))
+        XCTAssertTrue(scrolls.isEmpty)
+        resumeHit?.resume(returning: hitRect(CGPoint(x: 210, y: 650)))
+        await fulfillment(of: [retested], timeout: 2)
+        XCTAssertEqual(scrolls.count, 1)
+        XCTAssertGreaterThan(scrolls.first?.height ?? 0, 0)
+        overlay.cancelOperation(nil)
+        let result = await selection.value
+        XCTAssertNil(result)
+    }
+
 }

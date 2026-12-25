@@ -349,18 +349,24 @@ final class TabGroupCellView: SidebarCellView {
     /// the right edge of an ungrouped tab row.
     static let containerTrailingInset: CGFloat = WebContentConstant.edgesSpacing
     static let containerVerticalInset: CGFloat = 2
-    static let headerHeight: CGFloat = 32
-    /// Collapsed row height matches an ungrouped tab row (`36`). The
+    static var headerHeight: CGFloat {
+        InterfaceTextSize.current.rowHeight(InterfaceTextSize.Base.Height.sidebarTabGroupHeader)
+    }
+    /// Collapsed row height matches an ungrouped tab row. The
     /// container keeps its `containerVerticalInset` on both top and
     /// bottom across collapse states so the rounded card stays anchored
     /// at the same row-relative position during the collapse animation
     /// — the visible card height in collapsed state is therefore
-    /// `collapsedRowHeight - 2 * containerVerticalInset` (32pt), exactly
-    /// the header's natural height.
-    static let collapsedRowHeight: CGFloat = 36
+    /// `collapsedRowHeight - 2 * containerVerticalInset`, exactly the
+    /// header's natural height.
+    static var collapsedRowHeight: CGFloat {
+        InterfaceTextSize.current.rowHeight(InterfaceTextSize.Base.Height.sidebarRow)
+    }
     /// Each member tab rendered by the inner table uses the same row
     /// height as an ungrouped tab in the outer outline.
-    static let memberRowHeight: CGFloat = 36
+    static var memberRowHeight: CGFloat {
+        InterfaceTextSize.current.rowHeight(InterfaceTextSize.Base.Height.sidebarRow)
+    }
     static let innerTableTopInset: CGFloat = 4
     static let innerTableBottomInset: CGFloat = 4
     static let innerTableLeadingInset: CGFloat = 0
@@ -382,6 +388,7 @@ final class TabGroupCellView: SidebarCellView {
     private let viewModel = TabGroupHeaderViewModel()
 
     private var innerTableBottomConstraint: Constraint?
+    private var headerHeightConstraint: Constraint?
     private var innerTableCollapsedHeightConstraint: Constraint?
 
     private var dataSource: GroupTabsDiffableDataSource!
@@ -481,6 +488,11 @@ final class TabGroupCellView: SidebarCellView {
         applyHighlightVisuals()
     }
 
+    override func applyInterfaceTextSize() {
+        headerHeightConstraint?.update(offset: Self.headerHeight)
+        innerTable.rowHeight = Self.memberRowHeight
+    }
+
     // MARK: - Setup
 
     private func setupViews() {
@@ -499,7 +511,7 @@ final class TabGroupCellView: SidebarCellView {
         containerView.addSubview(hostingView)
         hostingView.snp.makeConstraints { make in
             make.top.leading.trailing.equalToSuperview()
-            make.height.equalTo(Self.headerHeight)
+            headerHeightConstraint = make.height.equalTo(Self.headerHeight).constraint
         }
 
         innerTable = GroupTabsTableView()
@@ -602,7 +614,7 @@ final class TabGroupCellView: SidebarCellView {
                     withIdentifier: identifier, owner: self) as? SidebarSplitCellView {
                     cell = existing
                 } else {
-                    cell = SidebarSplitCellView()
+                    cell = SidebarSplitCellView(isInGroup: true)
                     cell.identifier = identifier
                 }
                 cell.browserState = self.configuredBrowserState
@@ -644,7 +656,7 @@ final class TabGroupCellView: SidebarCellView {
 
     override func configureAppearance() {
         guard let groupItem = item as? TabGroupSidebarItem,
-              let state = SpaceSessionControllersManager.shared
+              let state = BrowserWindowControllersManager.shared
                 .controller(for: groupItem.windowId)?.browserState
         else { return }
 
@@ -1019,6 +1031,16 @@ final class TabGroupCellView: SidebarCellView {
         return groupItem
     }
 
+    /// The icon of the member row at `pointInCell`, for a popover opened
+    /// from its context menu to point at.
+    func memberIconAnchorView(at pointInCell: NSPoint) -> NSView? {
+        guard !effectiveIsCollapsed else { return nil }
+        let row = innerTable.row(at: innerTable.convert(pointInCell, from: self))
+        guard row >= 0 else { return nil }
+        let cell = innerTable.view(atColumn: 0, row: row, makeIfNecessary: false)
+        return (cell as? SidebarIconAnchoring)?.iconAnchorView
+    }
+
     func draggingImageForMemberTabId(_ tabId: Int) -> NSImage? {
         guard let row = currentMemberOrder.firstIndex(where: { key in
             if let split = splitsByKey[key] {
@@ -1195,9 +1217,11 @@ extension TabGroupCellView: GroupTabsTableViewDelegate {
             makeIfNecessary: false
         ) as? TabPreviewInteractionCancelling)?.cancelTabPreviewForInteraction()
         let key = currentMemberOrder[row]
-        if clickCount == 2, let tab = tabsByGuid[key],
-           tab.closeOnDoubleClick(modifierFlags: modifierFlags) {
-            return
+        if clickCount == 2, let tab = tabsByGuid[key] {
+            if tab.closeOnDoubleClick(modifierFlags: modifierFlags)
+                || configuredBrowserState?.beginTitleEditingOnDoubleClick(tab, modifierFlags: modifierFlags) == true {
+                return
+            }
         }
         if modifierFlags.isPureOptionClick,
            let tab = tabsByGuid[key],
@@ -1228,6 +1252,7 @@ extension TabGroupCellView: GroupTabsTableViewDelegate {
             if state.multiSelection.isActive {
                 state.clearMultiSelection()
             }
+            state.endTabTitleEditing(except: tabsByGuid[key])
         }
         activateMemberRow(for: key)
     }
@@ -1243,13 +1268,15 @@ extension TabGroupCellView: GroupTabsTableViewDelegate {
         ) as? TabPreviewInteractionCancelling)?.cancelTabPreviewForInteraction()
         let key = currentMemberOrder[row]
         if let split = splitsByKey[key] {
-            // Merged in-group split row renders its panes side-by-side —
-            // route the close to the pane whose segment the click landed
-            // in. Use the cell frame so any leading inset doesn't shift
-            // the segment boundaries off the visible seams.
+            if let state = configuredBrowserState, state.splitGroup(forId: split.groupId)?.showsAsOneTab == true {
+                state.closeSplit(split.groupId)
+                return
+            }
+            // The group's asymmetric insets shift the visible pane boundaries.
             let cellRect = tableView.frameOfCell(atColumn: 0, row: row)
+            let rowRect = SideTabView.rowRect(in: cellRect, isInGroup: true)
             let index = SidebarTabListViewController.splitSegmentIndex(at: location.x,
-                                                                      in: cellRect,
+                                                                      in: rowRect,
                                                                       paneCount: split.paneCount)
             groupCellDelegate?.tabGroupCell(self, tabDidRequestClose: split.panes[index])
             return
@@ -1715,9 +1742,10 @@ extension TabGroupCellView: GroupTabsDragSource {
         row: Int,
         paneCount: Int
     ) -> Int {
-        SplitPaneDropTarget.slot(
+        let cellRect = innerTable.frameOfCell(atColumn: 0, row: row)
+        return SplitPaneDropTarget.slot(
             atX: innerTable.convert(windowPoint, from: nil).x,
-            in: innerTable.rect(ofRow: row),
+            in: SideTabView.rowRect(in: cellRect, isInGroup: true),
             paneCount: paneCount)
     }
 

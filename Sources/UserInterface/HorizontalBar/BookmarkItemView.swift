@@ -14,7 +14,7 @@ class BookmarkItemView: NSView {
 
     let horizontalPadding: CGFloat = 6
     let spacing: CGFloat = 4
-    let faviconSize: CGFloat = 16
+    let faviconSize = InterfaceTextSize.current.faviconSize(InterfaceTextSize.Base.Icon.favicon)
 
     // MARK: - Properties
     let bookmark: Bookmark
@@ -83,7 +83,7 @@ class BookmarkItemView: NSView {
         titleLabel.isEditable = false
         titleLabel.isBordered = false
         titleLabel.drawsBackground = false
-        titleLabel.font = NSFont.systemFont(ofSize: 12)
+        titleLabel.font = InterfaceTextSize.current.font(InterfaceTextSize.Base.Font.subtitle)
         titleLabel.maximumNumberOfLines = 1
         titleLabel.lineBreakMode = .byTruncatingTail
         return titleLabel
@@ -460,7 +460,7 @@ class BookmarkItemView: NSView {
 
     override var intrinsicContentSize: NSSize {
         let titleWidth = titleLabel.intrinsicContentSize.width
-        // Secondary favicon adds 2pt gap + 16pt icon when it's visible.
+        // Secondary favicon adds 2pt gap + its icon when it's visible.
         let secondaryFaviconWidth: CGFloat = isShowingSecondaryFavicon ? (2 + self.faviconSize) : 0
         // Each further pane's favicon adds the same.
         let extraFaviconsWidth = CGFloat(extraFaviconImageViews.filter { !$0.isHidden }.count) * (2 + self.faviconSize)

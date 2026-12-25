@@ -58,8 +58,8 @@ These are settling observations, not attempts to solve the challenge. NEVER
 click a Turnstile checkbox or challenge surface, synthesize pointer/keyboard
 input, or inject `js()` into the iframe.
 
-Then end the round, start the hand-back watcher (see SKILL.md ▸ "Hand-back
-watcher"), and tell the user in chat. When the watcher fires, re-check
+Follow SKILL.md “Control handoff” (Codex keeps the runner and turn alive).
+When control returns, re-check
 `detectChallenge()` and re-observe before continuing — passing the challenge
 reloads onto the real page, so refs from before it are gone. Expect repeats:
 clearance can be per-path, so a later navigation on the same site may

@@ -553,7 +553,6 @@ private final class PinnedEditWebContentWrapperSpy: NSObject, WebContentWrapper 
     @objc dynamic var securityInfo: [String: Any]?
     @objc dynamic var isCurrentlyAudible = false
     @objc dynamic var isAudioMuted = false
-    @objc dynamic var isMediaSessionMuted = false
     @objc dynamic var isCapturingAudio = false
     @objc dynamic var isCapturingVideo = false
     @objc dynamic var isCapturingWindow = false
@@ -567,6 +566,14 @@ private final class PinnedEditWebContentWrapperSpy: NSObject, WebContentWrapper 
     @objc dynamic var isDistillable = false
     @objc dynamic var pageColor: NSColor?
     @objc dynamic var devToolsTargetId: String? = nil
+
+    func checkPageLacksDarkAppearance(completion: @escaping (Bool) -> Void) {
+        completion(false)
+    }
+
+    func checkPageIsDarkened(completion: @escaping (Bool) -> Void) {
+        completion(false)
+    }
 
     func requestAccessibilityTreeSnapshot(
         withMinimumPages minimumPages: Int,
@@ -618,6 +625,8 @@ private final class PinnedEditWebContentWrapperSpy: NSObject, WebContentWrapper 
                   afterTabId anchorTabId: Int64) {}
     func moveSplit(toNewWindow activateNewWindow: Bool) {}
     func moveSplit(toWindow targetWindowId: Int64, at insertIndex: Int) {}
+    func updateTabCustomTitle(_ title: String) {}
+    func updateTabCustomIcon(_ icon: String) {}
     func updateTabCustomValue(_ customValue: String) { customValues.append(customValue) }
     func focus() {}
     func restoreFocus() {}

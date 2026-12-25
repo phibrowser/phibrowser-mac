@@ -139,6 +139,14 @@ final class ExtensionMessageRouter {
             NotificationCardManager.shared.handleAgentRequest(context: context)
         }
 
+        register(type: "notification.working") { context in
+            NotificationCardManager.shared.handleAgentWorkingRequest(context: context)
+        }
+
+        register(type: "notification.revoke") { context in
+            NotificationCardManager.shared.handleAgentRevokeRequest(context: context)
+        }
+
         // Page actions (PageActionRegistry): menu rows a direct channel asks
         // Phi to show while it is open; invocations go back to that channel.
         register(type: "pageActions.register") { context in
@@ -222,6 +230,29 @@ final class ExtensionMessageRouter {
         }
         register(type: "reader.extractResult") { context in
             ReaderExtensionBridge.handleExtractResult(context)
+            return "{}"
+        }
+
+        register(type: "sidecar.getCustomIcon") { context in
+            guard context.senderId == SidecarAIOutputStateStore.extensionId,
+                  context.payload.utf8.count <= 1024,
+                  let request = try? JSONDecoder().decode([String: String].self, from: Data(context.payload.utf8)),
+                  let icon = request["icon"], icon.utf8.count <= 128 else { return "{}" }
+            return MainActor.assumeIsolated {
+                guard let selection = IconPickerSelection.fromStorageValue(icon),
+                      let url = selection.pngDataURL() else { return "{}" }
+                return #"{"dataUrl":"\#(url)"}"#
+            }
+        }
+
+        // The new tab page's search box got Cmd-Z with nothing of its own to undo.
+        register(type: "sidecar.performUndo") { context in
+            guard context.senderId == SidecarAIOutputStateStore.extensionId,
+                  let request = try? JSONDecoder().decode([String: Bool].self, from: Data(context.payload.utf8)),
+                  let redo = request["redo"] else { return "{}" }
+            MainActor.assumeIsolated {
+                _ = SpaceUndoCenter.shared.performInKeyWindow(redo: redo, newTabPageDeferred: true)
+            }
             return "{}"
         }
 
@@ -459,6 +490,12 @@ final class ExtensionMessageRouter {
         registerUserSpaceManaged(type: "agentSpace.profiles.rename") { context in
             AgentSpaceRouter.handleProfilesRename(context: context)
             return nil  // async reply via ExtensionMessaging
+        }
+        registerUserSpaceManaged(type: "agentSpace.profiles.markAgent") { context in
+            return AgentSpaceRouter.handleProfilesMark(context: context, agentOnly: true)
+        }
+        registerUserSpaceManaged(type: "agentSpace.profiles.markUser") { context in
+            return AgentSpaceRouter.handleProfilesMark(context: context, agentOnly: false)
         }
         registerUserSpaceManaged(type: "agentSpace.profiles.delete") { context in
             AgentSpaceRouter.handleProfilesDelete(context: context)

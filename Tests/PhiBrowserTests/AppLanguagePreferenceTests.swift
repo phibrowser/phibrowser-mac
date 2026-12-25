@@ -85,18 +85,18 @@ final class AppLanguagePreferenceTests: XCTestCase {
         }
     }
 
-    func testLanguagePickerUsesFixedAlphabeticalOrder() {
+    func testLanguagePickerUsesFixedDisplayOrder() {
         XCTAssertEqual(
             SupportedAppLanguage.pickerOrder,
             [
                 .simplifiedChinese,
                 .traditionalChinese,
-                .dutch,
+                .japanese,
+                .korean,
                 .english,
                 .french,
                 .german,
-                .japanese,
-                .korean,
+                .dutch,
                 .spanish,
             ]
         )

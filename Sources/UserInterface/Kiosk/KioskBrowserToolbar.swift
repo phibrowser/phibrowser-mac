@@ -100,6 +100,7 @@ final class KioskBrowserToolbar: NSVisualEffectView {
     private var addressBarLeadingConstraint: Constraint?
     private var isAddressBarHovered = false
     private var canGoBack = false
+    private var isScrollDirectionDecided = false
     private weak var spaceMenuAnchor: KioskSpaceMenuAnchorView?
 
     private var onProfileSelection: ((String) -> Void)?
@@ -170,6 +171,74 @@ final class KioskBrowserToolbar: NSVisualEffectView {
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         updateAddressBarAppearance()
+    }
+
+    override func scrollWheel(with event: NSEvent) {
+        guard !browserState.isWebAuthenticationSession,
+              NSEvent.isSwipeTrackingFromScrollEventsEnabled else {
+            super.scrollWheel(with: event)
+            return
+        }
+        if event.phase == .began {
+            isScrollDirectionDecided = false
+        }
+        // The first event of a gesture may carry no delta, so the direction is
+        // decided by the first one that does.
+        guard event.phase == .began || event.phase == .changed,
+              !isScrollDirectionDecided,
+              event.scrollingDeltaX != 0 || event.scrollingDeltaY != 0 else {
+            super.scrollWheel(with: event)
+            return
+        }
+        isScrollDirectionDecided = true
+        guard abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY) else {
+            super.scrollWheel(with: event)
+            return
+        }
+        trackNavigationSwipe(with: event)
+    }
+
+    /// Swiping back on the first page closes the Kiosk.
+    private func trackNavigationSwipe(with event: NSEvent) {
+        let canGoForward = browserState.focusingTab?.canGoForward == true
+        event.trackSwipeEvent(
+            options: .lockDirection,
+            dampenAmountThresholdMin: canGoForward ? -1 : 0,
+            max: 1
+        ) { [weak self] gestureAmount, phase, _, _ in
+            guard phase == .ended, gestureAmount != 0, let self else { return }
+            navigateForSwipe(isBack: gestureAmount > 0)
+        }
+    }
+
+    /// `PhiApplication.sendEvent` turns swipe events (three-finger page swipes)
+    /// into page Back/Forward before any window sees them. Over a Kiosk
+    /// toolbar they come here instead. Returns false when the pointer isn't
+    /// over one.
+    @objc static func routeSwipe(_ event: NSEvent) -> Bool {
+        guard event.type == .swipe, event.deltaX != 0,
+              let hit = event.window?.contentView?.superview?.hitTest(event.locationInWindow),
+              let toolbar = sequence(first: hit as NSResponder, next: { $0.nextResponder })
+                .lazy.compactMap({ $0 as? KioskBrowserToolbar }).first,
+              !toolbar.browserState.isWebAuthenticationSession else {
+            return false
+        }
+        toolbar.navigateForSwipe(isBack: event.deltaX > 0)
+        return true
+    }
+
+    private func navigateForSwipe(isBack: Bool) {
+        let tab = browserState.focusingTab
+        if isBack {
+            if tab?.canGoBack == true {
+                tab?.goBack()
+            } else {
+                AppLogInfo("[Kiosk] Close window on back swipe from the first page")
+                window?.performClose(nil)
+            }
+        } else if tab?.canGoForward == true {
+            tab?.goForward()
+        }
     }
 
     func configureActions(

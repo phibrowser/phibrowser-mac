@@ -13,7 +13,7 @@ final class ShortcutTabSwitchIntegrationTests: XCTestCase {
     private var directory: URL!
     private var accountDirectory: URL!
     private var store: LocalStore!
-    private var controller: SpaceSessionController!
+    private var controller: SpaceSessionWindowController!
     private var window: NSWindow!
     private var wrappers: [PageColorTestWebContentWrapper] = []
     private var manager: TabSwitchManager { controller.browserState.tabSwitchManager }
@@ -32,7 +32,7 @@ final class ShortcutTabSwitchIntegrationTests: XCTestCase {
         window = makeWindow()
         let state = BrowserState(windowId: 987654323, localStore: store,
                                  profileId: LocalStore.defaultProfileId, spaceId: UUID().uuidString)
-        controller = SpaceSessionController(window: window, windowId: state.windowId,
+        controller = SpaceSessionWindowController(window: window, windowId: state.windowId,
             profileId: state.profileId, spaceId: state.spaceId, account: account,
             browserState: state, dormant: true)
         wrappers = (1...3).map { PageColorTestWebContentWrapper(urlString: "https://example.test/tab-\($0)") }

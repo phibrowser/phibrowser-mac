@@ -286,6 +286,8 @@ class BrowserState {
     /// four panes that is reopening. Drained one pane at a time as Chromium
     /// reports the split created or grown.
     var pendingSplitAdditionalPaneURLsById: [String: [String]] = [:]
+    /// splitId → icons of those panes, in the same order; nil shows the favicon.
+    var pendingSplitAdditionalPaneIconsById: [String: [String?]] = [:]
 
     /// splitId → the bookmarks bound to a split, its panes and the tab
     /// taking one pane's place, noted just before the pane is replaced. See
@@ -413,14 +415,14 @@ class BrowserState {
     /// Read-only views of the owning window's split, never per-Space state.
     var sidebarCollapsed: Bool {
         MainActor.assumeIsolated {
-            isKioskWindow || (windowController?.mainSplitViewController.isSidebarCollapsed
+            isKioskWindow || (sessionWindowController?.mainSplitViewController.isSidebarCollapsed
                 ?? layoutMode.isTraditional)
         }
     }
 
     var sidebarWidth: CGFloat {
         MainActor.assumeIsolated {
-            isKioskWindow ? 0 : (windowController?.mainSplitViewController.sidebarWidth ?? 0)
+            isKioskWindow ? 0 : (sessionWindowController?.mainSplitViewController.sidebarWidth ?? 0)
         }
     }
 
@@ -429,7 +431,7 @@ class BrowserState {
             .map { [weak self] _ -> AnyPublisher<Bool, Never> in
                 MainActor.assumeIsolated {
                     guard let self else { return Just(false).eraseToAnyPublisher() }
-                    guard !self.isKioskWindow, let controller = self.windowController else {
+                    guard !self.isKioskWindow, let controller = self.sessionWindowController else {
                         return Just(self.sidebarCollapsed).eraseToAnyPublisher()
                     }
                     return controller.mainSplitViewController.sidebarCollapsedPublisher
@@ -447,7 +449,7 @@ class BrowserState {
     /// frame.
     var sidebarTakesPageSpace: Bool {
         MainActor.assumeIsolated {
-            !isKioskWindow && (windowController?.mainSplitViewController.sidebarTakesPageSpace
+            !isKioskWindow && (sessionWindowController?.mainSplitViewController.sidebarTakesPageSpace
                 ?? !layoutMode.isTraditional)
         }
     }
@@ -457,7 +459,7 @@ class BrowserState {
             .map { [weak self] _ -> AnyPublisher<Bool, Never> in
                 MainActor.assumeIsolated {
                     guard let self else { return Just(true).eraseToAnyPublisher() }
-                    guard !self.isKioskWindow, let controller = self.windowController else {
+                    guard !self.isKioskWindow, let controller = self.sessionWindowController else {
                         return Just(self.sidebarTakesPageSpace).eraseToAnyPublisher()
                     }
                     return controller.mainSplitViewController.sidebarTakesPageSpacePublisher
@@ -472,7 +474,7 @@ class BrowserState {
         windowControllerChanges.prepend(())
             .map { [weak self] _ -> AnyPublisher<CGFloat, Never> in
                 MainActor.assumeIsolated {
-                    guard let self, !self.isKioskWindow, let controller = self.windowController else {
+                    guard let self, !self.isKioskWindow, let controller = self.sessionWindowController else {
                         return Just(CGFloat.zero).eraseToAnyPublisher()
                     }
                     return controller.mainSplitViewController.sidebarWidthPublisher
@@ -536,6 +538,9 @@ class BrowserState {
     @Published var splits: [SplitGroup] = [] {
         didSet { syncSplitBookmarkPaneMarks() }
     }
+
+    /// The split whose name field is open in the sidebar.
+    @Published var editingSplitTitleId: String?
 
     /// Pinned-tab DB guids that the user just asked to reopen as a split via
     /// `openPinnedSplit`. Auto-recreation only fires for guids in this set so
@@ -865,7 +870,7 @@ class BrowserState {
     // Rebind read-only window publishers when a controller is attached. The
     // subject carries no sidebar value and does not retain the controller.
     private let windowControllerChanges = PassthroughSubject<Void, Never>()
-    weak var windowController: SpaceSessionController? {
+    weak var windowController: BrowserWindowController? {
         willSet {
             guard windowController !== newValue else { return }
             MainActor.assumeIsolated {
@@ -875,6 +880,12 @@ class BrowserState {
         didSet { windowControllerChanges.send(()) }
     }
     
+    /// The window controller when it is a Space's, which has the page tree,
+    /// the sidebar and the overlays.
+    var sessionWindowController: SpaceSessionWindowController? {
+        windowController as? SpaceSessionWindowController
+    }
+
     @MainActor
     init(windowId: Int,
          localStore: LocalStore,
@@ -976,7 +987,7 @@ class BrowserState {
     }
     
     private func syncPinnedTabMetadata(_ existing: Tab, from localTab: Tab) {
-        existing.pinnedIcon = localTab.pinnedIcon
+        existing.customIcon = localTab.customIcon
         existing.pinnedLineageId = localTab.pinnedLineageId
         existing.pinnedCreatedDate = localTab.pinnedCreatedDate
         let persistedURL = localTab.pinnedUrl ?? localTab.url
@@ -1556,7 +1567,7 @@ class BrowserState {
     func toggleSidebar(_ collapse: Bool? = nil) {
         MainActor.assumeIsolated {
             guard !isKioskWindow, !layoutMode.isTraditional else { return }
-            windowController?.mainSplitViewController.setSidebarCollapsed(
+            sessionWindowController?.mainSplitViewController.setSidebarCollapsed(
                 collapse ?? !sidebarCollapsed, animated: true)
         }
     }
@@ -3610,7 +3621,7 @@ class BrowserState {
         // sign-in returns. Only a state that still backs a registered window
         // may create; Chromium no longer has the closed one.
         guard aiChatTabCreationGateOverrideForTesting
-                ?? (SpaceSessionControllersManager.shared.getBrowserState(for: windowId) === self) else {
+                ?? (BrowserWindowControllersManager.shared.getBrowserState(for: windowId) === self) else {
             AppLogInfo("🤖 [AIChat] skipped AI tab for a window this state no longer backs windowId=\(windowId) identifier=\(identifier)")
             return
         }
@@ -4621,7 +4632,7 @@ class BrowserState {
     func closePeek(forOpener openerTabId: Int,
                    reason: PeekViewAnalytics.EndReason = .closed) {
         guard let tab = peekState.peek(forOpener: openerTabId) else { return }
-        windowController?.peekPanelControllerIfLoaded?.prepareToClose(tabId: tab.guid)
+        sessionWindowController?.peekPanelControllerIfLoaded?.prepareToClose(tabId: tab.guid)
         MainActor.assumeIsolated {
             PeekViewAnalytics.ended(peekTabId: tab.guid, reason: reason)
         }
@@ -4672,7 +4683,7 @@ class BrowserState {
     func expandPeekIntoTab(peekTabId: Int) {
         guard let openerTabId = peekState.openerTabId(forPeekTabId: peekTabId),
               let tab = peekState.peek(forOpener: openerTabId) else { return }
-        windowController?.peekPanelControllerIfLoaded?.prepareToExpand(tabId: tab.guid)
+        sessionWindowController?.peekPanelControllerIfLoaded?.prepareToExpand(tabId: tab.guid)
         MainActor.assumeIsolated {
             PeekViewAnalytics.ended(peekTabId: tab.guid, reason: .openedAsTab)
         }
@@ -5018,7 +5029,7 @@ class BrowserState {
                          forOrigin originTabId: Int) -> UUID? {
         let id = UUID()
         if peekState.peekTab(withId: originTabId) != nil,
-           windowController?.peekPanelControllerIfLoaded?.showToast(
+           sessionWindowController?.peekPanelControllerIfLoaded?.showToast(
                id: id, message: title, shareURLs: [], duration: duration,
                tabId: originTabId) == true {
             return id
@@ -5032,7 +5043,7 @@ class BrowserState {
     private func dismissReaderOverlayPreparingToast(forOrigin originTabId: Int) {
         guard let toastId = pendingReaderOverlayToasts.removeValue(forKey: originTabId) else { return }
         OverlayToastCenter.shared.dismiss(id: toastId)
-        windowController?.peekPanelControllerIfLoaded?.dismissToast(id: toastId)
+        sessionWindowController?.peekPanelControllerIfLoaded?.dismissToast(id: toastId)
     }
 
     /// Whether a reader-open for `originTabId` is still in flight — lets the
@@ -5889,16 +5900,22 @@ class BrowserState {
         // order-maintenance mode.
         for action in snapshot.splitActions {
             switch action {
-            case let .created(splitId, tabIds, layout, fractions):
+            case let .created(splitId, tabIds, layout, fractions, title, icon):
                 // Before the split lands, so it hides its panes behind the
                 // bookmark in this same transaction.
                 if isRestore { bindRestoredSplitToItsBookmark(splitId: splitId) }
                 handleSplitCreated(splitId: splitId,
                                    tabIds: tabIds,
                                    layout: layout,
-                                   fractions: fractions)
-            case let .visualsChanged(splitId, layout, fractions):
-                handleSplitVisualsChanged(splitId: splitId, layout: layout, fractions: fractions)
+                                   fractions: fractions,
+                                   title: title,
+                                   icon: icon)
+            case let .visualsChanged(splitId, layout, fractions, title, icon):
+                handleSplitVisualsChanged(splitId: splitId,
+                                          layout: layout,
+                                          fractions: fractions,
+                                          title: title,
+                                          icon: icon)
             case let .contentsChanged(splitId, tabIds):
                 handleSplitContentsChanged(splitId: splitId, tabIds: tabIds)
             case .removed(let splitId):
@@ -6694,7 +6711,7 @@ class BrowserState {
             guard !AgentSpaceManager.shared.isAgentOwned(spaceId) else { return }
             let closingIds = Set(tabsToClose.map(\.guid))
             if tabs.allSatisfy({ closingIds.contains($0.guid) }),
-               let controller = SpaceSessionControllersManager.shared.controller(for: windowId) {
+               let controller = BrowserWindowControllersManager.shared.controller(for: windowId) {
                 if isIncognitoSpace {
                     SpaceManager.shared.requestCloseIncognitoSpace(spaceId: controller.spaceId)
                     return
@@ -6732,6 +6749,16 @@ class BrowserState {
         }
         return bridge.restoreTabs(withWindowId: Int64(windowId), order: order, groups: groups, splits: splits)
             .mapValues(\.intValue)
+    }
+
+    /// The closed tabs among `tabIds` that Reopen Closed Tab or History opened
+    /// again in any window of this profile, with the id each has now. An id
+    /// that is itself open maps to itself.
+    func reopenedTabs(closedTabIds tabIds: [Int]) -> [Int: Int] {
+        guard let bridge = ChromiumLauncher.sharedInstance().bridge,
+              bridge.responds(to: #selector(PhiChromiumBridgeProtocol.reopenedTabs(withWindowId:closedTabIds:))) else { return [:] }
+        let open = bridge.reopenedTabs(withWindowId: Int64(windowId), closedTabIds: tabIds.map { NSNumber(value: $0) })
+        return Dictionary(uniqueKeysWithValues: open.map { ($0.key.intValue, $0.value.intValue) })
     }
 
     /// Opens `pages` as one Chromium batch where the new-tab preference places
@@ -6799,10 +6826,12 @@ class BrowserState {
                     return
                 }
 
+                let record = pinnedTabs.first { $0.guidInLocalDB == opennedTab.guidInLocalDB }
                 MainActor.assumeIsolated {
-                    recordUnpin(of: opennedTab,
-                                record: pinnedTabs.first { $0.guidInLocalDB == opennedTab.guidInLocalDB },
-                                normalIndex: normalTabOrder.count)
+                    recordUnpin(of: opennedTab, record: record, normalIndex: normalTabOrder.count)
+                }
+                if let record {
+                    opennedTab.adoptNameAndIcon(ofPinnedRecord: record)
                 }
                 // One row: the pane alone, the rest of a split stays split
                 // (this path has no split; the split path returned above).
@@ -6950,7 +6979,7 @@ class BrowserState {
     }
 
     /// Tab-opening bridge calls wait for a dormant session's Browser (see
-    /// `SpaceSessionController.performWithBrowser`).
+    /// `BrowserWindowController.performWithBrowser`).
     private func performWithBrowser(_ call: @escaping () -> Void) {
         if let windowController {
             windowController.performWithBrowser(call)
@@ -7424,13 +7453,6 @@ class BrowserState {
     /// (skipped per plan v1; tear-off to a brand-new window has its
     /// own Task 5 path).
     func moveGroupSliceToWindow(memberIds: [Int], targetState: BrowserState, atIndex: Int) {
-        guard !memberIds.isEmpty,
-              let firstIdx = normalTabOrder.firstIndex(of: memberIds[0]) else {
-            AppLogWarn("[TabGroupDrag] moveGroupSliceToWindow empty/unknown members=\(memberIds)")
-            return
-        }
-        let n = memberIds.count
-        let sourceRange = firstIdx..<(firstIdx + n)
         let clampedAtIndex = min(max(0, atIndex), targetState.normalTabs.count)
         if clampedAtIndex != atIndex {
             AppLogWarn(
@@ -7438,59 +7460,10 @@ class BrowserState {
                 "\(clampedAtIndex) targetCount=\(targetState.normalTabs.count)"
             )
         }
-
-        // Contiguity check — slice invariant. Bails in release if
-        // members are not contiguous in source (defensive; controller
-        // already snapshots `sourceRange` at drag start).
-        for offset in 0..<n {
-            let expectedIdx = firstIdx + offset
-            guard expectedIdx < normalTabOrder.count,
-                  normalTabOrder[expectedIdx] == memberIds[offset] else {
-                assertionFailure(
-                    "[TabGroupDrag] moveGroupSliceToWindow non-contiguous members=\(memberIds) firstIdx=\(firstIdx)"
-                )
-                AppLogWarn("[TabGroupDrag] moveGroupSliceToWindow non-contiguous bail members=\(memberIds)")
-                return
-            }
-        }
-
-        guard let firstMember = tabs.first(where: { $0.guid == memberIds[0] }),
-              let token = firstMember.groupToken else {
-            AppLogWarn(
-                "[TabGroupDrag] moveGroupSliceToWindow: first member has no groupToken " +
-                "id=\(memberIds[0])"
-            )
+        guard let token = prepareGroupSliceForWindowMove(memberIds: memberIds,
+                                                         logContext: "moveGroupSliceToWindow") else {
             return
         }
-
-        // Source-side opener-graph cleanup. Same shape as
-        // `moveNormalTabSlice`: capture cross-slice external children
-        // BEFORE mutation, run `fixOpenersAfterMovingSlice` to re-parent
-        // them to a non-slice ancestor, then mark them in
-        // `locallyFixedOpenerTabIds` so a subsequent Chromium snapshot
-        // doesn't revert the local fix. The members themselves will
-        // be removed from `tabs` / `normalTabOrder` by the kRemoved
-        // observer once Chromium fires the cross-window detach event.
-        let memberSet = Set(memberIds)
-        var externalChildren: Set<Int> = []
-        for m in memberIds {
-            for c in nativeRelationGraph.directChildren(of: m)
-            where !memberSet.contains(c) {
-                externalChildren.insert(c)
-            }
-        }
-        nativeRelationGraph.fixOpenersAfterMovingSlice(memberSet)
-        for childId in externalChildren {
-            nativeRelationGraph.locallyFixedOpenerTabIds.insert(childId)
-        }
-
-        // Park source-side favicon bytes in the shared cross-window
-        // stash so target's `handleNewTabFromChromium` can seed the
-        // freshly-constructed Tab's `cachedFaviconData` before its
-        // first chip-mosaic layout. See `crossWindowFaviconStash`
-        // for the rationale; this call site handles the cross-window-
-        // into-existing-window variant.
-        Self.stashCrossWindowFavicons(forMemberIds: memberIds, in: tabs)
 
         // Schedule target-side insertion. The batched kInserted event
         // observed by `targetState`'s observer matches against this
@@ -7571,50 +7544,9 @@ class BrowserState {
     /// always main-actor anyway.
     @MainActor
     func moveGroupSliceToNewWindow(memberIds: [Int], dropScreenLocation: CGPoint) {
-        guard !memberIds.isEmpty,
-              let firstIdx = normalTabOrder.firstIndex(of: memberIds[0]) else {
-            AppLogWarn("[TabGroupDrag] moveGroupSliceToNewWindow empty/unknown members=\(memberIds)")
+        guard let token = prepareGroupSliceForWindowMove(memberIds: memberIds,
+                                                         logContext: "moveGroupSliceToNewWindow") else {
             return
-        }
-        let n = memberIds.count
-
-        // Contiguity check (defensive — controller has already
-        // snapshotted sourceRange at drag start, but bail if state has
-        // drifted).
-        for offset in 0..<n {
-            let expectedIdx = firstIdx + offset
-            guard expectedIdx < normalTabOrder.count,
-                  normalTabOrder[expectedIdx] == memberIds[offset] else {
-                assertionFailure(
-                    "[TabGroupDrag] moveGroupSliceToNewWindow non-contiguous members=\(memberIds) firstIdx=\(firstIdx)"
-                )
-                AppLogWarn("[TabGroupDrag] moveGroupSliceToNewWindow non-contiguous bail members=\(memberIds)")
-                return
-            }
-        }
-
-        guard let firstMember = tabs.first(where: { $0.guid == memberIds[0] }),
-              let token = firstMember.groupToken else {
-            AppLogWarn(
-                "[TabGroupDrag] moveGroupSliceToNewWindow: first member has no " +
-                "groupToken id=\(memberIds[0])"
-            )
-            return
-        }
-
-        // Source-side opener-graph cleanup (same shape as
-        // `moveGroupSliceToWindow`).
-        let memberSet = Set(memberIds)
-        var externalChildren: Set<Int> = []
-        for m in memberIds {
-            for c in nativeRelationGraph.directChildren(of: m)
-            where !memberSet.contains(c) {
-                externalChildren.insert(c)
-            }
-        }
-        nativeRelationGraph.fixOpenersAfterMovingSlice(memberSet)
-        for childId in externalChildren {
-            nativeRelationGraph.locallyFixedOpenerTabIds.insert(childId)
         }
 
         // Record placement so the upcoming `.mainBrowserWindowCreated`
@@ -7630,15 +7562,6 @@ class BrowserState {
             sourceWindow: sourceWindow
         )
 
-        // Park source-side favicon bytes in the shared cross-window
-        // stash so the new window's `handleNewTabFromChromium` can
-        // seed each freshly-constructed Tab's `cachedFaviconData`
-        // before its first chip-mosaic layout. The new BrowserState
-        // doesn't exist yet at this call site, so the per-pending-
-        // insertion dict used by `moveGroupSliceToWindow` isn't an
-        // option here; the global guid-keyed stash works for both.
-        Self.stashCrossWindowFavicons(forMemberIds: memberIds, in: tabs)
-
         // Fire Chromium-side atomic "create new Browser + detach group +
         // insert at index 0 + show window". The new Browser inherits
         // this profile; window placement is applied by the session
@@ -7652,6 +7575,132 @@ class BrowserState {
             withWindowId: windowId.int64Value,
             tokenHex: token
         )
+    }
+
+    /// Moves the group `token` whole into `targetState`'s window, another
+    /// Space of this profile, at its new-tab position. Chromium keeps the
+    /// group's token, member order and active member.
+    @discardableResult
+    func moveGroup(_ token: String, toSpaceWindow targetState: BrowserState) -> Bool {
+        let memberIds = normalTabs.filter { $0.groupToken == token }.map(\.guid)
+        guard let bridge = ChromiumLauncher.sharedInstance().bridge,
+              prepareGroupSliceForWindowMove(memberIds: memberIds, logContext: "moveGroupToSpace") != nil else {
+            return false
+        }
+        let slot = targetState.newTabPositionSlot
+        targetState.scheduleGroupInsertion(memberGuids: memberIds, atIndex: slot.normalIndex)
+        AppLogDebug(
+            "[TabGroupSpaceMove] bridge.moveGroup src=\(windowId) dst=\(targetState.windowId) " +
+            "token=\(token) toIndex=\(slot.stripIndex)"
+        )
+        bridge.moveGroup(withWindowId: windowId.int64Value,
+                         tokenHex: token,
+                         toWindowId: targetState.windowId.int64Value,
+                         to: slot.stripIndex)
+        return true
+    }
+
+    /// Opens copies of another profile's `tabs` in this window at the new-tab
+    /// position, with their `splits` and, when given, as a new `group` with
+    /// the same title and color. The pages load in the background;
+    /// `activeTabId`'s copy is selected. Space Undo follows the originals'
+    /// ids and group token to the copies. Returns false when nothing opened.
+    @MainActor
+    func openCopies(of tabs: [Tab], group: WebContentGroupInfo? = nil, splits: [SplitGroup] = [],
+                    activeTabId: Int?) -> Bool {
+        var order: [[AnyHashable: Any]] = tabs.map { tab in
+            var entry: [AnyHashable: Any] = ["key": String(tab.guid), "url": tab.url ?? "", "title": tab.title]
+            if let customTitle = tab.storedTitle, !customTitle.isEmpty {
+                entry["customTitle"] = customTitle
+            }
+            if let customIcon = tab.customIcon {
+                entry["customIcon"] = customIcon
+            }
+            return entry
+        }
+        if opensNewTabsAtTop, let firstTab = normalTabs.first {
+            order.append(["tabId": firstTab.guid])
+        }
+        let groups: [[AnyHashable: Any]] = group.map { group in
+            [["keys": tabs.map { String($0.guid) },
+              "title": group.title,
+              "color": group.color.rawValue,
+              "collapsed": group.isCollapsed]]
+        } ?? []
+        let splitEntries: [[AnyHashable: Any]] = splits.map { split in
+            ["keys": split.tabIds.map { String($0) },
+             "layout": split.layout.rawValue, "fractions": split.fractions,
+             "title": split.title ?? "", "icon": split.icon ?? ""]
+        }
+        let restored = restoreTabs(order: order, groups: groups, splits: splitEntries, loadInBackground: true)
+        guard !restored.isEmpty else {
+            AppLogWarn("[SpaceMove] openCopies: Chromium restored nothing windowId=\(windowId)")
+            return false
+        }
+        for (key, tabId) in restored {
+            SpaceUndoCenter.shared.ids.alias(key, to: String(tabId))
+        }
+        // The inserted-tabs snapshot is already queued; the copies exist once it lands.
+        EventBus.shared.enqueue { [weak self] in
+            guard let self else { return }
+            if let group, let copyToken = restored.values.lazy
+                .compactMap({ id in self.tabs.first { $0.guid == id }?.groupToken }).first {
+                SpaceUndoCenter.shared.ids.alias(group.token, to: copyToken)
+            }
+            if let activeTabId, let tabId = restored[String(activeTabId)] {
+                self.tabs.first { $0.guid == tabId }?.makeSelfActive()
+            }
+        }
+        return true
+    }
+
+    /// Source-side bookkeeping before a group slice leaves this window:
+    /// checks the members are contiguous, re-parents openers that point into
+    /// the slice and stashes the members' favicons for the target. Chromium's
+    /// removal events then take the members out of `tabs` / `normalTabOrder`.
+    /// Returns the group token, or nil when the slice cannot move.
+    private func prepareGroupSliceForWindowMove(memberIds: [Int], logContext: String) -> String? {
+        guard !memberIds.isEmpty,
+              let firstIdx = normalTabOrder.firstIndex(of: memberIds[0]) else {
+            AppLogWarn("[TabGroupDrag] \(logContext) empty/unknown members=\(memberIds)")
+            return nil
+        }
+        for offset in memberIds.indices {
+            let expectedIdx = firstIdx + offset
+            guard expectedIdx < normalTabOrder.count,
+                  normalTabOrder[expectedIdx] == memberIds[offset] else {
+                assertionFailure(
+                    "[TabGroupDrag] \(logContext) non-contiguous members=\(memberIds) firstIdx=\(firstIdx)"
+                )
+                AppLogWarn("[TabGroupDrag] \(logContext) non-contiguous bail members=\(memberIds)")
+                return nil
+            }
+        }
+        guard let firstMember = tabs.first(where: { $0.guid == memberIds[0] }),
+              let token = firstMember.groupToken else {
+            AppLogWarn("[TabGroupDrag] \(logContext): first member has no groupToken id=\(memberIds[0])")
+            return nil
+        }
+
+        // Capture cross-slice children before the fix-up, and mark them so
+        // a later Chromium snapshot does not revert it.
+        let memberSet = Set(memberIds)
+        var externalChildren: Set<Int> = []
+        for memberId in memberIds {
+            for childId in nativeRelationGraph.directChildren(of: memberId)
+            where !memberSet.contains(childId) {
+                externalChildren.insert(childId)
+            }
+        }
+        nativeRelationGraph.fixOpenersAfterMovingSlice(memberSet)
+        for childId in externalChildren {
+            nativeRelationGraph.locallyFixedOpenerTabIds.insert(childId)
+        }
+
+        // The target's `handleNewTabFromChromium` seeds each arriving Tab's
+        // `cachedFaviconData` from this stash before its first layout.
+        Self.stashCrossWindowFavicons(forMemberIds: memberIds, in: tabs)
+        return token
     }
 
     /// Tear off an ordered batch of normal tabs into a brand-new Browser
@@ -8831,6 +8880,7 @@ class BrowserState {
         let content = PinContent(url: record?.url ?? tab.url ?? "", title: record?.title ?? tab.title)
         let ticket = pinStore.submit(.create(PinUnitContent([content]), at: pinPlace, position: .after(afterGuid)))
         guard let newGuid = ticket.ids.first else { return nil }
+        carryPinIcons([tab.customIcon], to: ticket)
         MainActor.assumeIsolated { recordPin(of: tab, as: newGuid, after: afterGuid) }
         bindNewPinIdentifier(newGuid, to: tab)
         return newGuid
@@ -8943,9 +8993,7 @@ class BrowserState {
             MainActor.assumeIsolated { recordUnpin(of: normalTab, record: pinnedTab, normalIndex: normalIndex) }
             setBinding(nil, for: normalTab)
             normalTab.isPinned = false
-            if let storedTitle = pinnedTab.storedTitle {
-                normalTab.applyStoredTitle(storedTitle)
-            }
+            normalTab.adoptNameAndIcon(ofPinnedRecord: pinnedTab)
 
             insertIntoNormalTabOrder(tabGuid: normalTab.guid,
                                      at: normalIndex,
@@ -8995,9 +9043,7 @@ class BrowserState {
         for pane in ordered {
             setBinding(nil, for: pane.live)
             pane.live.isPinned = false
-            if let storedTitle = pane.pinned.storedTitle {
-                pane.live.applyStoredTitle(storedTitle)
-            }
+            pane.live.adoptNameAndIcon(ofPinnedRecord: pane.pinned)
         }
 
         // Clear the pinned flag on the live split so its toolbar/sidebar
@@ -9427,9 +9473,7 @@ class BrowserState {
             for (livePane, record) in zip(live, records) {
                 setBinding(nil, for: livePane)
                 livePane.isPinned = false
-                if let storedTitle = record.storedTitle {
-                    livePane.applyStoredTitle(storedTitle)
-                }
+                livePane.adoptSavedTitle(record.customTitle)
             }
             // Resolve a SplitGroup to bind under the new bookmark. The live
             // SplitGroup is the common case; if none exists (the pinned
@@ -9500,6 +9544,8 @@ class BrowserState {
             at: pinPlace, position: .after(afterGuid)))
         guard let newPinnedGuid = ticket.ids.first else { return nil }
         let liveTab = realBookmark.isOpened ? tabs.first(where: { $0.guidInLocalDB == bookmark.guid }) : nil
+        // Bookmarks keep no icon of their own; the pin takes the one its open tab shows.
+        carryPinIcons([liveTab?.customIcon], to: ticket)
         undoGesture(TabMoveActionName.moveToPinnedTabs) {
             MainActor.assumeIsolated {
                 recordPinnedAddition(guid: newPinnedGuid, after: afterGuid)
@@ -9560,7 +9606,7 @@ class BrowserState {
             }
             // Reuse the open Chromium tab and detach it from bookmark storage.
             setBinding(nil, for: chromiumTab)
-            chromiumTab.applyStoredTitle(bookmark.title)
+            chromiumTab.adoptSavedTitle(bookmark.title)
 
             // Insert the existing tab into the desired normal-tab position.
             insertIntoNormalTabOrder(tabGuid: chromiumTab.guid,
@@ -9776,7 +9822,8 @@ class BrowserState {
             openURLsAsSplit(urls,
                             groupToken: tokenHex,
                             insertionIndex: normalTabsIndex,
-                            layout: layout)
+                            layout: layout,
+                            paneIcons: records.map(\.customIcon))
             return true
         }
 
@@ -9784,9 +9831,7 @@ class BrowserState {
             MainActor.assumeIsolated { recordUnpin(of: normalTab, record: pinnedTab, normalIndex: normalTabsIndex) }
             setBinding(nil, for: normalTab)
             normalTab.isPinned = false
-            if let storedTitle = pinnedTab.storedTitle {
-                normalTab.applyStoredTitle(storedTitle)
-            }
+            normalTab.adoptNameAndIcon(ofPinnedRecord: pinnedTab)
             applyOptimisticGroupMembership(tabId: normalTab.guid, newToken: tokenHex)
             insertIntoNormalTabOrder(tabGuid: normalTab.guid,
                                      at: normalTabsIndex,
@@ -9899,6 +9944,11 @@ class BrowserState {
             at: pinPlace, position: .after(afterGuid)))
         let dbGuids = ticket.ids
         patchPinnedSplitInMemory(dbGuids: dbGuids, layout: layout)
+        // Bookmarks keep no icon of their own; each pin takes the one its open pane shows.
+        let livePaneIds = splitBookmarkBindings[bookmarkGuid]
+            .flatMap { splitId in splits.first(where: { $0.id == splitId })?.tabIds } ?? []
+        carryPinIcons(livePaneIds.map { paneId in tabs.first(where: { $0.guid == paneId })?.customIcon },
+                      to: ticket)
 
         // If the bookmark is open as a live split, rebind the live panes to
         // the new pinned guids so the running split carries over as a pinned
@@ -10008,7 +10058,7 @@ class BrowserState {
 
 extension BrowserState {
     static func currentState() -> BrowserState? {
-        SpaceSessionControllersManager.shared.activeWindowController?.browserState
+        BrowserWindowControllersManager.shared.activeWindowController?.browserState
     }
 }
 
@@ -10035,7 +10085,7 @@ extension BrowserState {
 protocol BrowserWindowAware: AnyObject {
     var unsafeBrowserWindowId: Int? { get }
     var unsafeBrowserState: BrowserState? { get }
-    var unsafeBrowserWindowController: SpaceSessionController? { get }
+    var unsafeBrowserWindowController: BrowserWindowController? { get }
 }
 
 extension NSViewController: BrowserWindowAware {
@@ -10046,7 +10096,7 @@ extension NSViewController: BrowserWindowAware {
     weak var unsafeBrowserState: BrowserState? { view.unsafeBrowserState }
     
     @available(*, deprecated, message: "Not Safe, should avoid using it")
-    weak var unsafeBrowserWindowController: SpaceSessionController? { view.unsafeBrowserWindowController }
+    weak var unsafeBrowserWindowController: BrowserWindowController? { view.unsafeBrowserWindowController }
 }
 
 extension NSView: BrowserWindowAware {
@@ -10057,5 +10107,10 @@ extension NSView: BrowserWindowAware {
     weak var unsafeBrowserState: BrowserState? { unsafeBrowserWindowController?.browserState }
     
     @available(*, deprecated, message: "Not Safe, should avoid using it")
-    weak var unsafeBrowserWindowController: SpaceSessionController? { window?.windowController as? SpaceSessionController }
+    weak var unsafeBrowserWindowController: BrowserWindowController? { window?.windowController as? BrowserWindowController }
+
+    @available(*, deprecated, message: "Not Safe, should avoid using it")
+    weak var unsafeSessionWindowController: SpaceSessionWindowController? {
+        window?.windowController as? SpaceSessionWindowController
+    }
 }

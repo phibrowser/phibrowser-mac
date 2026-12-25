@@ -172,7 +172,9 @@ extension CommandWrapper {
             return NSLocalizedString("settings.shortcuts.description.feedback", value: "Open the feedback page.", comment: "Shortcuts settings - Description of the feedback command")
         case .IDC_HELP_PAGE_VIA_MENU:
             return NSLocalizedString("settings.shortcuts.description.help", value: "Open browser help.", comment: "Shortcuts settings - Description of the help command")
-        case .PHI_TOGGLE_SIDEBAR:
+        case .PHI_TOGGLE_LIBRARY:
+            return NSLocalizedString("settings.shortcuts.description.toggleLibrary", value: "Show or hide Library.", comment: "Shortcuts settings - Description of the command that opens or closes Library, which holds media, downloads, history and Spaces")
+        case .PHI_TOGGLE_SIDEBAR, .IDC_TOGGLE_VERTICAL_TABS_COLLAPSE:
             return NSLocalizedString("settings.shortcuts.description.sidebar", value: "Show or hide the sidebar.", comment: "Shortcuts settings - Description of the sidebar command")
         case .PHI_TOGGLE_BALANCED_LAYOUT:
             return NSLocalizedString("settings.shortcuts.description.toggleBalancedLayout", value: "Switch to the Balanced layout, or to Performance when Balanced is already active.", comment: "Shortcuts settings - Description of the command that switches between two layout options; Balanced and Performance are the layout option names")

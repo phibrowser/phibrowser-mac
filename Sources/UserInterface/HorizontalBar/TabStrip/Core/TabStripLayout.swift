@@ -179,7 +179,7 @@ enum TabStripLayoutEngine {
         let itemWidth = TabStripMetrics.PinnedTab.width
         let itemHeight = TabStripMetrics.PinnedTab.height // 28
         // Center pinned tabs vertically in the 32pt strip.
-        let containerHeight = TabStripMetrics.Strip.tabHeight // 32
+        let containerHeight = TabStripMetrics.Strip.tabHeight
         let y = (containerHeight - itemHeight) / 2.0
 
         var currentX: CGFloat = 0
@@ -411,7 +411,7 @@ enum TabStripLayoutEngine {
 
         let newTabFrame = CGRect(
             x: currentX,
-            y: TabStripMetrics.Strip.bottomSpacing,
+            y: TabStripMetrics.Strip.bottomSpacing + (input.tabHeight - btnSize.height) / 2,
             width: btnSize.width,
             height: btnSize.height
         )
@@ -660,7 +660,7 @@ enum TabStripLayoutEngine {
         }
         currentX += input.spacing
 
-        let newTabFrame = CGRect(x: currentX, y: TabStripMetrics.Strip.bottomSpacing,
+        let newTabFrame = CGRect(x: currentX, y: TabStripMetrics.Strip.bottomSpacing + (input.tabHeight - btnSize.height) / 2,
                                   width: btnSize.width, height: btnSize.height)
         currentX += btnSize.width + TabStripMetrics.NewTabButton.insets.right
         let totalWidth = currentX

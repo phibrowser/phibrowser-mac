@@ -244,6 +244,151 @@ final class PhiScriptingServiceTests: XCTestCase {
         ])
     }
 
+    func testActivateWindowRequiresAListedSystemWindow() {
+        let recorder = Recorder()
+        let service = makeService(recorder: recorder)
+
+        let stale = service.activateWindow(systemWindowId: 999)
+        let valid = service.activateWindow(systemWindowId: 503)
+
+        XCTAssertEqual(errorCode(in: stale), "window_not_found")
+        XCTAssertEqual(valid["ok"] as? Bool, true)
+        XCTAssertEqual(recorder.calls, ["activate-window:503"])
+    }
+
+    func testAddSplitViewRefusesAFullSplitWithAKnownCodeAndReason() throws {
+        let recorder = Recorder()
+        var dependencies = makeDependencies(recorder: recorder)
+        dependencies.snapshot = {
+            let snapshot = self.makeSnapshot()
+            let fullPane = PhiScriptingTabSnapshot(
+                id: "33",
+                windowId: "100",
+                spaceId: "space-a",
+                title: "Pane",
+                url: "https://pane.example",
+                isActive: false,
+                isPinned: false,
+                split: PhiScriptingTabSplitSnapshot(id: "split", title: nil, paneIndex: 3, paneCount: 4)
+            )
+            let joinablePane = PhiScriptingTabSnapshot(
+                id: "44",
+                windowId: "100",
+                spaceId: "space-a",
+                title: "Pane",
+                url: "https://pane.example",
+                isActive: false,
+                isPinned: false,
+                split: PhiScriptingTabSplitSnapshot(id: "other", title: nil, paneIndex: 0, paneCount: 3)
+            )
+            return PhiScriptingSnapshot(
+                spaces: snapshot.spaces,
+                windows: [
+                    PhiScriptingWindowSnapshot(id: "100", spaceId: "space-a", tabs: [fullPane, joinablePane]),
+                ],
+                activeWindowId: "100"
+            )
+        }
+        let service = PhiScriptingService(dependencies: dependencies)
+
+        let full = service.addSplitView(windowId: "100", tabId: "33")
+        let joinable = service.addSplitView(windowId: "100", tabId: "44")
+
+        let error = try XCTUnwrap(full["error"] as? [String: Any])
+        XCTAssertEqual(error["code"] as? String, "operation_failed")
+        XCTAssertEqual(error["reason"] as? String, "split_full")
+        XCTAssertEqual(joinable["ok"] as? Bool, true)
+        XCTAssertEqual(recorder.calls, ["add-split:100:44"])
+    }
+
+    func testTabJSONCarriesSplitAndGroupOrNull() {
+        let plain = PhiScriptingTabSnapshot(
+            id: "1",
+            windowId: "2",
+            spaceId: "space",
+            title: "Plain",
+            url: nil,
+            isActive: false,
+            isPinned: false
+        )
+        let pane = PhiScriptingTabSnapshot(
+            id: "3",
+            windowId: "2",
+            spaceId: "space",
+            title: "Pane",
+            url: nil,
+            isActive: true,
+            isPinned: false,
+            split: PhiScriptingTabSplitSnapshot(id: "split", title: "Research", paneIndex: 2, paneCount: 3),
+            group: PhiScriptingTabGroupSnapshot(id: "group", title: nil)
+        )
+
+        XCTAssertTrue(plain.jsonObject["split"] is NSNull)
+        XCTAssertTrue(plain.jsonObject["group"] is NSNull)
+        let split = pane.jsonObject["split"] as? [String: Any]
+        XCTAssertEqual(split?["id"] as? String, "split")
+        XCTAssertEqual(split?["title"] as? String, "Research")
+        XCTAssertEqual(split?["paneIndex"] as? Int, 2)
+        XCTAssertEqual(split?["paneCount"] as? Int, 3)
+        let group = pane.jsonObject["group"] as? [String: Any]
+        XCTAssertEqual(group?["id"] as? String, "group")
+        XCTAssertTrue(group?["title"] is NSNull)
+    }
+
+    func testSavedItemPanesListEveryPaneAndKeepSecondary() {
+        let pane = { (id: String) in
+            PhiScriptingSavedPaneSnapshot(id: id, title: id, url: "https://\(id).example")
+        }
+        let solo = PhiScriptingPinnedTabSnapshot(
+            id: "pin",
+            scope: .space,
+            ownerSpaceId: "space",
+            spaceIds: ["space"],
+            title: "Pin",
+            url: "https://pin.example",
+            secondary: nil
+        )
+        let wide = PhiScriptingBookmarkSnapshot(
+            id: "bookmark",
+            spaceId: "space",
+            title: "Bookmark",
+            url: "https://bookmark.example",
+            secondary: pane("second"),
+            extraPanes: [pane("third"), pane("fourth")],
+            folderPath: ["Work", "Docs"]
+        )
+
+        let soloPanes = solo.jsonObject["panes"] as? [[String: Any]] ?? []
+        XCTAssertEqual(soloPanes.compactMap { $0["id"] as? String }, ["pin"])
+        let widePanes = wide.jsonObject["panes"] as? [[String: Any]] ?? []
+        XCTAssertEqual(widePanes.compactMap { $0["id"] as? String }, ["bookmark", "second", "third", "fourth"])
+        XCTAssertEqual((wide.jsonObject["secondary"] as? [String: Any])?["id"] as? String, "second")
+        XCTAssertEqual(wide.jsonObject["folderPath"] as? [String], ["Work", "Docs"])
+    }
+
+    func testPinnedSplitGroupingFollowsPaneListsAndPartnerLinks() {
+        typealias Row = PhiScriptingPinnedSplitGrouping.Row
+        let rows = [
+            Row(guid: "solo", partnerGuid: nil, paneGuids: []),
+            Row(guid: "a", partnerGuid: nil, paneGuids: ["a", "b", "c"]),
+            // A member whose own list was never written still joins.
+            Row(guid: "b", partnerGuid: nil, paneGuids: []),
+            Row(guid: "c", partnerGuid: nil, paneGuids: ["a", "b", "c"]),
+            Row(guid: "pair-1", partnerGuid: "pair-2", paneGuids: []),
+            Row(guid: "pair-2", partnerGuid: "pair-1", paneGuids: []),
+            // Only the second half of this pair kept its link.
+            Row(guid: "half-1", partnerGuid: nil, paneGuids: []),
+            Row(guid: "half-2", partnerGuid: "half-1", paneGuids: []),
+            // A link to a row that is not here leaves the pin on its own.
+            Row(guid: "dangling", partnerGuid: "missing", paneGuids: []),
+        ]
+
+        XCTAssertEqual(
+            PhiScriptingPinnedSplitGrouping.items(rows),
+            [[0], [1, 2, 3], [4, 5], [6, 7], [8]]
+        )
+    }
+
     func testSavedItemActionsRequireMatchingSpaceAndOpaqueIdentifier() {
         let recorder = Recorder()
         let service = makeService(recorder: recorder)
@@ -353,7 +498,7 @@ final class PhiScriptingServiceTests: XCTestCase {
         let recorder = Recorder()
         let service = makeService(recorder: recorder)
 
-        let normal = service.newWindow()
+        let normal = newWindowResponse(service)
         let incognito = service.newIncognitoWindow()
         let kiosk = service.newKioskWindow(url: " https://example.com/path ")
         let aboutKiosk = service.newKioskWindow(url: "about:blank")
@@ -366,6 +511,8 @@ final class PhiScriptingServiceTests: XCTestCase {
         let incognitoSpace = service.newIncognitoSpace()
 
         XCTAssertEqual(normal["ok"] as? Bool, true)
+        XCTAssertEqual(normal["outcome"] as? String, "completed")
+        XCTAssertEqual(normal["systemWindowId"] as? Int, 9001)
         XCTAssertEqual(incognito["ok"] as? Bool, true)
         XCTAssertEqual(kiosk["ok"] as? Bool, true)
         XCTAssertEqual(kiosk["outcome"] as? String, "completed")
@@ -379,7 +526,7 @@ final class PhiScriptingServiceTests: XCTestCase {
         XCTAssertEqual(incognitoSpace["ok"] as? Bool, true)
         XCTAssertEqual(incognitoSpace["outcome"] as? String, "accepted")
         XCTAssertEqual(recorder.calls, [
-            "window:normal",
+            "window:normal:default:none",
             "window:incognito",
             "kiosk:https://example.com/path",
             "kiosk:about:blank",
@@ -445,6 +592,7 @@ final class PhiScriptingServiceTests: XCTestCase {
         let recorder = Recorder()
         var dependencies = makeDependencies(recorder: recorder)
         dependencies.activateSpace = { _ in .failed }
+        dependencies.activateWindow = { _ in .failed }
         dependencies.activateTab = { _, _ in .failed }
         dependencies.closeTab = { _, _ in .failed }
         dependencies.reloadTab = { _, _ in .failed }
@@ -452,13 +600,15 @@ final class PhiScriptingServiceTests: XCTestCase {
         dependencies.addSplitView = { _, _ in .failed }
         dependencies.openPinnedTab = { _, _ in .failed }
         dependencies.openBookmark = { _, _ in .failed }
-        dependencies.openTab = { _, _ in .failed }
-        dependencies.createWindow = { _ in .failed }
+        dependencies.openTab = { _, _, _ in .failed }
+        dependencies.createWindow = { _, _, _ in .failed }
+        dependencies.createIncognitoWindow = { .failed }
         dependencies.createKioskWindow = { _ in .failed }
         dependencies.createIncognitoSpace = { .failed }
         let service = PhiScriptingService(dependencies: dependencies)
         let responses = [
             service.activateSpace(spaceId: "space-a"),
+            service.activateWindow(systemWindowId: 501),
             service.activateTab(windowId: "100", tabId: "11"),
             service.closeTab(windowId: "100", tabId: "11"),
             service.reloadTab(windowId: "100", tabId: "11"),
@@ -467,7 +617,7 @@ final class PhiScriptingServiceTests: XCTestCase {
             service.openPinnedTab(spaceId: "space-a", pinnedTabId: "pin-shared"),
             service.openBookmark(spaceId: "space-a", bookmarkId: "bookmark-a"),
             service.openTab(address: "https://example.com", spaceId: "space-a"),
-            service.newWindow(),
+            newWindowResponse(service),
             service.newIncognitoWindow(),
             service.newKioskWindow(url: nil),
             service.newIncognitoSpace(),
@@ -593,6 +743,116 @@ final class PhiScriptingServiceTests: XCTestCase {
         )
     }
 
+    func testListWindowsAndTabsShareSystemWindowNumbers() throws {
+        let service = makeService(recorder: Recorder())
+
+        let windows = try XCTUnwrap(service.listWindows()["windows"] as? [[String: Any]])
+        XCTAssertEqual(windows.compactMap { $0["systemWindowId"] as? Int }, [502, 501, 503])
+        XCTAssertEqual(windows.first?["windowIds"] as? [String], ["200"])
+        XCTAssertEqual(windows.first?["isActive"] as? Bool, true)
+        XCTAssertTrue(windows.last?["activeSpaceId"] is NSNull)
+        let bounds = try XCTUnwrap(windows.first?["bounds"] as? [String: Any])
+        XCTAssertEqual(bounds["x"] as? Double, 10)
+        XCTAssertEqual(bounds["y"] as? Double, 20)
+        XCTAssertEqual(bounds["width"] as? Double, 1200)
+        XCTAssertEqual(bounds["height"] as? Double, 800)
+
+        let tabs = try XCTUnwrap(service.listTabs(scope: .all)["tabs"] as? [[String: Any]])
+        XCTAssertEqual(tabs.compactMap { $0["systemWindowId"] as? Int }, [501, 502])
+    }
+
+    func testOpenTabRoutesToTheNamedSystemWindow() {
+        let recorder = Recorder()
+        let service = makeService(recorder: recorder)
+
+        let routed = service.openTab(address: "https://a.example", spaceId: nil, systemWindowId: 502)
+        let withSpace = service.openTab(address: "https://b.example", spaceId: "space-a", systemWindowId: 503)
+        let missing = service.openTab(address: "https://c.example", spaceId: nil, systemWindowId: 999)
+        let incognitoOnly = service.openTab(address: "https://d.example", spaceId: nil, systemWindowId: 503)
+
+        XCTAssertEqual(routed["ok"] as? Bool, true)
+        XCTAssertEqual(withSpace["ok"] as? Bool, true)
+        XCTAssertEqual(errorCode(in: missing), "window_not_found")
+        XCTAssertEqual(errorCode(in: incognitoOnly), "invalid_argument")
+        XCTAssertEqual(recorder.calls, [
+            "open:https://a.example:current:window-502",
+            "open:https://b.example:space-a:window-503",
+        ])
+    }
+
+    func testExplicitWindowOverridesSpaceRoutingForOneOpen() async throws {
+        let dataDirectory = try XCTUnwrap(FileSystemUtils.launchUserDataDirectory)
+        let temporaryRoot = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().path
+        try XCTSkipUnless(URL(fileURLWithPath: dataDirectory).resolvingSymlinksInPath().path.hasPrefix(temporaryRoot + "/"))
+        let bridge = try XCTUnwrap(ChromiumLauncher.sharedInstance().bridge)
+        func makeWindow() throws -> Int {
+            let browser = try XCTUnwrap(bridge.createBrowser(withWindowType: .normal, profileId: nil, hidden: true))
+            return try XCTUnwrap(browser["windowId"] as? NSNumber).intValue
+        }
+        let destination = try makeWindow()
+        defer { bridge.executeCommand(Int32(CommandWrapper.IDC_CLOSE_WINDOW.rawValue), windowId: Int64(destination)) }
+        let source = try makeWindow()
+        defer { bridge.executeCommand(Int32(CommandWrapper.IDC_CLOSE_WINDOW.rawValue), windowId: Int64(source)) }
+
+        // Install a rule in Chromium only. The old strict create call is the
+        // control: it inserts into the source but the navigation is rerouted.
+        let target = UUID().uuidString
+        bridge.setSpaceRoutingTable(
+            [["targetSpaceId": target, "host": "127.0.0.1", "sortOrder": 0]],
+            spaceWindowMap: [target: NSNumber(value: destination)]
+        )
+        defer { SpaceManager.shared.pushRoutingTableToChromium() }
+        let urls = ["http://127.0.0.1:65534/explicit-window", "https://127.0.0.1:65534/explicit-window"]
+        let control = "http://127.0.0.1:65534/ordinary"
+        for url in urls {
+            XCTAssertTrue(PhiScriptingDependencies.createLiveTabStrictly(url, windowId: source))
+        }
+        XCTAssertTrue(bridge.createNewTabStrictly(withUrl: control, windowId: Int64(source), focusAfterCreate: true))
+
+        let provider = SearchTabsChromiumProvider()
+        var tabs = provider.snapshot(windowId: source).openTabs
+        for _ in 0..<100 {
+            if tabs.contains(where: { $0.url == control && $0.windowId == destination }),
+               urls.allSatisfy({ url in tabs.contains { $0.url == url && $0.windowId == source } }) { break }
+            try await Task.sleep(for: .milliseconds(25))
+            tabs = provider.snapshot(windowId: source).openTabs
+        }
+        for url in urls {
+            XCTAssertEqual(tabs.filter { $0.url == url }.map(\.windowId), [Int64(source)], url)
+        }
+        XCTAssertEqual(tabs.filter { $0.url == control }.map(\.windowId), [Int64(destination)])
+    }
+
+    func testCreateWindowReportsTheNewSystemWindowNumber() {
+        let recorder = Recorder()
+        var dependencies = makeDependencies(recorder: recorder)
+        let service = PhiScriptingService(dependencies: dependencies)
+
+        let ready = newWindowResponse(service, spaceId: "space-b", address: "https://example.com")
+        XCTAssertEqual(ready["outcome"] as? String, "completed")
+        XCTAssertEqual(ready["systemWindowId"] as? Int, 9001)
+        XCTAssertEqual(recorder.calls, ["window:normal:space-b:https://example.com"])
+
+        XCTAssertEqual(errorCode(in: newWindowResponse(service, spaceId: "missing")), "space_not_found")
+        XCTAssertEqual(recorder.calls.count, 1)
+
+        dependencies.createWindow = { _, _, completion in
+            completion(.pending)
+            return .accepted
+        }
+        let pending = newWindowResponse(PhiScriptingService(dependencies: dependencies))
+        XCTAssertEqual(pending["ok"] as? Bool, true)
+        XCTAssertEqual(pending["outcome"] as? String, "accepted")
+        XCTAssertTrue(pending["systemWindowId"] is NSNull)
+
+        dependencies.createWindow = { _, _, completion in
+            completion(.failed)
+            return .accepted
+        }
+        let failed = newWindowResponse(PhiScriptingService(dependencies: dependencies))
+        XCTAssertEqual(errorCode(in: failed), "operation_failed")
+    }
+
     func testAcceptedMutationIsNotReportedAsCompleted() {
         let recorder = Recorder()
         var dependencies = makeDependencies(recorder: recorder)
@@ -609,7 +869,7 @@ final class PhiScriptingServiceTests: XCTestCase {
         let service = makeService(recorder: Recorder())
         let response = service.getVersion()
 
-        XCTAssertEqual(response["apiVersion"] as? Int, 2)
+        XCTAssertEqual(response["apiVersion"] as? Int, 3)
         XCTAssertEqual(response["version"] as? String, "1.2.3")
         XCTAssertEqual(response["build"] as? String, "456")
     }
@@ -666,7 +926,7 @@ final class PhiScriptingServiceTests: XCTestCase {
     }
 
     func testRaycastCreationCommandsAreAcceptedClientContextValues() throws {
-        for command in ["new-kiosk-window", "new-incognito-space"] {
+        for command in ["new-kiosk-window", "new-incognito-space", "search-windows"] {
             let rawContext = """
             {
               "schemaVersion": 1,
@@ -745,6 +1005,9 @@ final class PhiScriptingServiceTests: XCTestCase {
         XCTAssertTrue(definition.contains("<command name=\"get scripting version\""))
         XCTAssertTrue(definition.contains("<command name=\"get chromium data directory\""))
         XCTAssertTrue(definition.contains("<command name=\"create phi window\""))
+        XCTAssertTrue(definition.contains("<command name=\"list windows\""))
+        XCTAssertTrue(definition.contains("<command name=\"activate phi window\""))
+        XCTAssertTrue(definition.contains("<parameter name=\"system window id\" code=\"SWID\" type=\"integer\" optional=\"yes\""))
         XCTAssertTrue(definition.contains("<command name=\"create phi incognito window\""))
         XCTAssertTrue(definition.contains("<command name=\"create phi kiosk window\""))
         XCTAssertTrue(definition.contains("<command name=\"create phi incognito space\""))
@@ -753,9 +1016,283 @@ final class PhiScriptingServiceTests: XCTestCase {
         XCTAssertTrue(definition.contains("<command name=\"add split view\""))
         XCTAssertTrue(definition.contains("<command name=\"open pinned tab\""))
         XCTAssertTrue(definition.contains("<command name=\"open bookmark\""))
-        let commandCount = definition.components(separatedBy: "<command name=").count - 1
-        let clientContextCount = definition.components(separatedBy: "<parameter name=\"client context\"").count - 1
+        let phiSuite = try XCTUnwrap(
+            definition.components(separatedBy: "<suite name=\"Phi Suite\"").last?
+                .components(separatedBy: "</suite>").first
+        )
+        let commandCount = phiSuite.components(separatedBy: "<command name=").count - 1
+        let clientContextCount = phiSuite.components(separatedBy: "<parameter name=\"client context\"").count - 1
         XCTAssertEqual(clientContextCount, commandCount)
+
+        XCTAssertTrue(definition.contains("<command name=\"count\" code=\"corecnte\""))
+        XCTAssertTrue(definition.contains("<command name=\"exists\" code=\"coredoex\""))
+        XCTAssertTrue(definition.contains("<class name=\"application\" code=\"capp\""))
+        XCTAssertTrue(definition.contains("<cocoa key=\"\(PhiScriptingObjectRules.applicationWindowsKey)\"/>"))
+        XCTAssertTrue(definition.contains("<class name=\"window\" code=\"cwin\""))
+        XCTAssertTrue(definition.contains("<cocoa class=\"PhiScriptingWindow\"/>"))
+        XCTAssertTrue(definition.contains("<class name=\"tab\" code=\"CrTb\""))
+        XCTAssertTrue(definition.contains("<property name=\"id\" code=\"ID  \" type=\"text\" access=\"r\" description=\"The unique identifier of the tab"))
+        XCTAssertTrue(definition.contains("<cocoa class=\"PhiScriptingTab\"/>"))
+        XCTAssertTrue(definition.contains("<property name=\"active tab\" code=\"acTa\" type=\"tab\""))
+        XCTAssertTrue(definition.contains("<property name=\"active tab index\" code=\"acTI\" type=\"integer\""))
+        XCTAssertTrue(definition.contains("<property name=\"URL\" code=\"URL \" type=\"text\""))
+        XCTAssertTrue(definition.contains("<property name=\"loading\" code=\"ldng\" type=\"boolean\""))
+        XCTAssertTrue(definition.contains("<property name=\"bounds\" code=\"pbnd\" type=\"rectangle\""))
+        XCTAssertTrue(definition.contains("<property name=\"mode\" code=\"mode\" type=\"text\""))
+        XCTAssertEqual(NSClassFromString("PhiScriptingWindow").map(NSStringFromClass), "PhiScriptingWindow")
+        XCTAssertEqual(NSClassFromString("PhiScriptingTab").map(NSStringFromClass), "PhiScriptingTab")
+        XCTAssertTrue(PhiApplication.instancesRespond(to: NSSelectorFromString("valueInScriptingWindowsWithUniqueID:")))
+        XCTAssertTrue(PhiScriptingWindow.instancesRespond(to: NSSelectorFromString("valueInTabsWithUniqueID:")))
+        XCTAssertTrue(PhiScriptingTab.instancesRespond(to: NSSelectorFromString("URL")))
+
+        XCTAssertTrue(definition.contains("<command name=\"make\" code=\"corecrel\""))
+        XCTAssertTrue(definition.contains("<cocoa class=\"PhiScriptCreateCommand\"/>"))
+        XCTAssertTrue(definition.contains("<command name=\"close\" code=\"coreclos\""))
+        XCTAssertTrue(definition.contains("<command name=\"reload\" code=\"CrSuRlod\""))
+        XCTAssertTrue(definition.contains("<command name=\"go back\" code=\"CrSuBack\""))
+        XCTAssertTrue(definition.contains("<command name=\"go forward\" code=\"CrSuFwd \""))
+        XCTAssertTrue(definition.contains("<command name=\"stop\" code=\"CrSustop\""))
+        XCTAssertTrue(definition.contains("<property name=\"bounds\" code=\"pbnd\" type=\"rectangle\" description="))
+        XCTAssertTrue(definition.contains("<property name=\"minimized\" code=\"pmnd\" type=\"boolean\" description="))
+        XCTAssertTrue(definition.contains("<property name=\"zoomed\" code=\"pzum\" type=\"boolean\" description="))
+        XCTAssertTrue(definition.contains("<property name=\"active tab index\" code=\"acTI\" type=\"integer\" description="))
+        XCTAssertTrue(definition.contains("<property name=\"URL\" code=\"URL \" type=\"text\" description="))
+        XCTAssertTrue(definition.contains("<property name=\"visible\" code=\"pvis\" type=\"boolean\" access=\"r\""))
+        XCTAssertTrue(definition.contains("<property name=\"mode\" code=\"mode\" type=\"text\" access=\"r\""))
+        let createCommandClass: AnyClass = try XCTUnwrap(NSClassFromString("PhiScriptCreateCommand"))
+        XCTAssertTrue(createCommandClass.isSubclass(of: NSCreateCommand.self))
+        for selector in [
+            "setBoundsAsQDRect:",
+            "setIsMiniaturized:",
+            "setIsZoomed:",
+            "setActiveTabIndex:",
+            "handlesCloseScriptCommand:",
+        ] {
+            XCTAssertTrue(PhiScriptingWindow.instancesRespond(to: NSSelectorFromString(selector)), selector)
+        }
+        for selector in [
+            "setURL:",
+            "handlesReloadScriptCommand:",
+            "handlesGoBackScriptCommand:",
+            "handlesGoForwardScriptCommand:",
+            "handlesStopScriptCommand:",
+            "handlesCloseScriptCommand:",
+        ] {
+            XCTAssertTrue(PhiScriptingTab.instancesRespond(to: NSSelectorFromString(selector)), selector)
+        }
+    }
+
+    func testCloseAndReloadCompileWithChromeAndRaycastSyntax() throws {
+        let appPath = Bundle.main.bundlePath
+            .replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "\"", with: "\\\"")
+        for verb in ["close", "reload"] {
+            for command in [
+                "\(verb) tab 1 of window 1",
+                "\(verb) tab id \"456\" of window id 123",
+                "\(verb) tab window id \"123\" tab id \"456\" client context \"{}\"",
+            ] {
+                // Compile against the test host's dictionary without sending any Apple events.
+                let script = try XCTUnwrap(NSAppleScript(source: "tell application \"\(appPath)\" to \(command)"))
+                var error: NSDictionary?
+                XCTAssertTrue(script.compileAndReturnError(&error), "\(command): \(String(describing: error))")
+            }
+        }
+    }
+
+    func testScriptingBoundsSetterInvertsTheTopLeftConversion() throws {
+        let frame = CGRect(x: -1920, y: 1200, width: 800, height: 600)
+        let topLeft = PhiScriptingObjectRules.topLeftOriginRect(frame, primaryScreenMaxY: 1080)
+        let scripted = try XCTUnwrap(
+            PhiScriptingObjectRules.topLeftRect(
+                fromScriptBounds: PhiScriptingObjectRules.quickDrawRectData(topLeft)
+            )
+        )
+        XCTAssertEqual(scripted, topLeft)
+        XCTAssertEqual(PhiScriptingObjectRules.appKitFrame(fromTopLeftRect: scripted, primaryScreenMaxY: 1080), frame)
+
+        // AppleScript lists are {left, top, right, bottom}.
+        XCTAssertEqual(
+            PhiScriptingObjectRules.topLeftRect(fromScriptBounds: [100, 117, 1300, 917] as [Any]),
+            CGRect(x: 100, y: 117, width: 1200, height: 800)
+        )
+        XCTAssertEqual(
+            PhiScriptingObjectRules.appKitFrame(
+                fromTopLeftRect: CGRect(x: 100, y: 117, width: 1200, height: 800),
+                primaryScreenMaxY: 1117
+            ),
+            CGRect(x: 100, y: 200, width: 1200, height: 800)
+        )
+    }
+
+    func testScriptingBoundsSetterRejectsMalformedAndEmptyRects() {
+        XCTAssertNil(PhiScriptingObjectRules.topLeftRect(fromScriptBounds: nil))
+        XCTAssertNil(PhiScriptingObjectRules.topLeftRect(fromScriptBounds: Data([0, 1, 2])))
+        XCTAssertNil(PhiScriptingObjectRules.topLeftRect(fromScriptBounds: [0, 0, 100] as [Any]))
+        XCTAssertNil(PhiScriptingObjectRules.topLeftRect(fromScriptBounds: [0, 0, "wide", 100] as [Any]))
+        // Right edge left of the left edge, and a zero-height rect.
+        XCTAssertNil(PhiScriptingObjectRules.topLeftRect(fromScriptBounds: [500, 0, 100, 400] as [Any]))
+        XCTAssertNil(PhiScriptingObjectRules.topLeftRect(fromScriptBounds: [0, 300, 800, 300] as [Any]))
+    }
+
+    func testScriptingFrameGrowsToTheMinimumSizeKeepingItsTopLeftCorner() {
+        let frame = CGRect(x: 40, y: 500, width: 100, height: 50)
+        let grown = PhiScriptingObjectRules.frame(frame, grownTo: CGSize(width: 600, height: 400))
+        XCTAssertEqual(grown, CGRect(x: 40, y: 150, width: 600, height: 400))
+        XCTAssertEqual(grown.maxY, frame.maxY)
+
+        let large = CGRect(x: 0, y: 0, width: 1200, height: 900)
+        XCTAssertEqual(PhiScriptingObjectRules.frame(large, grownTo: CGSize(width: 600, height: 400)), large)
+    }
+
+    func testScriptingTabIndexMustNameAnExistingTab() {
+        XCTAssertEqual(PhiScriptingObjectRules.tabPosition(forScriptIndex: 1, tabCount: 3), 0)
+        XCTAssertEqual(PhiScriptingObjectRules.tabPosition(forScriptIndex: 3, tabCount: 3), 2)
+        XCTAssertNil(PhiScriptingObjectRules.tabPosition(forScriptIndex: 0, tabCount: 3))
+        XCTAssertNil(PhiScriptingObjectRules.tabPosition(forScriptIndex: 4, tabCount: 3))
+        XCTAssertNil(PhiScriptingObjectRules.tabPosition(forScriptIndex: -1, tabCount: 3))
+        XCTAssertNil(PhiScriptingObjectRules.tabPosition(forScriptIndex: 1, tabCount: 0))
+    }
+
+    func testScriptingURLsAreReadLikeTheAddressBarAndRejectJavaScript() {
+        XCTAssertEqual(
+            try PhiScriptingObjectRules.navigationURL(forScriptValue: " https://example.com/a ").get(),
+            "https://example.com/a"
+        )
+        XCTAssertEqual(try PhiScriptingObjectRules.navigationURL(forScriptValue: "example.com").get(), "https://example.com")
+        XCTAssertEqual(try PhiScriptingObjectRules.navigationURL(forScriptValue: "phi://settings").get(), "chrome://settings")
+        XCTAssertEqual(
+            try PhiScriptingObjectRules.navigationURL(forScriptValue: "phi browser").get(),
+            URLProcessor.processUserInput("phi browser")
+        )
+        XCTAssertEqual(PhiScriptingObjectRules.navigationURL(forScriptValue: "  "), .failure(.invalidURL))
+        XCTAssertEqual(PhiScriptingObjectRules.navigationURL(forScriptValue: nil), .failure(.invalidURL))
+        XCTAssertEqual(PhiScriptingObjectRules.navigationURL(forScriptValue: NSNumber(value: 5)), .failure(.invalidURL))
+        XCTAssertEqual(
+            PhiScriptingObjectRules.navigationURL(forScriptValue: "JavaScript:alert(document.title)"),
+            .failure(.javaScriptURL)
+        )
+    }
+
+    func testScriptingNewWindowsAreNormalOnly() {
+        XCTAssertNil(PhiScriptingObjectRules.windowModeError(forScriptValue: nil))
+        XCTAssertNil(PhiScriptingObjectRules.windowModeError(forScriptValue: " Normal "))
+        XCTAssertEqual(PhiScriptingObjectRules.windowModeError(forScriptValue: "incognito"), .incognitoWindowUnsupported)
+        XCTAssertEqual(PhiScriptingObjectRules.windowModeError(forScriptValue: "guest"), .invalidMode)
+        XCTAssertEqual(PhiScriptingObjectRules.windowModeError(forScriptValue: NSNumber(value: 1)), .invalidMode)
+    }
+
+    func testScriptingMadeTabIsTheFocusedNewTabOrTheOnlyNewTab() {
+        XCTAssertEqual(PhiScriptingObjectRules.createdTabId(before: [1, 2], after: [1, 2, 3], focusedTabId: 2), 3)
+        XCTAssertEqual(PhiScriptingObjectRules.createdTabId(before: [1, 2], after: [1, 4, 2, 3], focusedTabId: 4), 4)
+        XCTAssertNil(PhiScriptingObjectRules.createdTabId(before: [1, 2], after: [1, 4, 2, 3], focusedTabId: 1))
+        XCTAssertNil(PhiScriptingObjectRules.createdTabId(before: [1, 2], after: [1, 2], focusedTabId: 1))
+        // A tab that closed meanwhile does not hide the new one.
+        XCTAssertEqual(PhiScriptingObjectRules.createdTabId(before: [1, 2], after: [2, 5], focusedTabId: nil), 5)
+    }
+
+    func testScriptingBooleansAndErrorsMatchChrome() {
+        XCTAssertEqual(PhiScriptingObjectRules.boolValue(fromScriptValue: NSNumber(value: true)), true)
+        XCTAssertEqual(PhiScriptingObjectRules.boolValue(fromScriptValue: NSNumber(value: false)), false)
+        XCTAssertNil(PhiScriptingObjectRules.boolValue(fromScriptValue: "yes"))
+        XCTAssertNil(PhiScriptingObjectRules.boolValue(fromScriptValue: nil))
+
+        // Chrome's AppleScript::Error values.
+        XCTAssertEqual(PhiScriptingObjectError.invalidURL.number, 5)
+        XCTAssertEqual(PhiScriptingObjectError.invalidMode.number, 8)
+        XCTAssertEqual(PhiScriptingObjectError.invalidTabIndex.number, 9)
+        XCTAssertEqual(PhiScriptingObjectError.javaScriptURL.number, 12)
+        XCTAssertEqual(PhiScriptingObjectError.windowClosed.number, -1728)
+        XCTAssertEqual(PhiScriptingObjectError.tabClosed.number, -1728)
+        XCTAssertEqual(PhiScriptingObjectError.operationFailed.message, PhiScriptingError.operationFailed.message)
+    }
+
+    func testScriptingWindowBoundsUseTopLeftOriginQuickDrawRect() throws {
+        let frame = CGRect(x: 100, y: 200, width: 1200, height: 800)
+        let rect = PhiScriptingObjectRules.topLeftOriginRect(frame, primaryScreenMaxY: 1117)
+        XCTAssertEqual(rect, CGRect(x: 100, y: 117, width: 1200, height: 800))
+
+        // Rect order is top, left, bottom, right.
+        XCTAssertEqual(quickDrawValues(PhiScriptingObjectRules.quickDrawRectData(rect)), [117, 100, 917, 1300])
+
+        let secondaryDisplay = PhiScriptingObjectRules.topLeftOriginRect(
+            CGRect(x: -1920.4, y: 1200, width: 800, height: 600),
+            primaryScreenMaxY: 1080
+        )
+        XCTAssertEqual(quickDrawValues(PhiScriptingObjectRules.quickDrawRectData(secondaryDisplay)), [-720, -1920, -120, -1120])
+
+        let oversized = CGRect(x: 0, y: 0, width: 40_000, height: 40_000)
+        XCTAssertEqual(quickDrawValues(PhiScriptingObjectRules.quickDrawRectData(oversized)), [0, 0, Int16.max, Int16.max])
+    }
+
+    func testScriptingWindowModeAndNameKeepIncognitoSpacesPrivate() {
+        XCTAssertEqual(PhiScriptingObjectRules.windowMode(displayedSpaceId: "space-a"), .normal)
+        XCTAssertEqual(PhiScriptingObjectRules.windowMode(displayedSpaceId: nil), .normal)
+        XCTAssertEqual(
+            PhiScriptingObjectRules.windowMode(displayedSpaceId: SpaceManager.incognitoSpaceIdPrefix + ".1"),
+            .incognito
+        )
+        XCTAssertEqual(PhiScriptingObjectRules.windowMode(displayedSpaceId: "space.incognito").rawValue, "incognito")
+
+        let userSpaceIds: Set<String> = ["space-a", "space-b"]
+        let incognitoSpaceId = SpaceManager.incognitoSpaceIdPrefix + ".1"
+        XCTAssertEqual(
+            PhiScriptingObjectRules.windowName(
+                title: "Inbox", activeSpaceId: "space-a", presentedSpaceId: "space-a", userSpaceIds: userSpaceIds
+            ),
+            "Inbox"
+        )
+        XCTAssertEqual(
+            PhiScriptingObjectRules.windowName(
+                title: "Private page", activeSpaceId: incognitoSpaceId, presentedSpaceId: incognitoSpaceId,
+                userSpaceIds: userSpaceIds
+            ),
+            PhiScriptingObjectRules.neutralWindowName
+        )
+        // Switching from an Incognito Space before the target session is presented.
+        XCTAssertEqual(
+            PhiScriptingObjectRules.windowName(
+                title: "Private page", activeSpaceId: "space-a", presentedSpaceId: incognitoSpaceId,
+                userSpaceIds: userSpaceIds
+            ),
+            PhiScriptingObjectRules.neutralWindowName
+        )
+        XCTAssertEqual(
+            PhiScriptingObjectRules.windowName(
+                title: "Private page", activeSpaceId: "space-a", presentedSpaceId: nil, userSpaceIds: userSpaceIds
+            ),
+            PhiScriptingObjectRules.neutralWindowName
+        )
+    }
+
+    func testScriptingActiveTabIndexIsOneBasedAndMissingForUnknownTabs() {
+        XCTAssertEqual(PhiScriptingObjectRules.activeTabIndex(tabIds: [11, 22, 33], activeTabId: 11), 1)
+        XCTAssertEqual(PhiScriptingObjectRules.activeTabIndex(tabIds: [11, 22, 33], activeTabId: 33), 3)
+        XCTAssertNil(PhiScriptingObjectRules.activeTabIndex(tabIds: [11, 22, 33], activeTabId: 44))
+        XCTAssertNil(PhiScriptingObjectRules.activeTabIndex(tabIds: [11], activeTabId: nil))
+        XCTAssertNil(PhiScriptingObjectRules.activeTabIndex(tabIds: [], activeTabId: 11))
+    }
+
+    func testScriptingUniqueIDsAcceptNumbersAndText() {
+        XCTAssertEqual(PhiScriptingObjectRules.integerUniqueID(NSNumber(value: 12345)), 12345)
+        XCTAssertEqual(PhiScriptingObjectRules.integerUniqueID(" 12345 "), 12345)
+        XCTAssertNil(PhiScriptingObjectRules.integerUniqueID(NSNumber(value: 1.5)))
+        XCTAssertNil(PhiScriptingObjectRules.integerUniqueID("window"))
+        XCTAssertNil(PhiScriptingObjectRules.integerUniqueID(Date()))
+    }
+
+    func testScriptingWindowsAreOrderedFrontToBackWithUnorderedWindowsLast() {
+        let ordered = PhiScriptingObjectRules.frontToBack(
+            [501, 502, 503, 504],
+            windowNumber: { $0 },
+            orderedWindowNumbers: [900, 503, 501, 901]
+        )
+        XCTAssertEqual(ordered.prefix(2), [503, 501])
+        XCTAssertEqual(Set(ordered.suffix(2)), [502, 504])
+    }
+
+    private func quickDrawValues(_ data: Data) -> [Int16] {
+        data.withUnsafeBytes { Array($0.bindMemory(to: Int16.self)) }
     }
 
     private func makeService(recorder: Recorder) -> PhiScriptingService {
@@ -773,6 +1310,10 @@ final class PhiScriptingServiceTests: XCTestCase {
             },
             activateSpace: {
                 recorder.calls.append("space:\($0)")
+                return .completed
+            },
+            activateWindow: {
+                recorder.calls.append("activate-window:\($0)")
                 return .completed
             },
             activateTab: {
@@ -803,17 +1344,18 @@ final class PhiScriptingServiceTests: XCTestCase {
                 recorder.calls.append("open-bookmark:\($0):\($1)")
                 return .completed
             },
-            openTab: {
-                recorder.calls.append("open:\($0):\($1 ?? "current")")
+            openTab: { address, spaceId, systemWindowId in
+                let window = systemWindowId.map { ":window-\($0)" } ?? ""
+                recorder.calls.append("open:\(address):\(spaceId ?? "current")\(window)")
                 return .completed
             },
-            createWindow: {
-                switch $0 {
-                case .normal:
-                    recorder.calls.append("window:normal")
-                case .incognito:
-                    recorder.calls.append("window:incognito")
-                }
+            createWindow: { spaceId, address, completion in
+                recorder.calls.append("window:normal:\(spaceId ?? "default"):\(address ?? "none")")
+                completion(.ready(systemWindowId: 9001))
+                return .accepted
+            },
+            createIncognitoWindow: {
+                recorder.calls.append("window:incognito")
                 return .completed
             },
             createKioskWindow: {
@@ -861,7 +1403,8 @@ final class PhiScriptingServiceTests: XCTestCase {
             title: "First",
             url: "https://first.example",
             isActive: true,
-            isPinned: false
+            isPinned: false,
+            systemWindowId: 501
         )
         let secondTab = PhiScriptingTabSnapshot(
             id: "22",
@@ -870,7 +1413,8 @@ final class PhiScriptingServiceTests: XCTestCase {
             title: "Second",
             url: nil,
             isActive: true,
-            isPinned: true
+            isPinned: true,
+            systemWindowId: 502
         )
         let sharedPin = PhiScriptingPinnedTabSnapshot(
             id: "pin-shared",
@@ -900,13 +1444,49 @@ final class PhiScriptingServiceTests: XCTestCase {
         return PhiScriptingSnapshot(
             spaces: spaces,
             windows: [
-                PhiScriptingWindowSnapshot(id: "100", spaceId: "space-a", tabs: [firstTab]),
-                PhiScriptingWindowSnapshot(id: "200", spaceId: "space-b", tabs: [secondTab]),
+                PhiScriptingWindowSnapshot(id: "100", spaceId: "space-a", tabs: [firstTab], systemWindowId: 501),
+                PhiScriptingWindowSnapshot(id: "200", spaceId: "space-b", tabs: [secondTab], systemWindowId: 502),
+            ],
+            systemWindows: [
+                makeSystemWindow(id: 502, activeSpaceId: "space-b", sessions: ["space-b": "200"], isActive: true),
+                makeSystemWindow(id: 501, activeSpaceId: "space-a", sessions: ["space-a": "100"]),
+                makeSystemWindow(id: 503, activeSpaceId: nil, sessions: [:]),
             ],
             pinnedTabs: [sharedPin],
             bookmarks: bookmarks,
             activeWindowId: "200"
         )
+    }
+
+    private func makeSystemWindow(
+        id: Int,
+        activeSpaceId: String?,
+        sessions: [String: String],
+        isActive: Bool = false
+    ) -> PhiScriptingSystemWindowSnapshot {
+        let spaceIds = sessions.keys.sorted()
+        return PhiScriptingSystemWindowSnapshot(
+            systemWindowId: id,
+            title: "Window \(id)",
+            bounds: CGRect(x: 10, y: 20, width: 1200, height: 800),
+            isActive: isActive,
+            isFullScreen: false,
+            isMiniaturized: false,
+            activeSpaceId: activeSpaceId,
+            spaceIds: spaceIds,
+            sessionWindowIds: spaceIds.compactMap { sessions[$0] }
+        )
+    }
+
+    private func newWindowResponse(
+        _ service: PhiScriptingService,
+        spaceId: String? = nil,
+        address: String? = nil
+    ) -> [String: Any] {
+        var responses: [[String: Any]] = []
+        service.newWindow(spaceId: spaceId, address: address) { responses.append($0) }
+        XCTAssertEqual(responses.count, 1)
+        return responses.first ?? [:]
     }
 
     private func tabIds(in response: [String: Any]) -> [String] {

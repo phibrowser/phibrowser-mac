@@ -328,7 +328,7 @@ final class TabSwitchManager {
     /// Only Spaces with the same profile and Incognito state are merged, and
     /// agent Spaces never are, so no tab titles or thumbnails cross those
     /// boundaries.
-    private func otherSpaceControllers() -> [SpaceSessionController] {
+    private func otherSpaceControllers() -> [BrowserWindowController] {
         guard PhiPreferences.GeneralSettings.tabSwitcherIncludesAllSpaces.loadValue(),
               let state = browserState,
               !state.isAgentSpace,
@@ -351,7 +351,7 @@ final class TabSwitchManager {
     private struct ResolvedTab {
         let tab: Tab
         /// Set when the tab lives in another Space of this window.
-        let otherSpaceController: SpaceSessionController?
+        let otherSpaceController: BrowserWindowController?
     }
 
     private func resolveTab(_ tabID: Int) -> ResolvedTab? {

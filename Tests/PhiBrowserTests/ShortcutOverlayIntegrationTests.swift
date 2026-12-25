@@ -228,7 +228,7 @@ final class ShortcutOverlayIntegrationTests: XCTestCase {
         let window = makeWindow()
         let state = BrowserState(windowId: 987654321, localStore: store,
                                  profileId: LocalStore.defaultProfileId, spaceId: UUID().uuidString)
-        let session = SpaceSessionController(window: window, windowId: state.windowId,
+        let session = SpaceSessionWindowController(window: window, windowId: state.windowId,
             profileId: state.profileId, spaceId: state.spaceId, account: store.account,
             browserState: state, dormant: true)
         window.contentViewController = session.mainSplitViewController

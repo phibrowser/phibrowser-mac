@@ -68,7 +68,6 @@ content; a heading inside a fenced code block is not a Highlights section.
 ## Source and verification
 
 - [Capture and folder routing](../Sources/States/SaveForLaterService.swift)
-- [Library pane](../Sources/UserInterface/Library/LibraryViewModule.swift)
 - [Path-jail tests](../Tests/PhiBrowserTests/SaveForLaterPathJailTests.swift)
 
 Test Profile switches while a save is active, missing extraction, failed writes,

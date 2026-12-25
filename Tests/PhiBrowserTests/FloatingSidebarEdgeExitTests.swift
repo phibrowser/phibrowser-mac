@@ -608,8 +608,12 @@ final class FloatingSidebarEdgeExitTests: XCTestCase {
         RunLoop.main.run(until: Date().addingTimeInterval(0.1))
         let split = try XCTUnwrap(slot.shell?.split, file: file, line: line)
         split.setSidebarCollapsed(true, animated: false)
-        // The strip comes on shortly after the collapse.
-        RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+        // The host schedules the trigger after the collapse. A subsequent
+        // preference delivery can restart that delay.
+        let deadline = Date().addingTimeInterval(3)
+        while split.floatingSidebarHost.floatingSidebarTriggerView.isHidden, Date() < deadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+        }
         split.view.layoutSubtreeIfNeeded()
         let host = split.floatingSidebarHost
         host.pointerLocationInWindow = { [unowned self] in self.pointer }
@@ -655,12 +659,13 @@ final class FloatingSidebarEdgeExitTests: XCTestCase {
         state.tabs = [tab]
         state.updateNormalTabs()
         state.focusingTab = tab
-        let session = SpaceSessionController(window: slot.shell!.window, windowId: state.windowId,
+        let session = SpaceSessionWindowController(window: slot.shell!.window, windowId: state.windowId,
             profileId: state.profileId, spaceId: "first", account: store.account,
             slot: slot, browserState: state, dormant: true)
         slot.registerWindow(session, for: "first")
         XCTAssertTrue(session.isPresented, "precondition: the Space is presented")
         slot.shell?.window.orderFront(nil)
+        session.mainSplitViewController.webContentContainerViewController.mountActiveTabForRestore()
         let deadline = Date().addingTimeInterval(2)
         while webView.window == nil, Date() < deadline {
             RunLoop.main.run(until: Date().addingTimeInterval(0.01))

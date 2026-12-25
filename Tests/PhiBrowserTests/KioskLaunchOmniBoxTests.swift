@@ -25,13 +25,14 @@ final class KioskLaunchOmniBoxTests: XCTestCase {
         try await super.tearDown()
     }
 
-    private func makeState() throws -> BrowserState {
+    private func makeState(isKioskWindow: Bool = false) throws -> BrowserState {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         self.directory = directory
         let store = LocalStore(account: Account(userID: UUID().uuidString), storeDirectoryURL: directory)
         self.store = store
-        return BrowserState(windowId: UUID().hashValue, localStore: store, profileId: "Default")
+        return BrowserState(windowId: UUID().hashValue, localStore: store, profileId: "Default",
+                            isKioskWindow: isKioskWindow)
     }
 
     private func makeModel() throws -> (OmniBoxViewModel, BrowserState) {
@@ -59,16 +60,34 @@ final class KioskLaunchOmniBoxTests: XCTestCase {
         model.submissionURLHandler = { handedOff.append($0) }
         model.updateInputText("example.com/a")
         deliver([["type": "url-what-you-typed", "contents": "https://example.com/a",
-                  "description": "", "destinationUrl": "https://example.com/a",
+                  "description": "Original", "destinationUrl": "https://example.com/a",
+                  "customTitle": "Inbox", "customIcon": "phi:phi-icon-mail",
                   "fillIntoEdit": "example.com/a", "line": 0, "hasTabMatch": true,
                   "allowedToBeDefaultMatch": true]],
                 query: "example.com/a", to: state)
 
+        let row = try XCTUnwrap(model.state.suggestions.first)
+        XCTAssertEqual(row.subtitle, "Original")
+        XCTAssertNil(row.openTabIcon)
+        XCTAssertFalse(row.hasTabMatch)
         model.handleEnterPressed(commandKeyPressed: true)
 
         XCTAssertEqual(handedOff, ["https://example.com/a"])
         XCTAssertTrue(chromiumSelections.isEmpty, "Chromium must not open the match in this window")
         XCTAssertTrue(state.tabs.isEmpty)
+    }
+
+    func testKioskURLKeepsPageMetadataWhenAnotherTabMatches() throws {
+        let state = try makeState(isKioskWindow: true)
+        let model = OmniBoxViewModel(windowState: state, searchEngineSpaceShortcutProvider: { false })
+        model.updateInputText("example.com")
+        deliver([["type": "history-url", "contents": "example.com", "description": "Original",
+                  "customTitle": "Inbox", "customIcon": "phi:phi-icon-mail", "hasTabMatch": true,
+                  "destinationUrl": "https://example.com/", "line": 0]], query: "example.com", to: state)
+        let row = try XCTUnwrap(model.state.suggestions.first)
+        XCTAssertEqual(row.subtitle, "Original")
+        XCTAssertNil(row.openTabIcon)
+        XCTAssertFalse(row.hasTabMatch)
     }
 
     func testHandedOffTypedTextResolvesToTheProcessedURL() throws {

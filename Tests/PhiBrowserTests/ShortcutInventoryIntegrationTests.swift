@@ -299,7 +299,8 @@ final class ShortcutInventoryIntegrationTests: XCTestCase {
         let releasedKey = ShortcutsKey(characters: "m", modifiers: [.command, .shift])
         let commands: [CommandWrapper] = [.IDC_FOCUS_NEXT_PANE, .IDC_FOCUS_PREVIOUS_PANE,
             .IDC_FOCUS_INACTIVE_POPUP_FOR_ACCESSIBILITY, .IDC_SHOW_AVATAR_MENU,
-            .IDC_TOGGLE_FULLSCREEN_TOOLBAR, .IDC_HELP_PAGE_VIA_MENU, .IDC_NEW_SPLIT_TAB]
+            .IDC_TOGGLE_FULLSCREEN_TOOLBAR, .IDC_HELP_PAGE_VIA_MENU, .IDC_NEW_SPLIT_TAB,
+            .IDC_TOGGLE_VERTICAL_TABS_COLLAPSE]
         install(Dictionary(uniqueKeysWithValues: commands.map { ($0, .custom(releasedKey)) }))
         let saved = Shortcuts.configuration.overrides
         let stale = commands.flatMap { command in

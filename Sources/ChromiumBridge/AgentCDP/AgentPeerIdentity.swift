@@ -495,6 +495,8 @@ struct AgentCompanion: Equatable {
             "agentSpace.spaces.listTabs",
             "agentSpace.spaces.openTab",
             "notification.show",
+            "notification.working",
+            "notification.revoke",
             "pageActions.register",
         ])
 

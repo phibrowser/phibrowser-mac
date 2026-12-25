@@ -50,7 +50,7 @@ class OmniBoxSuggestionCellView: NSTableCellView {
         label.isEditable = false
         label.isBordered = false
         label.backgroundColor = NSColor.clear
-        label.font = NSFont.systemFont(ofSize: 13, weight: .regular)
+        label.font = InterfaceTextSize.current.font(InterfaceTextSize.Base.Font.title)
         label.textColor = NSColor.labelColor.withAlphaComponent(0.9)
         label.phi.textColor = NSColor.black.withAlphaComponent(0.85) <> NSColor.white.withAlphaComponent(0.85)
         label.lineBreakMode = .byTruncatingTail
@@ -67,7 +67,7 @@ class OmniBoxSuggestionCellView: NSTableCellView {
         label.isEditable = false
         label.isBordered = false
         label.backgroundColor = NSColor.clear
-        label.font = NSFont.systemFont(ofSize: 12, weight: .regular)
+        label.font = InterfaceTextSize.current.font(InterfaceTextSize.Base.Font.subtitle)
         label.phi.textColor = NSColor.black.withAlphaComponent(0.3) <> NSColor.white.withAlphaComponent(0.3)
         label.lineBreakMode = .byTruncatingMiddle
         label.cell?.truncatesLastVisibleLine = true
@@ -96,6 +96,7 @@ class OmniBoxSuggestionCellView: NSTableCellView {
         return view
     }()
     
+    private var subtitleMinimumWidth: Constraint?
     private var subTitleTrailingConstraintToSwitchTabView: Constraint?
     private var subTitleTrailingConstraintToSuperView: Constraint?
     private var subTitleTrailingConstraintToCloseButton: Constraint?
@@ -149,28 +150,27 @@ class OmniBoxSuggestionCellView: NSTableCellView {
             make.leading.trailing.top.bottom.equalToSuperview()
         }
         
+        let textSize = InterfaceTextSize.current
         iconImageView.snp.makeConstraints { make in
             make.leading.equalToSuperview().offset(12)
             make.centerY.equalToSuperview()
-            make.width.height.equalTo(14)
+            make.width.height.equalTo(textSize.faviconSize(14))
         }
 
-        // Larger than the 14pt icon so four panes stay legible; centered on
-        // it so titles stay aligned with the other rows.
+        // Larger than the icon so four panes stay legible; centered on it so
+        // titles stay aligned with the other rows.
         splitFaviconView.snp.makeConstraints { make in
             make.center.equalTo(iconImageView)
-            make.width.height.equalTo(18)
+            make.width.height.equalTo(textSize.faviconSize(18))
         }
 
         titleLabel.snp.makeConstraints { make in
             make.leading.equalTo(iconImageView.snp.trailing).offset(5)
             make.centerY.equalToSuperview()
-            make.width.lessThanOrEqualToSuperview().multipliedBy(0.4)
         }
         
         titleLabel.setContentHuggingPriority(.required, for: .horizontal)
-        // Below the row's width so an uncapped split title truncates instead of widening the row;
-        // above the subtitle so the subtitle truncates first.
+        // Truncate the title after the subtitle reaches its preferred minimum width.
         titleLabel.setContentCompressionResistancePriority(.defaultLow + 1, for: .horizontal)
         
         subtitleLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
@@ -200,6 +200,8 @@ class OmniBoxSuggestionCellView: NSTableCellView {
         subtitleLabel.snp.makeConstraints { make in
             make.leading.equalTo(titleLabel.snp.trailing).offset(2)
             make.centerY.equalToSuperview()
+            subtitleMinimumWidth = make.width.greaterThanOrEqualTo(0)
+                .priority(ConstraintPriority.low.value + 2).constraint
         }
         subtitleLabel.snp.prepareConstraints { make in
             self.subTitleTrailingConstraintToSuperView = make.trailing.equalToSuperview().offset(-5).constraint
@@ -259,23 +261,14 @@ class OmniBoxSuggestionCellView: NSTableCellView {
             : suggestion.swapContentsAndDescription ? suggestion.title : suggestion.subtitle
         titleLabel.stringValue = title ?? ""
 
-        let titleSize = titleLabel.sizeThatFits(NSSize(width: CGFloat.greatestFiniteMagnitude, height: titleLabel.frame.height))
-        let maxTitleWidth: CGFloat = 200
-
-        titleLabel.snp.remakeConstraints { make in
-            make.leading.equalTo(iconImageView.snp.trailing).offset(5)
-            make.centerY.equalToSuperview()
-            if !suggestion.isNativeSplit, titleSize.width > maxTitleWidth {
-                make.width.equalTo(maxTitleWidth)
-            }
-        }
-
         if let subtitle, !subtitle.isEmpty {
             subtitleLabel.stringValue = "- \(subtitle)"
             subtitleLabel.isHidden = false
+            subtitleMinimumWidth?.update(offset: min(subtitleLabel.intrinsicContentSize.width, 120))
         } else {
             subtitleLabel.stringValue = ""
             subtitleLabel.isHidden = true
+            subtitleMinimumWidth?.update(offset: 0)
         }
         
         deleteButton.isHidden = !suggestion.canDelete
@@ -332,7 +325,7 @@ class OmniBoxSuggestionCellView: NSTableCellView {
         let isLightMode = (currentAppearance == .light)
         
         let isBuiltInIcon: Bool = {
-            guard let suggestion else { return false }
+            guard let suggestion, suggestion.openTabIcon == nil else { return false }
             if suggestion.faviconPageURL != nil || suggestion.keywordSearchFaviconURL != nil { return false }
             return suggestion.iconName != nil || suggestion.iconURL == nil || (suggestion.iconURL?.isEmpty ?? false)
         }()
@@ -439,7 +432,7 @@ class SwitchToTabView: NSView {
         l.isEditable = false
         l.isBordered = false
         l.drawsBackground = false
-        l.font = NSFont.systemFont(ofSize: 12, weight: .medium)
+        l.font = InterfaceTextSize.current.font(InterfaceTextSize.Base.Font.subtitle, weight: .medium)
         l.textColor = .tertiaryLabelColor
         l.lineBreakMode = .byTruncatingTail
         l.usesSingleLineMode = true

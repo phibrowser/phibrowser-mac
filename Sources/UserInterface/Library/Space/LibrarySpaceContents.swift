@@ -54,6 +54,10 @@ final class LibrarySpaceContents: ObservableObject {
             .store(in: &subscriptions)
     }
 
+    func bookmarksDidArrive() async {
+        for await arrived in bookmarkManager.$didApplyFirstStoreDelivery.values where arrived { return }
+    }
+
     /// One item per unit of the Pin facade (`PinList.units(of:)`).
     static func pinnedItems(_ rows: [PinRecord]) -> [Item] {
         PinList.units(of: rows).map { unit in

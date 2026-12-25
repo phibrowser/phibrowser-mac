@@ -348,7 +348,7 @@ public class ThemedHostingController<Content: View>: NSHostingController<AnyView
     }
 
     private static func resolveNonIncognitoContext() -> ThemeStateProvider {
-        if let controller = SpaceSessionControllersManager.shared.activeWindowController,
+        if let controller = BrowserWindowControllersManager.shared.activeWindowController,
            !controller.browserState.isIncognito {
             return controller.browserState.themeContext
         }
@@ -395,7 +395,7 @@ public class ThemedHostingView: NSHostingView<AnyView> {
     }
 
     private static func resolveNonIncognitoContext() -> ThemeStateProvider {
-        if let controller = SpaceSessionControllersManager.shared.activeWindowController,
+        if let controller = BrowserWindowControllersManager.shared.activeWindowController,
            !controller.browserState.isIncognito {
             return controller.browserState.themeContext
         }

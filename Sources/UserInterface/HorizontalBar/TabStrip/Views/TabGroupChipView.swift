@@ -25,7 +25,7 @@ private final class TabGroupChipImageView: NSImageView {
 final class TabGroupChipView: NSView {
     // MARK: - Metrics
 
-    static let height: CGFloat = 32
+    static var height: CGFloat { TabStripMetrics.Strip.tabHeight }
     // Aligned with `TabStripMetrics.Tab.cornerRadius` so the chip's
     // hover background reads at the same roundness as adjacent tabs.
     // Diverges from Figma's `rounded-[5px]` for that consistency
@@ -37,8 +37,12 @@ final class TabGroupChipView: NSView {
     static let dotSize: CGFloat = 16
     static let dotToLabelGap: CGFloat = 6
     static let labelRightPadding: CGFloat = 6
-    static let labelFont = NSFont.systemFont(ofSize: 13, weight: .semibold)
-    static let countFont = NSFont.systemFont(ofSize: 10, weight: .bold)
+    static var labelFont: NSFont {
+        InterfaceTextSize.current.font(InterfaceTextSize.Base.Font.title, weight: .semibold)
+    }
+    static var countFont: NSFont {
+        InterfaceTextSize.current.font(InterfaceTextSize.Base.Font.badge, weight: .bold)
+    }
     static let countHorizontalPadding: CGFloat = 6
     static let countVerticalPadding: CGFloat = 1
     static let countToLabelGap: CGFloat = 6
@@ -333,7 +337,8 @@ final class TabGroupChipView: NSView {
                                       width: Self.dotSize, height: Self.dotSize)
 
         let labelX = Self.leadingPadding + Self.dotSize + Self.dotToLabelGap
-        let labelHeight = ceil(Self.labelFont.ascender - Self.labelFont.descender + Self.labelFont.leading)
+        let labelFont = Self.labelFont
+        let labelHeight = ceil(labelFont.ascender - labelFont.descender + labelFont.leading)
         let collapseX = bounds.width - Self.labelRightPadding - Self.collapseControlSize
         let collapseY = (bounds.height - Self.collapseControlSize) / 2
         collapseImageView.frame = CGRect(x: collapseX,
@@ -475,7 +480,7 @@ final class TabGroupChipView: NSView {
     /// Prevent AppKit from treating chip-area mouseDown as a
     /// window-drag handle. The main window has
     /// `isMovableByWindowBackground = true`
-    /// (`SpaceSessionController.swift`), so without these two
+    /// (`BrowserWindowController.swift`), so without these two
     /// overrides drags on the chip would move the host window.
     /// `acceptsFirstResponder = true` matches `TabItemView` and is
     /// required for AppKit to treat this view as one that "responds

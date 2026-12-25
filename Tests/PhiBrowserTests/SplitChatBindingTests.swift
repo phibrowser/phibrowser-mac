@@ -59,14 +59,15 @@ final class SplitChatBindingTests: XCTestCase {
         XCTAssertEqual(state.chatIdentifier(for: state.tabs[1]), id1)
     }
 
-    func testResolverWhenNoPaneHasChatReturnsForegroundPane() throws {
+    func testResolverWhenNoPaneHasChatReturnsInvokingPane() throws {
         let state = try makeState()
         seed(state, guids: [1, 2])
         state.splits = [splitGroup(1, 2)]
         state.focuseTab(state.tabs[1])
 
+        let id1 = state.getTabIdentifier(for: state.tabs[0])
         let id2 = state.getTabIdentifier(for: state.tabs[1])
-        XCTAssertEqual(state.chatIdentifier(for: state.tabs[0]), id2)
+        XCTAssertEqual(state.chatIdentifier(for: state.tabs[0]), id1)
         XCTAssertEqual(state.chatIdentifier(for: state.tabs[1]), id2)
     }
 

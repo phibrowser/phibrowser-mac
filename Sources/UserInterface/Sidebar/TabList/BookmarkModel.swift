@@ -216,6 +216,12 @@ class Bookmark: WebContentRepresentable {
             faviconSnapshotUpdater?(data)
         }
     }
+
+    /// Mirrors the favicon stored on this bookmark's row without writing it back.
+    func applyStoredFaviconData(_ data: Data?) {
+        guard cachedFaviconData != data else { return }
+        cachedFaviconData = data
+    }
     
     private func setupObservers<Wrapper: WebContentWrapper & NSObject>(for wrapper: Wrapper?) {
         cancellables.forEach { $0.cancel() }
@@ -460,7 +466,6 @@ class BookmarkManager: ObservableObject {
                   left.secondaryTitle == right.secondaryTitle,
                   left.splitExtraPanes == right.splitExtraPanes,
                   left.profileId == right.profileId,
-                  left.cachedFaviconData == right.cachedFaviconData,
                   left.isFolder == right.isFolder,
                   bookmarkTreesMatch(left.children, right.children) else {
                 return false
@@ -549,6 +554,7 @@ class BookmarkManager: ObservableObject {
                 if existing.layout != bookmark.layout {
                     existing.layout = bookmark.layout
                 }
+                existing.applyStoredFaviconData(bookmark.cachedFaviconData)
             }
             bookmark.children.forEach(traverse)
         }

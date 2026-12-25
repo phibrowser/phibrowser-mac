@@ -64,7 +64,7 @@ final class ClearTabsTests: XCTestCase {
     private var accountDirectory: URL!
     private var store: LocalStore!
     private var state: ClearTabsRecordingState!
-    private var controller: SpaceSessionController!
+    private var controller: SpaceSessionWindowController!
     private var window: NSWindow!
     private var undoWindow: TestUndoWindow!
 
@@ -80,7 +80,7 @@ final class ClearTabsTests: XCTestCase {
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
                           styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        controller = SpaceSessionController(window: window, windowId: state.windowId,
+        controller = SpaceSessionWindowController(window: window, windowId: state.windowId,
             profileId: state.profileId, spaceId: state.spaceId, account: account, browserState: state, dormant: true)
         undoWindow = TestUndoWindow([state])
         TestUndoWindow.install([undoWindow])
@@ -314,7 +314,8 @@ final class ClearTabsTests: XCTestCase {
         state.tabs[2].groupToken = "group"
         state.groups["group"] = WebContentGroupInfo(token: "group", title: "Research", color: .blue, isCollapsed: true)
         state.splits = [SplitGroup(id: "background", tabIds: [2, 3],
-                                  layout: .horizontal, fractions: [0.35, 0.65], isPinned: false)]
+                                  layout: .horizontal, fractions: [0.35, 0.65], isPinned: false,
+                                  title: "Reading")]
         let batch = ClosedTabsSnapshot(tabs: state.clearAllTabsCandidates, state: state)
         XCTAssertEqual(batch.groups.first?.title, "Research")
         XCTAssertEqual(batch.groups.first?.color, "blue")
@@ -514,7 +515,7 @@ extension ClearTabsTests {
         let browserID = try XCTUnwrap(browser["windowId"] as? NSNumber).intValue
         let live = ClearTabsLiveState(windowId: browserID, localStore: store,
                                      profileId: LocalStore.defaultProfileId, spaceId: UUID().uuidString, isIncognito: true)
-        let session = SpaceSessionController(window: browserWindow, windowId: browserID, browserType: .incognito,
+        let session = SpaceSessionWindowController(window: browserWindow, windowId: browserID, browserType: .incognito,
             profileId: live.profileId, spaceId: live.spaceId, account: store.account, browserState: live, dormant: true)
         let liveUndoWindow = TestUndoWindow([live])
         TestUndoWindow.install([liveUndoWindow])
@@ -542,6 +543,8 @@ extension ClearTabsTests {
         let splitID = try XCTUnwrap(live.createSplit(leftTabId: original[1].guid, rightTabId: original[2].guid, layout: .horizontal))
         live.updateSplitRatio(splitID, ratio: 0.35)
         try await waitFor { live.splits.count == 1 }
+        live.renameSplit(splitID, to: " Reading ")
+        try await waitFor { live.splits.first?.title == "Reading" }
         original[foregroundIndex].webContentWrapper?.setAsActiveTab()
         live.focuseTab(original[foregroundIndex])
         bridge.updateTabGroupCollapsed(withWindowId: Int64(browserID), tokenHex: group, isCollapsed: collapsed)
@@ -571,6 +574,7 @@ extension ClearTabsTests {
             let split = try XCTUnwrap(live.splits.first)
             XCTAssertEqual(split.layout, .horizontal)
             XCTAssertEqual(try XCTUnwrap(split.pairRatio), 0.35, accuracy: 0.01)
+            XCTAssertEqual(split.title, "Reading")
             XCTAssertEqual(live.focusingTab?.guid, original[foregroundIndex].guid)
             await SpaceUndoCenter.shared.perform(redo: true, in: liveUndoWindow)
             try await waitFor { live.normalTabs.count == 1 }

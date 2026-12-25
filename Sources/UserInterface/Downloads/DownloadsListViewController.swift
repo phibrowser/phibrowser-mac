@@ -58,7 +58,7 @@ class DownloadsListViewController: ThemedHostingController<DownloadsListContentV
         #endif
         
         let contentView = DownloadsListContentView(downloadsManager: manager) { [weak browserState] in
-            guard let owner = browserState?.windowController,
+            guard let owner = browserState?.sessionWindowController,
                   let source = owner.window?.contentView else { return }
             owner.showLibrary(from: source, section: .downloads)
         }

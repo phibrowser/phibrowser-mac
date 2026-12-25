@@ -53,8 +53,9 @@ leaves the queue on the click, before the lookup finishes.
 A `working` card shows that the agent is still on a task. It renders like a
 running reply in Phi Chat: the agent avatar with a shimmering "Working" status
 and cycling dots, the `title`, and the `description` as the current activity
-beside the wandering accent dot. It has no button, and `button_title` is
-ignored.
+beside the wandering accent dot. A `description` of several lines is several
+activities: each line is a row with its own dot, cut to one line. It has no
+button, and `button_title` is ignored.
 
 - **Progress:** resend the same `task_id` with `kind: 'working'` and the new
   `description`. The card updates where it stands. It does not move to the

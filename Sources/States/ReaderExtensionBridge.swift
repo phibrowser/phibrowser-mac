@@ -263,7 +263,7 @@ enum ReaderExtensionBridge {
         // one it goes to the ACTIVE window's profile, which for a tab in a
         // background or hidden window (agent Spaces) is the wrong profile —
         // whose Mirage cannot see the tab. Address the owning window.
-        let windowId = SpaceSessionControllersManager.shared.getAllWindows()
+        let windowId = BrowserWindowControllersManager.shared.getAllWindows()
             .first(where: { controller in
                 controller.browserState.tabs.contains(where: { $0.guid == tab.guid })
             })?.browserState.windowId
@@ -347,7 +347,7 @@ enum ReaderExtensionBridge {
     /// off-strip tab Reader View can open over).
     @MainActor
     private static func findTab(_ tabId: Int) -> (tab: Tab, state: BrowserState)? {
-        for controller in SpaceSessionControllersManager.shared.getAllWindows() {
+        for controller in BrowserWindowControllersManager.shared.getAllWindows() {
             let state = controller.browserState
             if let tab = state.tabs.first(where: { $0.guid == tabId })
                 ?? state.peekState.peekTab(withId: tabId) {

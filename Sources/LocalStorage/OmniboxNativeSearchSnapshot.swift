@@ -29,6 +29,8 @@ struct OmniboxNativeEntity: Codable, Equatable, Sendable {
     var lastSeen: Double?
     /// Two to four panes, in layout order, for a split; nil otherwise.
     var panes: [OmniboxNativePane]?
+    /// Display only. The NTP resolves this picker value on demand.
+    var customIcon: String?
 
     var isSplit: Bool { panes != nil }
 }
@@ -241,12 +243,14 @@ enum OmniboxNativeSnapshotReader {
     /// rules (`entity`, `pinnedSplit`): a unit once, by its first member in
     /// sidebar order, every page an http or https page with a host, else left
     /// out; a split's panes titled by the Pin or else by the host.
+    /// A solo Pin carries its custom icon as the dev line's reader does
+    /// (`af07637b`); a pinned split carries none.
     static func pinEntity(id: String, title: String, url: String, panes: [(title: String, url: String)],
-                          lastSeen: Date?) -> OmniboxNativeEntity? {
+                          lastSeen: Date?, icon: String? = nil) -> OmniboxNativeEntity? {
         guard !id.isEmpty, let first = URL(string: url), isEntityURL(first) else { return nil }
         guard panes.count >= 2 else {
             return OmniboxNativeEntity(kind: .pin, entityID: id, title: title, url: first.absoluteString,
-                                       lastSeen: lastSeen?.timeIntervalSince1970)
+                                       lastSeen: lastSeen?.timeIntervalSince1970, customIcon: customIcon(icon))
         }
         let urls = panes.compactMap { URL(string: $0.url) }
         guard urls.count == panes.count, (2...4).contains(urls.count), urls.allSatisfy(isEntityURL) else { return nil }
@@ -266,7 +270,7 @@ enum OmniboxNativeSnapshotReader {
         let lastSeen = row.lastSeen?.timeIntervalSince1970
         guard let secondaryRaw = row.secondaryUrl, !secondaryRaw.isEmpty else {
             return OmniboxNativeEntity(kind: .bookmark, entityID: row.id, title: row.displayTitle,
-                                       url: url.absoluteString, lastSeen: lastSeen)
+                                       url: url.absoluteString, lastSeen: lastSeen, customIcon: customIcon(row.icon))
         }
         guard let secondary = URL(string: secondaryRaw) else { return nil }
         var urls: [URL] = [url, secondary]
@@ -282,7 +286,15 @@ enum OmniboxNativeSnapshotReader {
         }
         return OmniboxNativeEntity(kind: .bookmark, entityID: row.id,
                                    title: panes.map(\.title).joined(separator: OmniboxNativePane.titleSeparator),
-                                   url: url.absoluteString, lastSeen: lastSeen, panes: panes)
+                                   url: url.absoluteString, lastSeen: lastSeen, panes: panes,
+                                   customIcon: customIcon(row.icon))
+    }
+
+    /// The icon the NTP may show for an entity: a picker value (`phi:` or
+    /// `emoji:`) of at most 128 bytes, as the dev line's reader filters it.
+    static func customIcon(_ icon: String?) -> String? {
+        guard let icon, icon.utf8.count <= 128, icon.hasPrefix("phi:") || icon.hasPrefix("emoji:") else { return nil }
+        return icon
     }
 
     // Call inside the same FIFO selection job that waits for synchronous dispatch.
@@ -330,14 +342,15 @@ enum OmniboxNativeSnapshotReader {
         } catch SplitError.skip {
             return nil
         }
+        let icon = customIcon(row.icon)
         guard let split else {
             return OmniboxNativeEntity(kind: kind, entityID: row.guid, title: displayTitle(row),
-                url: row.url.absoluteString, lastSeen: row.lastSeen?.timeIntervalSince1970)
+                url: row.url.absoluteString, lastSeen: row.lastSeen?.timeIntervalSince1970, customIcon: icon)
         }
         return OmniboxNativeEntity(kind: kind, entityID: row.guid,
             title: split.panes.map(\.title).joined(separator: OmniboxNativePane.titleSeparator),
             url: row.url.absoluteString, lastSeen: split.lastSeen?.timeIntervalSince1970,
-            panes: split.panes)
+            panes: split.panes, customIcon: kind == .bookmark ? icon : nil)
     }
 
     private struct Split {

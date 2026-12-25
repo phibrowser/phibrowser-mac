@@ -123,6 +123,8 @@ struct WebContentHeaderView: View {
                     pinnedExtensions: extensionsModel.visiblePinnedExtensions,
                     showDownload: state.showDownloadButton,
                     showMemory: state.showMemoryButton,
+                    showLibrary: state.showLibraryButton,
+                    showArchive: state.showArchiveButton,
                     showFeedback: state.showFeedbackButton,
                     showChat: state.showChatButton,
                     isInPlaceholderMode: state.isInPlaceholderMode,
@@ -198,6 +200,8 @@ struct WebContentHeaderView: View {
             pinnedCount: extensionsModel.visiblePinnedExtensions.count,
             showDownload: state.showDownloadButton,
             showMemory: state.showMemoryButton,
+            showLibrary: state.showLibraryButton,
+            showArchive: state.showArchiveButton,
             showFeedback: state.showFeedbackButton,
             showChat: state.showChatButton
         )

@@ -130,4 +130,33 @@ final class SiteMemorySettingsTests: XCTestCase {
         XCTAssertThrowsError(try SiteMemoryMessageRouter.query(
             payload: #"{"host":"example.com"}"#, senderID: sender, settings: store))
     }
+
+    func testProfileCollectionPersistsPerProfileBesideSiteSwitches() throws {
+        let store = temporaryStore()
+        XCTAssertTrue(try store.profileCollectionEnabled(profileID: "Default"))
+        try store.setCollectionEnabled(false, for: "example.com", profileID: "Profile 2")
+        try store.setProfileCollectionEnabled(false, profileID: "Profile 2")
+
+        let reopened = SiteMemorySettingsStore(fileURL: store.fileURL)
+        XCTAssertFalse(try reopened.profileCollectionEnabled(profileID: "Profile 2"))
+        XCTAssertTrue(try reopened.profileCollectionEnabled(profileID: "Default"))
+        XCTAssertFalse(try reopened.collectionEnabled(for: "example.com", profileID: "Profile 2"))
+        XCTAssertTrue(try reopened.collectionEnabled(for: "other.com", profileID: "Profile 2"))
+
+        try reopened.setCollectionEnabled(true, for: "example.com", profileID: "Profile 2")
+        XCTAssertFalse(try reopened.profileCollectionEnabled(profileID: "Profile 2"))
+        try reopened.setProfileCollectionEnabled(true, profileID: "Profile 2")
+        XCTAssertTrue(try reopened.profileCollectionEnabled(profileID: "Profile 2"))
+        XCTAssertThrowsError(try reopened.setCollectionEnabled(false, for: "*", profileID: "Profile 2"))
+    }
+
+    func testUnreadableStorageNeverReportsProfileCollectionOn() throws {
+        let store = temporaryStore()
+        try FileManager.default.createDirectory(
+            at: store.fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("not json".utf8).write(to: store.fileURL)
+        XCTAssertThrowsError(try store.profileCollectionEnabled(profileID: "Default"))
+        XCTAssertThrowsError(try store.setProfileCollectionEnabled(true, profileID: "Default"))
+        XCTAssertThrowsError(try store.profileCollectionEnabled(profileID: ""))
+    }
 }

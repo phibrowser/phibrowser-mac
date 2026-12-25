@@ -151,6 +151,30 @@ final class PhiAlertTests: XCTestCase {
         XCTAssertEqual(returnedResponse, .OK)
     }
 
+    /// SwiftUI text fields in every window share one field editor, so typing
+    /// left in it by a dismissed alert crashes Undo in the next field.
+    func testDismissedTextInputLeavesNoTypingToUndoInTheNextOne() throws {
+        let sourceWindow = makeVisibleSourceWindow()
+        defer { sourceWindow.close() }
+
+        // Drained so the first alert's window is gone before the second opens.
+        try autoreleasepool {
+            let presenter = presentTextInputAlert(over: sourceWindow)
+            let editor = try textInputEditor(in: sourceWindow)
+            editor.insertText("testing", replacementRange: editor.selectedRange())
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.2))
+            XCTAssertEqual(editor.undoManager?.canUndo, true)
+            presenter.dismiss()
+        }
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.5))
+
+        let presenter = presentTextInputAlert(over: sourceWindow)
+        defer { presenter.dismiss() }
+        let editor = try textInputEditor(in: sourceWindow)
+        XCTAssertEqual(editor.string, "")
+        XCTAssertEqual(editor.undoManager?.canUndo, false)
+    }
+
     func testNonModalPresentationAttachesThePanelToTheParentWindow() throws {
         let parentWindow = makeParentWindow()
 
@@ -710,6 +734,30 @@ final class PhiAlertTests: XCTestCase {
         }
 
         return NSApp.runPhiAlert(configuration, relativeTo: sourceWindow)
+    }
+
+    private func presentTextInputAlert(over window: NSWindow) -> PhiAlertPresenter {
+        window.presentPhiAlert { dismiss in
+            PhiTextInputAlert(
+                title: "New Profile",
+                message: "Enter a name.",
+                initialText: "",
+                placeholder: "Profile name",
+                confirmTitle: "Create",
+                cancelTitle: "Cancel",
+                validate: { _ in .valid },
+                dismiss: dismiss,
+                onConfirm: { _ in }
+            )
+        }
+    }
+
+    private func textInputEditor(in window: NSWindow) throws -> NSTextView {
+        let deadline = Date(timeIntervalSinceNow: 3)
+        while !(window.attachedSheet?.firstResponder is NSTextView), Date() < deadline {
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+        }
+        return try XCTUnwrap(window.attachedSheet?.firstResponder as? NSTextView)
     }
 
     /// A destructive confirmation that keeps the Return key off every button.

@@ -246,7 +246,7 @@ final class ReaderPanelController {
     private func reveal(focusContent: Bool) {
         guard !isConcealedByInWindowOverlay,
               let parentWindow, anchorView?.window === parentWindow,
-              let content = browserState?.windowController?.mainSplitViewController
+              let content = browserState?.sessionWindowController?.mainSplitViewController
                 .webContentContainerViewController else { return }
         content.installPageOverlay(containerView)
         layoutOnAnchor()
@@ -398,7 +398,7 @@ final class ReaderPanelController {
             return true
         }
         if eventKeys.matches(Shortcuts.key(for: .IDC_FOCUS_LOCATION)) {
-            browserState?.windowController?.openLocationBar(nil)
+            browserState?.sessionWindowController?.openLocationBar(nil)
             return true
         }
         return false

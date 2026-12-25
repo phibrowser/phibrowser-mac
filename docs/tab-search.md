@@ -55,7 +55,7 @@ from row rendering, and views should not re-sort an already ranked snapshot.
 - [Search implementation](../Sources/UserInterface/SearchTabs)
 - [Action executor](../Sources/UserInterface/SearchTabs/SearchTabsActionExecutor.swift)
 - [Models](../Sources/UserInterface/SearchTabs/SearchTabsModels.swift)
-- [Session integration](../Sources/UserInterface/MainBrowserWindow/SpaceSessionController+Actions.swift)
+- [Session integration](../Sources/UserInterface/MainBrowserWindow/SpaceSessionWindowController+Actions.swift)
 - [Data tests](../Tests/PhiBrowserTests/SearchTabsDataTests.swift)
 
 Check empty and nonempty queries, missing providers, duplicate URLs with distinct

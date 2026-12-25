@@ -9,12 +9,23 @@ import SwiftUI
 struct OverlayToastView: View {
     let toast: OverlayToastItem
     var toastCenter: OverlayToastCenter = .shared
+    var usesWindowShadow = false
 
     private let cornerRadius: CGFloat = 10
-    private let maxWidth: CGFloat = 360
+    // Keep the shortcut beside its instruction when the action also needs space.
+    private var maxWidth: CGFloat {
+        toast.messageKeycap != nil && toast.action != nil ? 640 : 360
+    }
     @State private var naturalContentWidth: CGFloat = 0
+    @Environment(\.colorScheme) private var inheritedColorScheme
 
     var body: some View {
+        toastBody
+            .environment(\.colorScheme, toast.colorScheme ?? inheritedColorScheme)
+    }
+
+    @ViewBuilder
+    private var toastBody: some View {
         if let action = toast.action, action.usesWholeToast {
             Button {
                 action.handler()
@@ -32,8 +43,9 @@ struct OverlayToastView: View {
         }
     }
 
+    @ViewBuilder
     private var toastSurface: some View {
-        ZStack(alignment: .leading) {
+        let surface = ZStack(alignment: .leading) {
             naturalWidthProbe
             toastContent
                 .frame(width: preferredContentWidth, alignment: .leading)
@@ -43,10 +55,16 @@ struct OverlayToastView: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 11)
-        .overlayToastBackground(cornerRadius: cornerRadius)
-        .shadow(color: Color.black.opacity(0.15), radius: 20, x: 0, y: 10)
-        .shadow(color: Color.black.opacity(0.1), radius: 1, x: 0, y: 0)
+        .overlayToastBackground(cornerRadius: cornerRadius, colorScheme: toast.colorScheme)
         .contentShape(Rectangle())
+
+        if usesWindowShadow {
+            surface
+        } else {
+            surface
+                .shadow(color: Color.black.opacity(0.15), radius: 20, x: 0, y: 10)
+                .shadow(color: Color.black.opacity(0.1), radius: 1, x: 0, y: 0)
+        }
     }
 
     private var toastContent: some View {
@@ -57,9 +75,14 @@ struct OverlayToastView: View {
                     .fixedSize()
             }
 
+            if let secondaryAction = toast.secondaryAction {
+                OverlayToastBorderedActionButton(action: secondaryAction, toastID: toast.id, toastCenter: toastCenter, colorScheme: toast.colorScheme)
+                    .fixedSize()
+            }
+
             if let action = toast.action, !action.usesWholeToast {
                 if action.isBordered {
-                    OverlayToastBorderedActionButton(action: action, toastID: toast.id, toastCenter: toastCenter)
+                    OverlayToastBorderedActionButton(action: action, toastID: toast.id, toastCenter: toastCenter, colorScheme: toast.colorScheme)
                         .fixedSize()
                 } else {
                     Button {
@@ -93,7 +116,7 @@ struct OverlayToastView: View {
                     styledMessage(messageText)
                         .font(.system(size: 13, weight: .regular))
                         .overlayToastPrimaryStyle()
-                        .lineLimit(3)
+                        .lineLimit(toast.messageKeycap != nil && toast.action != nil ? nil : 3)
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier("overlayToast.message")
                 } else {
@@ -111,8 +134,8 @@ struct OverlayToastView: View {
     @ViewBuilder
     private func styledMessage(_ message: String) -> some View {
         if let keycap = toast.messageKeycap, !keycap.isEmpty,
-           let range = message.range(of: keycap) {
-            HStack(alignment: .firstTextBaseline, spacing: 0) {
+           let range = message.range(of: keycap, options: toast.action == nil ? [] : .backwards) {
+            let instruction = HStack(alignment: .firstTextBaseline, spacing: 0) {
                 Text(String(message[..<range.lowerBound]))
                 Text(keycap)
                     .monospaced()
@@ -124,6 +147,17 @@ struct OverlayToastView: View {
             }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(Text(message))
+
+            if toast.action != nil {
+                // Let very long translations wrap as a single sentence so
+                // the key stays in reading order.
+                ViewThatFits(in: .horizontal) {
+                    instruction.fixedSize(horizontal: true, vertical: false)
+                    Text(message)
+                }
+            } else {
+                instruction
+            }
         } else {
             Text(message)
         }
@@ -171,6 +205,65 @@ struct OverlayToastView: View {
     }
 }
 
+/// HTML fullscreen lifts the page above the window's toast container. Keep
+/// its origin and exit instruction at Chromium's security-surface level.
+final class ContentFullscreenHintPanel: NSPanel {
+    override var canBecomeKey: Bool { false }
+    override var canBecomeMain: Bool { false }
+
+    static func present(over window: NSWindow, message: String, keycap: String,
+                        defaults: UserDefaults = .standard) -> (() -> Void)? {
+        let preference = PhiPreferences.GeneralSettings.suppressContentFullscreenExitHint
+        guard !preference.loadValue(from: defaults) else { return {} }
+        guard window.isVisible, !window.isMiniaturized else { return nil }
+
+        let panel = ContentFullscreenHintPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
+                                               backing: .buffered, defer: false)
+        panel.isReleasedWhenClosed = false
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.collectionBehavior = [.fullScreenAuxiliary, .transient, .ignoresCycle]
+        panel.isMovable = false
+        panel.appearance = window.effectiveAppearance
+        let action = OverlayToastAction(title: OverlayToastCenter.fullscreenHintOptOutTitle,
+                                        isBordered: true) { [weak panel] in
+            defaults.set(true, forKey: preference.rawValue)
+            panel?.dismissHint()
+        }
+        let toast = OverlayToastItem(id: UUID(), title: "", message: message, duration: .infinity,
+                                     placement: .topCenter, action: action, messageKeycap: keycap)
+        // The panel fits the toast exactly, so only AppKit can draw outside its bounds.
+        panel.hasShadow = true
+        let host = NSHostingView(rootView: OverlayToastView(toast: toast, usesWindowShadow: true))
+        panel.contentView = host
+        panel.setContentSize(host.fittingSize)
+        window.addChildWindow(panel, ordered: .above)
+        // Attaching a child adopts the parent's level.
+        panel.level = NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue - 1)
+        panel.reposition()
+        for name in [NSWindow.didResizeNotification, NSWindow.didEnterFullScreenNotification] {
+            NotificationCenter.default.addObserver(panel, selector: #selector(reposition(_:)),
+                                                   name: name, object: window)
+        }
+        panel.orderFront(nil)
+        NSAccessibility.post(element: host, notification: .announcementRequested,
+                             userInfo: [.announcement: message, .priority: NSAccessibilityPriorityLevel.high.rawValue])
+        return { panel.dismissHint() }
+    }
+
+    @objc private func reposition(_ notification: Notification? = nil) {
+        guard let parent else { return }
+        setFrameTopLeftPoint(NSPoint(x: round(parent.frame.midX - frame.width / 2),
+                                     y: parent.frame.maxY - 45))
+    }
+
+    private func dismissHint() {
+        NotificationCenter.default.removeObserver(self)
+        parent?.removeChildWindow(self)
+        orderOut(nil)
+    }
+}
+
 private struct OverlayToastNaturalWidthKey: PreferenceKey {
     static var defaultValue: CGFloat = 0
 
@@ -183,6 +276,7 @@ private struct OverlayToastBorderedActionButton: NSViewRepresentable {
     let action: OverlayToastAction
     let toastID: UUID
     let toastCenter: OverlayToastCenter
+    let colorScheme: ColorScheme?
 
     func makeCoordinator() -> Coordinator {
         Coordinator(action: action, toastID: toastID, toastCenter: toastCenter)
@@ -199,6 +293,7 @@ private struct OverlayToastBorderedActionButton: NSViewRepresentable {
 
     func updateNSView(_ nsView: NSButton, context: Context) {
         nsView.title = action.title
+        nsView.appearance = colorScheme?.overlayToastAppearance
         context.coordinator.action = action
         context.coordinator.toastID = toastID
     }
@@ -275,12 +370,21 @@ private struct OverlayToastShareButton: NSViewRepresentable {
     }
 }
 
+private extension ColorScheme {
+    var overlayToastAppearance: NSAppearance? {
+        NSAppearance(named: self == .dark ? .darkAqua : .aqua)
+    }
+}
+
 private struct OverlayToastLegacyBackgroundView: NSViewRepresentable {
+    let colorScheme: ColorScheme?
+
     func makeNSView(context: Context) -> NSView {
         let view = ColoredVisualEffectView()
         view.material = .hudWindow
         view.blendingMode = .withinWindow
-        view.backgroundColor = NSColor.white
+        view.appearance = colorScheme?.overlayToastAppearance
+        view.backgroundColor = colorScheme == .dark ? .black : .white
         view.colorAlphaComponent = 0.5
         view.state = .active
         return view
@@ -291,12 +395,12 @@ private struct OverlayToastLegacyBackgroundView: NSViewRepresentable {
 
 private extension View {
     @ViewBuilder
-    func overlayToastBackground(cornerRadius: CGFloat) -> some View {
+    func overlayToastBackground(cornerRadius: CGFloat, colorScheme: ColorScheme?) -> some View {
         if #available(macOS 26.0, *) {
             self.glassEffect(.regular, in: .rect(cornerRadius: cornerRadius))
         } else {
             self
-                .background(OverlayToastLegacyBackgroundView())
+                .background(OverlayToastLegacyBackgroundView(colorScheme: colorScheme))
                 .clipShape(RoundedRectangle(cornerRadius: cornerRadius))
                 .overlay(
                     RoundedRectangle(cornerRadius: cornerRadius)

@@ -294,6 +294,7 @@ struct HeaderExtensionMenuButton: View {
         .background(
             AddressBarAnchorView { view in
                 anchorView = view
+                extensionManager?.popupAnchors.register(view, extensionId: nil)
             }
             .allowsHitTesting(false)
         )
@@ -437,6 +438,7 @@ private struct PinnedExtensionButton: View {
             .background(
                 AddressBarAnchorView { view in
                     anchorView = view
+                    manager.popupAnchors.register(view, extensionId: ext.id)
                 }
                 .allowsHitTesting(false)
             )

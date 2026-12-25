@@ -150,7 +150,7 @@ final class ChromiumHistoryProvider: NativeHistoryProviding {
             guard !host.isEmpty else { throw HistoryFailure.invalidHost }
         }
         let calendar = query.calendar
-        let horizon = calendar.date(byAdding: .day, value: -HistoryRetention.days, to: calendar.startOfDay(for: query.end))
+        let horizon = calendar.date(byAdding: .day, value: -HistoryRetentionPreference.value.queryHorizonDays, to: calendar.startOfDay(for: query.end))
         guard let begin = query.begin ?? horizon else { throw HistoryFailure.invalidQuery }
         let days = historyDayStarts(from: begin, to: query.end, calendar: calendar)
         return Range(begin: begin.timeIntervalSince1970, end: query.end.timeIntervalSince1970, host: host,

@@ -110,6 +110,32 @@ viewport-emulation commands or request system screen-capture access. Chromium
 internally adjusts capture parameters and restores them as part of screenshot
 handling. The native overlay is outside Chromium's captured surface.
 
+## Library Media sources
+
+The Media Sources menu controls visibility across Library windows. Only Phi
+Captures is enabled by default. Hiding that source preserves existing documents
+and does not change how page captures are saved.
+
+Until sources have been chosen once, Media shows checkboxes for Downloads,
+Desktop and Documents below the search field, all off. Done closes them for
+good; a choice made without Done also keeps them away after a relaunch.
+
+Downloads, Desktop and Documents each include images and videos directly in
+that folder. System Screenshots includes images marked by macOS with
+`com.apple.metadata:kMDItemIsScreenCapture` in all three folders, even when
+the individual folders are unchecked. Sources form a union. A screenshot in
+an enabled folder remains visible when System Screenshots is unchecked.
+External files stay in place and have no Phi editing or deletion actions.
+
+All Media panes in the process share one directory listener per required root
+and a single subscription to app activation and wake events. Changing a root's
+filter reuses its listener and preserves the identities of matching files.
+Closing the last pane or disabling all folder-backed sources releases the
+listeners and subscription. Directory changes trigger a coalesced
+background scan of that root only. Newly arriving files receive bounded retries
+for late metadata. In-place edits may only become visible on activation, wake
+or reopening Media because the parent directory may receive no event.
+
 ## Screenshot editor
 
 The editor opens after a successful clipboard copy as a child panel covering the

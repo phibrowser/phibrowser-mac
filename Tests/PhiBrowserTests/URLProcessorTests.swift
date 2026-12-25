@@ -19,6 +19,32 @@ final class URLProcessorTests: XCTestCase {
         }
     }
 
+    func testSiteSettingsUsesOnlyTheEncodedWebOrigin() {
+        let cases = [
+            ("https://www.example.com/docs/page?mode=compact&sort=title#section", "https%3A%2F%2Fwww.example.com"),
+            ("HTTPS://Example.com:8443/docs", "https%3A%2F%2Fexample.com%3A8443"),
+            ("https://sample-user:sample-value@example.com/docs", "https%3A%2F%2Fexample.com"),
+            ("https://example.com:443/path", "https%3A%2F%2Fexample.com"),
+            ("http://LOCALHOST:8080/path", "http%3A%2F%2Flocalhost%3A8080"),
+            ("http://[::1]:80/path", "http%3A%2F%2F%5B%3A%3A1%5D"),
+            ("https://bücher.example/path", "https%3A%2F%2Fxn--bcher-kva.example"),
+            ("https://b%C3%BCcher.example/path", "https%3A%2F%2Fxn--bcher-kva.example")
+        ]
+
+        for (page, encodedOrigin) in cases {
+            XCTAssertEqual(
+                URLProcessor.siteSettingsURL(for: page),
+                "chrome://settings/content/siteDetails?site=\(encodedOrigin)"
+            )
+        }
+    }
+
+    func testSiteSettingsFallsBackWhenThereIsNoWebOrigin() {
+        for page in ["", "about:blank", "chrome://settings", "file:///tmp/test.html"] {
+            XCTAssertEqual(URLProcessor.siteSettingsURL(for: page), "chrome://settings/content")
+        }
+    }
+
     func testOriginNavigationComparisonTreatsWWWAndRootSlashAsEquivalent() {
         XCTAssertTrue(
             URLProcessor.areEquivalentForOriginNavigation(

@@ -228,19 +228,95 @@ final class NotificationCardManager: ObservableObject {
         let expiresInSeconds: Int?
     }
 
+    private struct AgentWorkingRequest: Decodable {
+        let notificationId: String?
+        let title: String
+        let message: String?
+        let expiresInSeconds: Int?
+    }
+
+    private struct AgentRevokeRequest: Decodable {
+        let notificationId: String
+    }
+
+    private static let agentSessionRequired = #"{"ok":false,"error":"agent_session_required"}"#
+    private static let invalidParams = #"{"ok":false,"error":"invalid_params"}"#
+
+    /// The authenticated direct-agent session a request came from, or nil for
+    /// extension senders and the legacy Chromium message tunnel.
+    private func agentPrincipal(of context: ExtensionMessageContext) -> String? {
+        guard context.senderId == "cdp",
+              let principalId = context.driverPrincipalId, !principalId.isEmpty else { return nil }
+        return principalId
+    }
+
+    /// `notification.working`: shows a working card for the agent session, or
+    /// updates the one `notificationId` names where it stands. Only a working
+    /// card the same session showed and that is still up can be updated; a
+    /// closed or expired one answers `not_found`, so the sender stops.
+    func handleAgentWorkingRequest(context: ExtensionMessageContext) -> String {
+        guard let principalId = agentPrincipal(of: context) else { return Self.agentSessionRequired }
+        guard let data = context.payload.data(using: .utf8),
+              let request = try? JSONDecoder().decode(AgentWorkingRequest.self, from: data),
+              !request.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              (1...86_400).contains(request.expiresInSeconds ?? 300) else {
+            return Self.invalidParams
+        }
+        let notificationId: String
+        if let requested = request.notificationId {
+            let owned = queue.sync {
+                cards[requested].map { $0.kind == .working && $0.driverPrincipalId == principalId } ?? false
+            }
+            guard owned else { return #"{"ok":false,"error":"not_found"}"# }
+            notificationId = requested
+        } else {
+            notificationId = "agent-notification:\(UUID().uuidString)"
+        }
+        let timestamp = now()
+        let expiresAt = timestamp + Int64(request.expiresInSeconds ?? 300) * 1000
+        let payload: [String: AnyCodable] = [
+            "task_id": .string(notificationId),
+            "kind": .string(Card.Kind.working.rawValue),
+            "title": .string(request.title),
+            "description": .string(request.message ?? ""),
+            "timestamp": .string(String(timestamp)),
+            "expires_at": .string(String(expiresAt)),
+        ]
+        enqueueCard(envelope: ["messageId": .string(notificationId), "payload": .init(payload)],
+                    correlationId: context.requestId, driverPrincipalId: principalId)
+        return #"{"notificationId":"\#(notificationId)"}"#
+    }
+
+    /// `notification.revoke`: takes down a card the agent session showed, with
+    /// no decision event.
+    func handleAgentRevokeRequest(context: ExtensionMessageContext) -> String {
+        guard let principalId = agentPrincipal(of: context) else { return Self.agentSessionRequired }
+        guard let data = context.payload.data(using: .utf8),
+              let request = try? JSONDecoder().decode(AgentRevokeRequest.self, from: data),
+              !request.notificationId.isEmpty else {
+            return Self.invalidParams
+        }
+        let revoked: Bool = queue.sync {
+            guard let card = cards[request.notificationId],
+                  card.driverPrincipalId == principalId else { return false }
+            cards.removeValue(forKey: card.taskId)?.timer?.cancel()
+            order.removeAll { $0 == card.taskId }
+            publishLatestLocked()
+            return true
+        }
+        return revoked ? #"{"revoked":true}"# : #"{"revoked":false}"#
+    }
+
     /// App-level agent notifications reuse the card queue and popup preference.
     /// The acknowledgement is immediate; decisions are separate session-scoped events.
     func handleAgentRequest(context: ExtensionMessageContext) -> String {
-        guard context.senderId == "cdp",
-              let principalId = context.driverPrincipalId, !principalId.isEmpty else {
-            return #"{"ok":false,"error":"agent_session_required"}"#
-        }
+        guard let principalId = agentPrincipal(of: context) else { return Self.agentSessionRequired }
         guard let data = context.payload.data(using: .utf8),
               let request = try? JSONDecoder().decode(AgentNotificationRequest.self, from: data),
               !request.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               !request.message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               (1...86_400).contains(request.expiresInSeconds ?? 300) else {
-            return #"{"ok":false,"error":"invalid_params"}"#
+            return Self.invalidParams
         }
         let notificationId = "agent-notification:\(UUID().uuidString)"
         let timestamp = now()
@@ -325,7 +401,16 @@ final class NotificationCardManager: ObservableObject {
                         sendTimeout(card: evictedCard)
                     }
                 }
-                order.insert(taskId, at: 0)
+                // An agent session's working card stays in front of the cards
+                // that session shows while it is up: what is still running
+                // is not covered by the result of what has finished.
+                var index = 0
+                if kind == .action, let driverPrincipalId {
+                    index = order.prefix {
+                        cards[$0]?.kind == .working && cards[$0]?.driverPrincipalId == driverPrincipalId
+                    }.count
+                }
+                order.insert(taskId, at: index)
             }
             let card = Card(
                 taskId: taskId,

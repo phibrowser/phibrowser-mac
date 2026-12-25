@@ -21,8 +21,20 @@ import SwiftUI
 final class SideTabView: NSView {
     static let trailingHoverDeadZoneWidth: CGFloat = 6
 
+    static func rowInsets(isInGroup: Bool) -> NSEdgeInsets {
+        NSEdgeInsets(top: 2, left: WebContentConstant.edgesSpacing, bottom: 2,
+                     right: isInGroup ? 2 : WebContentConstant.edgesSpacing)
+    }
+
+    static func rowRect(in bounds: NSRect, isInGroup: Bool) -> NSRect {
+        let insets = rowInsets(isInGroup: isInGroup)
+        return NSRect(x: bounds.minX + insets.left, y: bounds.minY + insets.top,
+                      width: max(0, bounds.width - insets.left - insets.right),
+                      height: max(0, bounds.height - insets.top - insets.bottom))
+    }
+
     private static let cornerRadius: CGFloat = 8
-    private static let faviconSlotSize: CGFloat = 16
+    private static var faviconSlotSize: CGFloat { InterfaceTextSize.current.faviconSize(InterfaceTextSize.Base.Icon.favicon) }
     private static let buttonSize: CGFloat = 24
     private static let itemSpacing: CGFloat = 8
     private static let contentLeadingInset: CGFloat = 6
@@ -40,12 +52,24 @@ final class SideTabView: NSView {
     private let faviconView = SideTabFaviconView()
     private let muteButton = SideTabIconButton()
     private let titleView = SideTabTitleView()
+
+    var faviconAnchorView: NSView { faviconView }
     private let peekButton = SideTabPeekButton()
     private let closeButton = SideTabIconButton()
     private var shareInsteadButton: (offer: BrowserTabSharingState.ShareInsteadOffer, view: SideTabIconButton)?
     private let badgeView = SideTabCornerBadgeView()
     private var splitPlaceholder: SideTabSplitPlaceholderView?
     private var beingSharedOutlineHost: TabDecorativeHostingView?
+    /// Takes the title's place while `model.isEditingTitle`.
+    var titleEditor: NSView? {
+        didSet {
+            oldValue?.removeFromSuperview()
+            if let titleEditor {
+                contentView.addSubview(titleEditor)
+            }
+            needsLayout = true
+        }
+    }
 
     private var theme: Theme?
     private var phiAppearance: Appearance = .light
@@ -133,6 +157,9 @@ final class SideTabView: NSView {
                 self?.needsLayout = true
             }
             .store(in: &cancellables)
+        NotificationCenter.default.publisher(for: InterfaceTextSize.didChangeNotification)
+            .sink { [weak self] _ in self?.needsLayout = true }
+            .store(in: &cancellables)
     }
 
     override func viewDidChangeEffectiveAppearance() {
@@ -162,14 +189,7 @@ final class SideTabView: NSView {
         contentView.frame = bounds
         pressedScale.apply(model.isPressed, to: contentView.layer, in: bounds)
 
-        let leading = WebContentConstant.edgesSpacing
-        let trailing = model.isInGroup ? 2 : WebContentConstant.edgesSpacing
-        let rowRect = NSRect(
-            x: leading,
-            y: 2,
-            width: max(0, bounds.width - leading - trailing),
-            height: max(0, bounds.height - 4)
-        )
+        let rowRect = Self.rowRect(in: bounds, isInGroup: model.isInGroup)
 
         var tabRect = rowRect
         let splitDropSide = model.splitDropSide
@@ -229,9 +249,10 @@ final class SideTabView: NSView {
         }
 
         var titleMaxX = tabRect.maxX - Self.contentTrailingInset
-        let showsPeek = model.showsPeek
+        let isEditingTitle = model.isEditingTitle && titleEditor != nil
+        let showsPeek = model.showsPeek && !isEditingTitle
         let showsClose = (model.isHovered || model.isTouchRevealed)
-            && !showsPeek && splitDropSide == nil
+            && !showsPeek && splitDropSide == nil && !isEditingTitle
         peekButton.isHidden = !showsPeek
         closeButton.isHidden = !showsClose
         if showsPeek {
@@ -268,6 +289,17 @@ final class SideTabView: NSView {
             height: titleHeight
         )
         titleView.render(title: model.displayTitle, isShimmering: model.isShimmering)
+        titleView.isHidden = isEditingTitle
+        if let titleEditor {
+            titleEditor.isHidden = !isEditingTitle
+            let editorHeight = InterfaceTextSize.current.rowHeight(InterfaceTextSize.Base.Height.inlineRenameField)
+            titleEditor.frame = NSRect(
+                x: x,
+                y: midY - editorHeight / 2,
+                width: max(0, tabRect.maxX - Self.contentTrailingInset - x),
+                height: editorHeight
+            )
+        }
 
         let badgeSize = TabCornerBadgeMetrics.visualSize
         badgeView.frame = NSRect(
@@ -491,7 +523,7 @@ class SideTabIconButton: NSButton {
 /// Close button for a Peek attached to the row's tab: the peeked page's
 /// favicon, which dims behind a minus glyph on hover.
 final class SideTabPeekButton: SideTabIconButton {
-    private let faviconView = SideTabFaviconView()
+    private let faviconView = SideTabFaviconView(scalesWithTextSize: false)
     private let minusImage = NSImage(systemSymbolName: "minus", accessibilityDescription: nil)?
         .withSymbolConfiguration(.init(pointSize: 11, weight: .semibold))
     private var isTouchRevealed = false
@@ -508,7 +540,7 @@ final class SideTabPeekButton: SideTabIconButton {
     func render(model: TabViewModel, isTouchRevealed: Bool, dimmingEnabled: Bool,
                 theme: Theme?, appearance: Appearance) {
         self.isTouchRevealed = isTouchRevealed
-        let size = SideTabFaviconView.imageSize
+        let size = faviconView.imageSize
         faviconView.frame = NSRect(
             x: (bounds.width - size) / 2,
             y: (bounds.height - size) / 2,
@@ -536,8 +568,17 @@ final class SideTabPeekButton: SideTabIconButton {
 /// a dashed ring while the tab is unloaded, with the recording dot while the
 /// tab captures media.
 final class SideTabFaviconView: SideTabPassthroughView {
-    static let imageSize: CGFloat = 14
-    private static let imageCornerRadius: CGFloat = 3
+    private static let baseImageSize: CGFloat = 14
+    private static let baseImageCornerRadius: CGFloat = 3
+
+    static var imageSize: CGFloat { InterfaceTextSize.current.faviconSize(baseImageSize) }
+
+    /// False for a favicon inside a fixed-size button.
+    private let scalesWithTextSize: Bool
+
+    var imageSize: CGFloat { scalesWithTextSize ? Self.imageSize : Self.baseImageSize }
+
+    private var imageCornerRadius: CGFloat { Self.baseImageCornerRadius * imageSize / Self.baseImageSize }
 
     private let imageView = NSImageView()
     private let outlineLayer = CAShapeLayer()
@@ -547,12 +588,13 @@ final class SideTabFaviconView: SideTabPassthroughView {
     private var displayedSource: ImageSource?
 
     private enum ImageSource: Equatable {
-        case pinnedIcon(String)
+        case customIcon(String, size: CGFloat)
         case image(ObjectIdentifier)
         case remote(url: String?, revision: Int)
     }
 
-    override init(frame frameRect: NSRect) {
+    init(frame frameRect: NSRect = .zero, scalesWithTextSize: Bool = true) {
+        self.scalesWithTextSize = scalesWithTextSize
         super.init(frame: frameRect)
         wantsLayer = true
         layer?.masksToBounds = false
@@ -592,8 +634,8 @@ final class SideTabFaviconView: SideTabPassthroughView {
         outlineLayer.isHidden = !showsOutline
         if showsOutline {
             let outlineSize = TabCornerBadgeMetrics.discardedOutlineSize(
-                for: Self.imageSize,
-                cornerRadius: Self.imageCornerRadius
+                for: imageSize,
+                cornerRadius: imageCornerRadius
             )
             let rect = CGRect(
                 x: (bounds.width - outlineSize) / 2,
@@ -618,8 +660,8 @@ final class SideTabFaviconView: SideTabPassthroughView {
             let badge = recordingBadge ?? makeRecordingBadge()
             badge.update(isCapturingMedia: model.isCapturingMedia, isBeingShared: isBeingShared)
             let badgeSize = SideTabRecordingBadgeView.size
-            let imageMaxX = (bounds.width + Self.imageSize) / 2
-            let imageMinY = (bounds.height - Self.imageSize) / 2
+            let imageMaxX = (bounds.width + imageSize) / 2
+            let imageMinY = (bounds.height - imageSize) / 2
             badge.frame = NSRect(
                 x: imageMaxX + 3 - badgeSize,
                 y: imageMinY - 3,
@@ -647,19 +689,19 @@ final class SideTabFaviconView: SideTabPassthroughView {
     }
 
     private func layoutImage(scale: CGFloat) {
-        let size = Self.imageSize * scale
+        let size = imageSize * scale
         imageView.frame = NSRect(
             x: (bounds.width - size) / 2,
             y: (bounds.height - size) / 2,
             width: size,
             height: size
         )
-        imageView.layer?.cornerRadius = Self.imageCornerRadius * scale
+        imageView.layer?.cornerRadius = imageCornerRadius * scale
     }
 
     private func renderImage(model: TabViewModel) {
-        if let icon = model.pinnedIcon, IconPickerSelection.fromStorageValue(icon) != nil {
-            show(.pinnedIcon(icon), image: nil)
+        if let icon = model.customIcon, IconPickerSelection.fromStorageValue(icon) != nil {
+            show(.customIcon(icon, size: imageSize), image: nil)
         } else if let image = model.liveFaviconImage ?? model.profileFaviconImage {
             show(.image(ObjectIdentifier(image)), image: image)
         } else {
@@ -672,34 +714,15 @@ final class SideTabFaviconView: SideTabPassthroughView {
         displayedSource = source
         imageView.kf.cancelDownloadTask()
         switch source {
-        case .pinnedIcon(let icon):
-            imageView.image = IconPickerSelection.fromStorageValue(icon).flatMap(Self.image(for:))
+        case .customIcon(let icon, let size):
+            imageView.image = IconPickerSelection.fromStorageValue(icon)?.image(size: size)
         case .image:
             imageView.image = image
         case .remote(let url, _):
             imageView.setFavicon(
                 for: url,
-                configuration: FaviconConfiguration(cornerRadius: Self.imageCornerRadius)
+                configuration: FaviconConfiguration(cornerRadius: imageCornerRadius)
             )
-        }
-    }
-
-    private static func image(for selection: IconPickerSelection) -> NSImage? {
-        switch selection {
-        case .phiIcon(let id):
-            return NSImage(named: PhiIconCatalog.canonicalId(for: id) ?? id)
-        case .emoji(_, let text):
-            let size = NSSize(width: imageSize, height: imageSize)
-            return NSImage(size: size, flipped: false) { rect in
-                let string = NSAttributedString(
-                    string: text,
-                    attributes: [.font: NSFont.systemFont(ofSize: imageSize * 0.85)]
-                )
-                let textSize = string.size()
-                string.draw(at: NSPoint(x: rect.midX - textSize.width / 2,
-                                        y: rect.midY - textSize.height / 2))
-                return true
-            }
         }
     }
 
@@ -777,9 +800,9 @@ final class SideTabRecordingBadgeView: SideTabPassthroughView {
 /// The tab title: one clipped line that fades out at its trailing edge,
 /// with a moving shimmer while the page loads.
 final class SideTabTitleView: SideTabPassthroughView {
-    private static let font = NSFont.systemFont(ofSize: 13)
-    private static let emphasizedFont = NSFont.systemFont(ofSize: 13, weight: .medium)
-    static let titleHeight = ceil(font.ascender - font.descender + font.leading)
+    static var titleHeight: CGFloat {
+        InterfaceTextSize.current.lineHeight(InterfaceTextSize.Base.Font.title)
+    }
     private static let fadeWidth: CGFloat = 24
     private static let shimmerDuration: CFTimeInterval = 1.5
     private static let shimmerBandSize: CGFloat = 0.5
@@ -800,7 +823,7 @@ final class SideTabTitleView: SideTabPassthroughView {
         layer?.masksToBounds = true
         shimmerView.wantsLayer = true
         addSubview(shimmerView)
-        label.font = Self.font
+        label.font = Self.font(emphasized: false)
         label.lineBreakMode = .byClipping
         label.maximumNumberOfLines = 1
         label.cell?.truncatesLastVisibleLine = false
@@ -828,11 +851,19 @@ final class SideTabTitleView: SideTabPassthroughView {
     func setEmphasized(_ emphasized: Bool) {
         guard emphasized != isEmphasized else { return }
         isEmphasized = emphasized
-        label.font = emphasized ? Self.emphasizedFont : Self.font
+        label.font = Self.font(emphasized: emphasized)
         label.phi.setTextColor(emphasized ? .textPrimaryStrong : .textPrimary)
     }
 
+    private static func font(emphasized: Bool) -> NSFont {
+        InterfaceTextSize.current.font(InterfaceTextSize.Base.Font.title, weight: emphasized ? .medium : .regular)
+    }
+
     func render(title: String, isShimmering: Bool) {
+        let font = Self.font(emphasized: isEmphasized)
+        if label.font != font {
+            label.font = font
+        }
         if label.stringValue != title {
             label.stringValue = title
         }
@@ -1028,5 +1059,26 @@ struct TabSplitDropPlaceholder: View {
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(Color.secondary.opacity(0.65))
             }
+    }
+}
+
+extension IconPickerSelection {
+    /// The icon for AppKit views; an emoji is drawn into a `size` square.
+    func image(size: CGFloat) -> NSImage? {
+        switch self {
+        case .phiIcon(let id):
+            return NSImage(named: PhiIconCatalog.canonicalId(for: id) ?? id)
+        case .emoji(_, let text):
+            return NSImage(size: NSSize(width: size, height: size), flipped: false) { rect in
+                let string = NSAttributedString(
+                    string: text,
+                    attributes: [.font: NSFont.systemFont(ofSize: size * 0.85)]
+                )
+                let textSize = string.size()
+                string.draw(at: NSPoint(x: rect.midX - textSize.width / 2,
+                                        y: rect.midY - textSize.height / 2))
+                return true
+            }
+        }
     }
 }

@@ -148,6 +148,7 @@ extension PhiPreferences {
         case showBookmarkBarOnNewTabPage // In traditional layout, show bookmark bar on new tab page
         case alwaysShowURLPath // In address bar menu, always show full URL path
         case showTabPreviews // Whether open tabs use custom hover preview cards
+        case doubleClickToRenameTabs
         case doubleClickToCloseTabs // Close ordinary tabs with an unmodified double-click
         case directionalTabClosingEnabled // Show and enable closing ordinary tabs before or after an anchor
         case groupTabsOpenedFromLinks // A link opened in a new tab on purpose forms a tab group with its Opener
@@ -158,11 +159,15 @@ extension PhiPreferences {
         case sidebarHeaderShowsForward
         case sidebarHeaderShowsReload
         case sidebarBottomBarShowsProfile // Sidebar bottom bar entries the user can toggle from the sidebar context menu
+        case sidebarBottomBarShowsLibrary
+        case sidebarBottomBarShowsArchive
         case sidebarBottomBarShowsDownloads
         case sidebarBottomBarShowsMemory
         case sidebarBottomBarShowsFeedback
         case sidebarBottomBarShowsChat
         case topBarShowsProfile // Comfortable layout top bar entries the user can toggle from the tab strip context menu
+        case topBarShowsLibrary
+        case topBarShowsArchive
         case topBarShowsDownloads
         case topBarShowsMemory
         case topBarShowsFeedback
@@ -172,6 +177,8 @@ extension PhiPreferences {
         case keepPinnedTabsLoaded // Keep opened Pinned tabs in memory instead of letting them be unloaded; per-Mac, not synced
         case shortHighlightLinksEnabled // Use the sharing service for Copy Link to Highlight
         case spacesFeatureEnabled // Master gate for Spaces + profile management UI; defaults on, no user-facing toggle
+        case suppressBrowserFullscreenExitHint // Local to this Mac, shared across windows
+        case suppressContentFullscreenExitHint // Page fullscreen has a different exit gesture
         case suppressCloseIncognitoSpaceWarning // "Do not ask again" on the close-Incognito-Space confirmation
         case peekViewEnabled // Master gate for Peek View: the context-menu item and the automatic cross-site diversion
         case autoPeekViewEnabled // Sub-gate under peekViewEnabled: the automatic cross-site diversion from pinned/bookmark-bound tabs; explicit peeks are unaffected
@@ -204,6 +211,8 @@ extension PhiPreferences {
                 return false
             case .showTabPreviews:
                 return true
+            case .doubleClickToRenameTabs:
+                return true
             case .doubleClickToCloseTabs:
                 return false
             case .directionalTabClosingEnabled:
@@ -218,16 +227,21 @@ extension PhiPreferences {
                  .sidebarHeaderShowsForward,
                  .sidebarHeaderShowsReload,
                  .sidebarBottomBarShowsProfile,
+                 .sidebarBottomBarShowsLibrary,
                  .sidebarBottomBarShowsDownloads,
                  .sidebarBottomBarShowsMemory,
                  .sidebarBottomBarShowsFeedback,
                  .sidebarBottomBarShowsChat,
                  .topBarShowsProfile,
+                 .topBarShowsLibrary,
                  .topBarShowsDownloads,
                  .topBarShowsMemory,
                  .topBarShowsFeedback,
                  .topBarShowsChat:
                 return true
+            case .sidebarBottomBarShowsArchive,
+                 .topBarShowsArchive:
+                return false
             case .showOpenTabIndicators:
                 return false
             case .showUnloadedTabIndicators:
@@ -238,7 +252,8 @@ extension PhiPreferences {
                 return true
             case .spacesFeatureEnabled:
                 return true
-            case .suppressCloseIncognitoSpaceWarning:
+            case .suppressBrowserFullscreenExitHint, .suppressContentFullscreenExitHint,
+                 .suppressCloseIncognitoSpaceWarning:
                 return false
             case .peekViewEnabled:
                 return true
@@ -252,7 +267,11 @@ extension PhiPreferences {
         }
 
         func loadValue(from defaults: UserDefaults = .standard) -> Bool {
-            defaults.bool(forKey: rawValue, default: defaultValue)
+            // Existing close preferences take priority over the new rename default without a migration.
+            if self == .doubleClickToRenameTabs, Self.doubleClickToCloseTabs.loadValue(from: defaults) {
+                return false
+            }
+            return defaults.bool(forKey: rawValue, default: defaultValue)
         }
 
         /// The value on subscribe and on each change, on the thread that wrote
@@ -265,6 +284,9 @@ extension PhiPreferences {
         }
 
         static let sidebarMediaPresentationModeKey = "sidebarMediaPresentationMode"
+
+        /// Comma-separated `SidebarBottomBarItem` raw values, arranged by dragging.
+        static let sidebarBottomBarOrderKey = "sidebarBottomBarOrder"
 
         static func loadSidebarMediaPresentationMode(
             from defaults: UserDefaults = .standard
@@ -376,6 +398,18 @@ extension PhiPreferences {
 
         static func saveSidebarCollapsed(_ collapsed: Bool, to defaults: UserDefaults = .standard) {
             defaults.set(collapsed, forKey: sidebarCollapsedKey)
+        }
+
+        static let interfaceTextSizeKey = "interfaceTitleFontSize"
+
+        static func loadInterfaceTextSize(from defaults: UserDefaults = .standard) -> InterfaceTextSize {
+            (defaults.object(forKey: interfaceTextSizeKey) as? Int).flatMap(InterfaceTextSize.init(rawValue:)) ?? .standard
+        }
+
+        static func saveInterfaceTextSize(_ size: InterfaceTextSize, to defaults: UserDefaults = .standard) {
+            guard loadInterfaceTextSize(from: defaults) != size else { return }
+            defaults.set(size.rawValue, forKey: interfaceTextSizeKey)
+            NotificationCenter.default.post(name: InterfaceTextSize.didChangeNotification, object: nil)
         }
 
         static let layoutModeKey = "layoutMode"
@@ -607,11 +641,11 @@ extension PhiPreferences {
         }
 
         /// Profiles that belong to agents rather than the user, by profileId:
-        /// the dedicated agent profile and every profile an agent created with
-        /// `agentSpace.profiles.create { agentOnly: true }`. They are hidden from
+        /// the dedicated agent profile and profiles created or marked as
+        /// agent-only. They are hidden from
         /// every user-facing profile list and never synced
         /// (`ProfileManager.userAssignableProfiles`). Keyed by profileId, so a
-        /// rename keeps the mark; the profile's deletion drops it.
+        /// rename keeps the mark; conversion to a user profile or deletion drops it.
         static var agentOnlyProfileIds: Set<String> {
             var ids = Set(UserDefaults.standard.stringArray(forKey: agentOnlyProfileIdsKey) ?? [])
             if let dedicated = agentFallbackProfileId { ids.insert(dedicated) }
@@ -626,7 +660,7 @@ extension PhiPreferences {
             UserDefaults.standard.set(Array(ids).sorted(), forKey: agentOnlyProfileIdsKey)
         }
 
-        /// Drops the agent-only mark once `profileId` no longer exists.
+        /// Drops the agent-only mark on conversion to a user profile or deletion.
         static func forgetAgentOnlyProfile(_ profileId: String) {
             if agentFallbackProfileId == profileId { agentFallbackProfileId = nil }
             var ids = Set(UserDefaults.standard.stringArray(forKey: agentOnlyProfileIdsKey) ?? [])
@@ -877,6 +911,7 @@ extension PhiPreferences {
         private static let globalFolderKey = "PhiSaveForLaterFolder"
         private static let profileFolderOverridesKey = "PhiSaveForLaterProfileFolders"
         private static let autoSaveOnSiteActionsKey = "PhiSaveForLaterAutoSaveOnSiteActions"
+        private static let listedFolderPathsKey = "PhiSaveForLaterListedFolders"
 
         /// The user's opt-in for site-action auto-save (liking/bookmarking on
         /// supported sites triggers a save). Default off: auto-writing files
@@ -945,6 +980,26 @@ extension PhiPreferences {
         /// The folder a save from this profile writes into.
         static func effectiveFolderPath(forProfile profileId: String) -> String {
             folderOverride(forProfile: profileId) ?? globalFolderPath
+        }
+
+        /// The global folder and every per-profile override, possibly with
+        /// duplicates.
+        static var allFolderPaths: [String] {
+            let overrides = UserDefaults.standard
+                .dictionary(forKey: profileFolderOverridesKey) as? [String: String]
+            return [globalFolderPath] + (overrides?.values.filter { !$0.isEmpty } ?? [])
+        }
+
+        /// Folders this app has listed on a user's request, so a launch-time
+        /// read of them cannot be the first access macOS asks permission for.
+        static var listedFolderPaths: Set<String> {
+            Set(UserDefaults.standard.stringArray(forKey: listedFolderPathsKey) ?? [])
+        }
+
+        static func noteFolderListed(_ path: String) {
+            var paths = listedFolderPaths
+            guard paths.insert(path).inserted else { return }
+            UserDefaults.standard.set(Array(paths), forKey: listedFolderPathsKey)
         }
     }
 
@@ -1021,6 +1076,21 @@ extension PhiPreferences {
 
         func save(_ value: Bool) {
             UserDefaults.standard.set(value, forKey: rawValue)
+        }
+    }
+
+    /// Popovers shown only once; each records whether it has been shown.
+    enum OneTimePopover: String, CaseIterable {
+        case sidebarBottomBarArrange
+
+        private var defaultsKey: String { "oneTimePopoverShown.\(rawValue)" }
+
+        var hasShown: Bool {
+            UserDefaults.standard.bool(forKey: defaultsKey)
+        }
+
+        func markShown() {
+            UserDefaults.standard.set(true, forKey: defaultsKey)
         }
     }
 }

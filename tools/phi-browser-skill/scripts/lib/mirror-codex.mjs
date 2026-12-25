@@ -281,7 +281,7 @@ export function discoverCodexTranscript(taskId, agentPid) {
 
 // --- gate / filesystem helpers ------------------------------------------------
 
-function underCodex(agentPid) {
+export function underCodex(agentPid) {
   if (process.env.CODEX_THREAD_ID || process.env.CODEX_SANDBOX) return true
   try {
     if (agentPid) {

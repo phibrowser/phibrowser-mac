@@ -15,9 +15,8 @@ extension BrowserState {
     @MainActor
     func decorateOmniboxSnapshot(_ snapshot: OmniboxNativeSearchSnapshot,
                                  ticket: OmniboxQueryTicket) throws -> OmniboxNativeSearchSnapshot {
-        // Split panes support commands, but native bookmark/pin dispatch remains
-        // unavailable until the focused tab is standalone.
-        if let tab = focusingTab, splitGroup(forTabId: tab.guid) != nil {
+        // Grouped tabs and split panes support commands without pins or bookmarks.
+        if let tab = focusingTab, tab.groupToken != nil || splitGroup(forTabId: tab.guid) != nil {
             guard ticket.isValid(atUptimeNanoseconds: DispatchTime.now().uptimeNanoseconds) else {
                 throw OmniboxNativeQueryError.unavailable
             }
@@ -68,7 +67,7 @@ extension BrowserState {
               !PhiChromiumCoordinator.shared.isBackupImportInProgress,
               ApplicationState.shared.canUseBrowser,
               !ApplicationState.shared.isOmniboxAuthorityTransitioning,
-              !SpaceSessionControllersManager.shared.isGuestTransitionInteractionBlocked,
+              !BrowserWindowControllersManager.shared.isGuestTransitionInteractionBlocked,
               let controller = windowController, controller.browserState === self,
               !controller.isDormant, controller.isPresentedOrLegacy,
               controller.lifecycleWindow != nil,
@@ -77,7 +76,7 @@ extension BrowserState {
               groupOverviewState == nil, pendingSplitPreview == nil,
               visiblePeek(focusingTab: focusingTab) == nil else { return nil }
         if let tab = focusingTab,
-           tab.groupToken != nil || tabsAwaitingSplit.contains(tab.guid) ||
+           tabsAwaitingSplit.contains(tab.guid) ||
             pendingSplitPartnerByCustomGuid.values.contains(where: { $0.partnerTabIds(in: self).contains(tab.guid) }) {
             return nil
         }
@@ -107,6 +106,7 @@ extension BrowserState {
             AppLogDebug("[OmniboxNative] dispatch rejected: binding or scope changed")
             return nil
         }
+        guard focusingTab?.groupToken == nil else { return nil }
         if duplicatesSplit {
             guard entity.isSplit else { return nil }
             duplicateOmniboxSplit(entity)

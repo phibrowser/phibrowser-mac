@@ -262,27 +262,36 @@ struct NotificationMessageCardContent: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
+    /// The working card's activities: one per line of the message, so a
+    /// sender with several things running lists them in one card.
+    private var workingActivities: [String] {
+        card.message.split(whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+    }
+
     /// The working card's body, laid out like a running reply in Phi Chat:
-    /// what the agent is working on, then its current activity beside the
-    /// wandering dot.
+    /// what the agent is working on, then each current activity beside its
+    /// own wandering dot.
     private var workingBlock: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        let activities = workingActivities
+        return VStack(alignment: .leading, spacing: 6) {
             if !card.title.isEmpty {
                 Text(card.title)
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundColor(.primary)
                     .lineLimit(1)
             }
-            if !card.message.isEmpty {
+            ForEach(Array(activities.enumerated()), id: \.offset) { _, activity in
                 HStack(alignment: .center, spacing: 8) {
                     NotificationCardWorkingDot(isAnimating: isAnimating)
-                    Text(card.message)
+                    Text(activity)
                         .font(.system(size: 12))
                         .themedForeground(.custom(
                             light: NSColor.black.withAlphaComponent(0.4),
                             dark: NSColor.white.withAlphaComponent(0.6)
                         ))
-                        .lineLimit(3)
+                        .lineLimit(activities.count > 1 ? 1 : 3)
                         .truncationMode(.tail)
                 }
                 .accessibilityElement(children: .combine)

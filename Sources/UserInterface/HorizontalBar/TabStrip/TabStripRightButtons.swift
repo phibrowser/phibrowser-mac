@@ -17,6 +17,8 @@ struct TabStripRightButtons: View {
 
     /// Set once Sparkle has prepared a downloaded update for installation.
     @State private var availableUpdateVersion: String? = nil
+    /// True while the update the button stands for is being checked against the feed.
+    @State private var isCheckingForUpdate = false
 
     // Organize-tabs is unavailable when AI is disabled, in incognito windows,
     // or when there are too few eligible tabs. `@AppStorage` keeps the AI toggle
@@ -53,7 +55,7 @@ struct TabStripRightButtons: View {
         HStack(spacing: 6) {
             #if !PHI_OSS_BUILD
             if availableUpdateVersion != nil {
-                TabStripUpdateButton {
+                TabStripUpdateButton(isLoading: isCheckingForUpdate) {
                     AppController.shared.checkForUpdate(nil)
                 }
             }
@@ -91,6 +93,9 @@ struct TabStripRightButtons: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: .sparkleDidSkipUpdate)) { _ in
             availableUpdateVersion = nil
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .sparkleUpdateCheckingDidChange)) { notification in
+            isCheckingForUpdate = notification.userInfo?["isChecking"] as? Bool ?? false
         }
         #endif
         // The update action is text-based, unlike the other 24pt controls: the
@@ -136,6 +141,7 @@ private struct TabStripUpdateButton: View {
     private static let accessibilityIdentifier = "tabStrip.updateButton"
 
     @StateObject private var state = HoverableButtonState()
+    let isLoading: Bool
     let action: () -> Void
 
     private var title: String {
@@ -165,6 +171,9 @@ private struct TabStripUpdateButton: View {
             .help(title)
             .accessibilityIdentifier(Self.accessibilityIdentifier)
             .accessibilityLabel(Text(title))
+            .onChange(of: isLoading, initial: true) { _, isLoading in
+                state.isLoading = isLoading
+            }
     }
 }
 #endif

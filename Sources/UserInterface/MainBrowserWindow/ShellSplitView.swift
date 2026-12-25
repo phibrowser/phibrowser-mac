@@ -26,13 +26,51 @@ final class ShellSplitView: NSView {
     /// page area's in-flight frame, shows from the card's near edge on.
     struct SlidingPageCard {
         /// The presented page tree, filling the page area.
-        let view: NSView
+        weak var view: NSView?
         /// The card's frame in `view`. Its top, bottom and corners shape the
         /// near edge; where that edge is comes from the column.
         let frame: NSRect
         let cornerRadius: CGFloat
         /// The card's margin on the column's side with the column away.
         let margin: CGFloat
+
+        /// Masks `view` to everything on the far side of an edge at the
+        /// mask's x translation, with the card's near corners rounded there.
+        /// `size` is the container's, which `view` fills.
+        func installMask(in size: CGSize, onRight: Bool) -> CALayer? {
+            guard let view, let layer = view.layer else { return nil }
+            // Well past the container on every side the mask leaves open.
+            let reach = 4 * max(size.width, size.height)
+            let cardRect = view.convertToLayer(frame)
+            let x = onRight ? -reach : 0
+            let mask = CALayer()
+            mask.frame = CGRect(origin: .zero, size: size)
+            let cardPiece = CALayer()
+            cardPiece.frame = CGRect(x: x, y: cardRect.minY, width: reach, height: cardRect.height)
+            cardPiece.cornerRadius = cornerRadius
+            cardPiece.cornerCurve = .continuous
+            cardPiece.maskedCorners = onRight
+                ? [.layerMaxXMinYCorner, .layerMaxXMaxYCorner]
+                : [.layerMinXMinYCorner, .layerMinXMaxYCorner]
+            let above = CALayer()
+            above.frame = CGRect(x: x, y: cardRect.maxY, width: reach, height: reach)
+            let below = CALayer()
+            below.frame = CGRect(x: x, y: cardRect.minY - reach, width: reach, height: reach)
+            for piece in [cardPiece, above, below] {
+                piece.backgroundColor = NSColor.black.cgColor
+                mask.addSublayer(piece)
+            }
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            layer.mask = mask
+            CATransaction.commit()
+            return mask
+        }
+
+        func removeMask(_ mask: CALayer) {
+            guard let layer = view?.layer, layer.mask === mask else { return }
+            layer.mask = nil
+        }
     }
 
     static let slideAnimationKey = "shellSplit.slide"
@@ -45,10 +83,33 @@ final class ShellSplitView: NSView {
     let divider = ShellSplitDividerView()
     private weak var columnView: NSView?
     private weak var pageView: NSView?
+    /// Library, over the column at its own width (`ShellSplitGeometry.libraryWidth`).
+    var libraryPane: NSView? {
+        didSet {
+            guard libraryPane !== oldValue else { return }
+            oldValue?.removeFromSuperview()
+            guard let libraryPane else { return }
+            libraryPane.translatesAutoresizingMaskIntoConstraints = true
+            libraryPane.autoresizingMask = []
+            addSubview(libraryPane, positioned: .below, relativeTo: divider)
+            needsLayout = true
+        }
+    }
+    /// Fills in behind a page that moves with Library, which takes its backdrop along.
+    var movingPageBackdrop: NSView? {
+        didSet {
+            guard movingPageBackdrop !== oldValue else { return }
+            oldValue?.removeFromSuperview()
+            guard let movingPageBackdrop else { return }
+            movingPageBackdrop.frame = bounds
+            movingPageBackdrop.autoresizingMask = []
+            addSubview(movingPageBackdrop, positioned: .below, relativeTo: nil)
+        }
+    }
     /// The card a toggle's mask draws; nil leaves the page unmasked.
     var pageCard: (() -> SlidingPageCard?)?
     private var pageCardMask: CALayer?
-    private weak var maskedPageView: NSView?
+    private var maskedPageCard: SlidingPageCard?
     /// What a slide in flight takes off the page on the column's side, past
     /// the card's margin: the page area keeps its frame and its card, and
     /// the page in the card (`onPageInsetInFlight`) is laid out narrower.
@@ -131,8 +192,10 @@ final class ShellSplitView: NSView {
         NSAnimationContext.beginGrouping()
         NSAnimationContext.current.duration = 0
         NSAnimationContext.current.allowsImplicitAnimation = false
+        place(movingPageBackdrop, at: bounds)
         place(pageView, at: geometry.pageFrame(in: size))
         place(columnView, at: geometry.columnFrame(in: size))
+        place(libraryPane, at: geometry.libraryFrame(in: size))
         place(divider, at: geometry.dividerFrame(in: size))
         NSAnimationContext.endGrouping()
     }
@@ -258,47 +321,18 @@ final class ShellSplitView: NSView {
         onPageInsetInFlight?(inset)
     }
 
-    /// Masks `card.view` to everything on the far side of an edge at the
-    /// mask's x translation, with the card's near corners rounded there.
     private func maskPageCard(_ card: SlidingPageCard) -> CALayer? {
-        guard let layer = card.view.layer else { return nil }
-        let onRight = geometry.sidebarOnRight
-        // Well past the container on every side the mask leaves open.
-        let reach = 4 * max(bounds.width, bounds.height)
-        let cardRect = card.view.convertToLayer(card.frame)
-        let x = onRight ? -reach : 0
-        let mask = CALayer()
-        mask.frame = CGRect(origin: .zero, size: bounds.size)
-        let cardPiece = CALayer()
-        cardPiece.frame = CGRect(x: x, y: cardRect.minY, width: reach, height: cardRect.height)
-        cardPiece.cornerRadius = card.cornerRadius
-        cardPiece.cornerCurve = .continuous
-        cardPiece.maskedCorners = onRight
-            ? [.layerMaxXMinYCorner, .layerMaxXMaxYCorner]
-            : [.layerMinXMinYCorner, .layerMinXMaxYCorner]
-        let above = CALayer()
-        above.frame = CGRect(x: x, y: cardRect.maxY, width: reach, height: reach)
-        let below = CALayer()
-        below.frame = CGRect(x: x, y: cardRect.minY - reach, width: reach, height: reach)
-        for piece in [cardPiece, above, below] {
-            piece.backgroundColor = NSColor.black.cgColor
-            mask.addSublayer(piece)
-        }
         removePageCardMask()
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        layer.mask = mask
-        CATransaction.commit()
+        let mask = card.installMask(in: bounds.size, onRight: geometry.sidebarOnRight)
         pageCardMask = mask
-        maskedPageView = card.view
+        maskedPageCard = card
         return mask
     }
 
     private func removePageCardMask() {
-        if let pageCardMask, let layer = maskedPageView?.layer, layer.mask === pageCardMask {
-            layer.mask = nil
-        }
+        if let pageCardMask { maskedPageCard?.removeMask(pageCardMask) }
         pageCardMask = nil
+        maskedPageCard = nil
     }
 
     /// Takes the slide's animations off, leaving the panes at their frames.

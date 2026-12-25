@@ -21,7 +21,7 @@ class MainSplitViewController: NSViewController, BrowserThemeContextProviding {
 
     /// Resolved through the session's owning window, including while dormant
     /// or concealed. Presentation never changes sidebar ownership.
-    private var shellSplit: ShellSplitViewController? { state.windowController?.shellSplit }
+    private var shellSplit: ShellSplitViewController? { state.sessionWindowController?.shellSplit }
     private let sidebarGeometryChanges = PassthroughSubject<Void, Never>()
 
     /// An animated expansion of the window's sidebar has started and not
@@ -45,6 +45,41 @@ class MainSplitViewController: NSViewController, BrowserThemeContextProviding {
         if isHosted { return shellSplit?.sidebarWidth ?? 0 }
         guard let item = sideBarSplitViewItem, !item.isCollapsed else { return 0 }
         return item.viewController.view.frame.width
+    }
+
+    /// Standalone: Library over the sidebar, whose split item takes Library's width while it is open.
+    private struct LibraryCover {
+        let pane: LibraryPaneView
+        let edge: NSLayoutConstraint
+        let paneWidth: NSLayoutConstraint
+        let onRight: Bool
+        /// The sidebar's own width, to go back to.
+        let sidebarWidth: CGFloat
+        var width: CGFloat
+        var isClosing = false
+        /// The page pushes: it stays laid out beside a sidebar this wide, and the split moves for the rest.
+        var pushedPageInset: CGFloat?
+    }
+
+    private struct LibraryTween {
+        let start = CACurrentMediaTime()
+        let from: (pageEdge: CGFloat, paneOffset: CGFloat)
+        let to: (pageEdge: CGFloat, paneOffset: CGFloat)
+        let timing: LibrarySlide.Timing
+        let link: CADisplayLink
+    }
+
+    private var libraryCover: LibraryCover?
+    private var libraryTween: LibraryTween?
+    /// The split's left and right edges, which move together when Library pushes the page.
+    private var splitEdges: [NSLayoutConstraint] = []
+
+    override func viewDidLayout() {
+        super.viewDidLayout()
+        // A pushed page leaves the window free to get narrower than Library.
+        guard let libraryCover, libraryTween == nil, !libraryCover.isClosing, libraryCover.pushedPageInset != nil else { return }
+        let width = effectiveLibraryWidth(libraryCover.width)
+        if libraryCover.paneWidth.constant != width { layOutLibrary(pageEdge: width, paneOffset: 0) }
     }
 
     var sidebarCollapsedPublisher: AnyPublisher<Bool, Never> {
@@ -86,23 +121,39 @@ class MainSplitViewController: NSViewController, BrowserThemeContextProviding {
     func useMediaController(_ controller: SidebarMediaController) {
         guard sidebarMediaController !== controller else { return }
         sidebarMediaController = controller
-        verticalTabListViewController.useMediaController(controller)
-        floatingSidebarContent.useMediaController(controller)
+        if !isHosted {
+            standaloneSidebar.useMediaController(controller)
+        }
     }
-    private lazy var verticalTabListViewController: SidebarViewController = {
-        SidebarViewController(browserState: state, mediaController: sidebarMediaController)
+
+    /// The player this session's sidebars show: its window's.
+    var mediaController: SidebarMediaController { sidebarMediaController }
+
+    /// This Space's page of the window's sidebar: its pinned tabs and tab
+    /// list. Hosted, it shows in the shell's one sidebar
+    /// (`ShellSplitViewController.sidebar`) while its Space is presented.
+    private(set) lazy var sidebarPage = SidebarSpacePageViewController(state: state)
+
+    /// A standalone window's own sidebar, which only ever shows `sidebarPage`.
+    private lazy var standaloneSidebar: SidebarViewController = {
+        let sidebar = SidebarViewController(presented: PresentedSession(fixed: state),
+                                            mediaController: sidebarMediaController)
+        sidebar.present(sidebarPage)
+        return sidebar
     }()
 
-    /// Per-Space content only; the panel and its visibility belong to the shell.
-    /// Retaining this tree makes a return switch as ready as the docked sidebar.
-    private(set) lazy var floatingSidebarContent = FloatingSidebarViewController(
-        browserState: state, mediaController: sidebarMediaController)
+    /// This Space's page of the window's floating sidebar; the panel, its
+    /// sidebar and its visibility belong to the window
+    /// (`FloatingSidebarHostViewController`). Keeping the page makes a
+    /// return switch as ready as the docked sidebar's.
+    private(set) lazy var floatingSidebarPage = SidebarSpacePageViewController(state: state, style: .floating)
 
 
-    /// This window's sidebar controller. Exposed so `SpaceManager` can drive
-    /// the vertical-layout Space-switch push-in (snapshot a window's content
-    /// band, run the slide overlay) without reaching through private state.
-    var sidebarViewController: SidebarViewController { verticalTabListViewController }
+    /// The sidebar this session shows in: its window's own, or, hosted, the
+    /// shell's, once the session has a shell.
+    var sidebarViewController: SidebarViewController? {
+        isHosted ? shellSplit?.sidebar : standaloneSidebar
+    }
 
     let webContentContainerViewController: WebContentContainerViewController
 
@@ -174,8 +225,7 @@ class MainSplitViewController: NSViewController, BrowserThemeContextProviding {
         }
     }
 
-    /// Hosted: the page tree fills this view; the sidebar paints no backdrop
-    /// of its own since it sits on the shell column's.
+    /// Hosted: the page tree fills this view.
     private func setupHostedContent() {
         webContentContainerViewController.paintsOwnBackdrop = false
         addChild(webContentContainerViewController)
@@ -188,8 +238,6 @@ class MainSplitViewController: NSViewController, BrowserThemeContextProviding {
             content.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             content.trailingAnchor.constraint(equalTo: view.trailingAnchor),
         ])
-        verticalTabListViewController.paintsOwnBackdrop = false
-        addChild(verticalTabListViewController)
     }
 
     /// Applies the persisted split position now instead of waiting for the
@@ -239,8 +287,8 @@ class MainSplitViewController: NSViewController, BrowserThemeContextProviding {
             .store(in: &cancellables)
 
         // Track sidebar width changes from frame updates.
-        verticalTabListViewController.view.postsFrameChangedNotifications = true
-        NotificationCenter.default.publisher(for: NSView.frameDidChangeNotification, object: verticalTabListViewController.view)
+        standaloneSidebar.view.postsFrameChangedNotifications = true
+        NotificationCenter.default.publisher(for: NSView.frameDidChangeNotification, object: standaloneSidebar.view)
             .sink { [weak self] _ in
                 self?.updateSidebarWidth()
             }
@@ -271,7 +319,7 @@ class MainSplitViewController: NSViewController, BrowserThemeContextProviding {
     /// the appearance-time setup explicitly (idempotent) once visible again.
     func phiHandleRestoreFromMinimized() {
         viewWillAppear()
-        verticalTabListViewController.bindDownloadsManagerIfNeeded()
+        sidebarViewController?.bindDownloadsManagerIfNeeded()
         webContentContainerViewController.mountActiveTabForRestore()
     }
 
@@ -344,7 +392,7 @@ class MainSplitViewController: NSViewController, BrowserThemeContextProviding {
         guard sideBarSplitViewItem.isCollapsed == false else {
             return false
         }
-        return verticalTabListViewController.view.containsScreenLocation(screenLocation)
+        return standaloneSidebar.view.containsScreenLocation(screenLocation)
     }
 
     private func setupChildSplitViewController() {
@@ -357,11 +405,13 @@ class MainSplitViewController: NSViewController, BrowserThemeContextProviding {
         view.addSubview(splitViewController.view)
 
         splitViewController.view.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
+        splitEdges = [
+            splitViewController.view.leftAnchor.constraint(equalTo: view.leftAnchor),
+            splitViewController.view.rightAnchor.constraint(equalTo: view.rightAnchor)
+        ]
+        NSLayoutConstraint.activate(splitEdges + [
             splitViewController.view.topAnchor.constraint(equalTo: view.topAnchor),
-            splitViewController.view.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-            splitViewController.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            splitViewController.view.trailingAnchor.constraint(equalTo: view.trailingAnchor)
+            splitViewController.view.bottomAnchor.constraint(equalTo: view.bottomAnchor)
         ])
     }
 
@@ -378,7 +428,7 @@ class MainSplitViewController: NSViewController, BrowserThemeContextProviding {
         // edge is also the floating sidebar's trigger, and the reveal reports
         // the column as expanded, which hides the floating panel and moves the
         // top bar's borrowed buttons away while the pointer is still there.
-        sideBarSplitViewItem = NSSplitViewItem(viewController: verticalTabListViewController)
+        sideBarSplitViewItem = NSSplitViewItem(viewController: standaloneSidebar)
         sideBarSplitViewItem.minimumThickness = Self.leftItemMinWidth
         sideBarSplitViewItem.maximumThickness = Self.leftItemMaxWidth
         sideBarSplitViewItem.canCollapse = true
@@ -461,7 +511,7 @@ class MainSplitViewController: NSViewController, BrowserThemeContextProviding {
 
     private func setupTitlebarAwareLayout() {
         if let window = view.window, window.styleMask.contains(.fullSizeContentView) {
-            verticalTabListViewController.view.wantsLayer = true
+            standaloneSidebar.view.wantsLayer = true
             
             let titleBarHeight: CGFloat = 28
             let topInset = NSView()
@@ -469,22 +519,22 @@ class MainSplitViewController: NSViewController, BrowserThemeContextProviding {
             topInset.wantsLayer = true
             topInset.layer?.backgroundColor = NSColor.controlBackgroundColor.cgColor
             
-            verticalTabListViewController.view.addSubview(topInset)
+            standaloneSidebar.view.addSubview(topInset)
             
             NSLayoutConstraint.activate([
-                topInset.topAnchor.constraint(equalTo: verticalTabListViewController.view.topAnchor),
-                topInset.leadingAnchor.constraint(equalTo: verticalTabListViewController.view.leadingAnchor),
-                topInset.trailingAnchor.constraint(equalTo: verticalTabListViewController.view.trailingAnchor),
+                topInset.topAnchor.constraint(equalTo: standaloneSidebar.view.topAnchor),
+                topInset.leadingAnchor.constraint(equalTo: standaloneSidebar.view.leadingAnchor),
+                topInset.trailingAnchor.constraint(equalTo: standaloneSidebar.view.trailingAnchor),
                 topInset.heightAnchor.constraint(equalToConstant: titleBarHeight)
             ])
             
-            if let scrollView = verticalTabListViewController.view.subviews.first(where: { $0 is NSScrollView }) {
+            if let scrollView = standaloneSidebar.view.subviews.first(where: { $0 is NSScrollView }) {
                 scrollView.translatesAutoresizingMaskIntoConstraints = false
                 NSLayoutConstraint.activate([
                     scrollView.topAnchor.constraint(equalTo: topInset.bottomAnchor),
-                    scrollView.leadingAnchor.constraint(equalTo: verticalTabListViewController.view.leadingAnchor),
-                    scrollView.trailingAnchor.constraint(equalTo: verticalTabListViewController.view.trailingAnchor),
-                    scrollView.bottomAnchor.constraint(equalTo: verticalTabListViewController.view.bottomAnchor)
+                    scrollView.leadingAnchor.constraint(equalTo: standaloneSidebar.view.leadingAnchor),
+                    scrollView.trailingAnchor.constraint(equalTo: standaloneSidebar.view.trailingAnchor),
+                    scrollView.bottomAnchor.constraint(equalTo: standaloneSidebar.view.bottomAnchor)
                 ])
             }
         }
@@ -497,7 +547,7 @@ extension MainSplitViewController {
         guard sideBarSplitViewItem != nil else { return }
         let width = sidebarWidth
         sidebarGeometryChanges.send(())
-        guard width != Self.leftItemMinWidth else {
+        guard width != Self.leftItemMinWidth, libraryCover == nil else {
             return
         }
         AccountController.shared.localDataAccount?.userDefaults.setLastKnownSidebarWidth(width, for: SidebarPosition.effective)
@@ -569,7 +619,165 @@ extension MainSplitViewController {
     /// The docked sidebar's tab list position; see
     /// `SidebarTabListViewController.scrollOffset`.
     var sidebarTabListScrollOffset: NSPoint {
-        get { verticalTabListViewController.tabListScrollOffset }
-        set { verticalTabListViewController.tabListScrollOffset = newValue }
+        get { sidebarPage.tabListScrollOffset }
+        set { sidebarPage.tabListScrollOffset = newValue }
+    }
+}
+
+/// A hosted session's Library is the shell's. A standalone window's split is
+/// an `NSSplitView`, so its Library moves by layout, a frame at a time.
+extension MainSplitViewController: LibraryHost {
+    func showLibrary(_ pane: LibraryPaneView, width: CGFloat, pushesPage: Bool, animated: Bool) {
+        if isHosted {
+            shellSplit?.showLibrary(pane, width: width, pushesPage: pushesPage, animated: animated)
+            return
+        }
+        let start = libraryPosition
+        if let libraryCover, libraryCover.pane === pane {
+            self.libraryCover?.width = width
+            self.libraryCover?.isClosing = false
+        } else {
+            let onRight = SidebarPosition.isOnRight
+            let sidebarWidth = sidebarWidth
+            pane.paintsBackdrop = true
+            pane.translatesAutoresizingMaskIntoConstraints = false
+            view.addSubview(pane, positioned: .above, relativeTo: splitViewController.view)
+            let edge = onRight ? pane.rightAnchor.constraint(equalTo: view.rightAnchor)
+                : pane.leftAnchor.constraint(equalTo: view.leftAnchor)
+            let paneWidth = pane.widthAnchor.constraint(equalToConstant: width)
+            NSLayoutConstraint.activate([
+                pane.topAnchor.constraint(equalTo: view.topAnchor),
+                pane.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+                edge, paneWidth,
+            ])
+            libraryCover = LibraryCover(pane: pane, edge: edge, paneWidth: paneWidth, onRight: onRight,
+                                        sidebarWidth: sidebarWidth, width: width)
+            standaloneSidebar.setContentCovered(true)
+        }
+        let effectiveWidth = effectiveLibraryWidth(width)
+        if pushesPage {
+            let inset = libraryCover?.sidebarWidth
+            libraryCover?.pushedPageInset = inset
+        } else if libraryCover?.pushedPageInset != nil {
+            libraryCover?.pushedPageInset = effectiveWidth
+        }
+        tweenLibrary(from: start ?? (sidebarWidth, effectiveWidth), to: (effectiveWidth, 0), animated: animated)
+    }
+
+    func setLibraryWidth(_ width: CGFloat, pushesPage: Bool, animated: Bool) {
+        if isHosted {
+            shellSplit?.setLibraryWidth(width, pushesPage: pushesPage, animated: animated)
+            return
+        }
+        guard let libraryCover, !libraryCover.isClosing, libraryCover.width != width, let start = libraryPosition else { return }
+        self.libraryCover?.width = width
+        if pushesPage {
+            self.libraryCover?.pushedPageInset = libraryCover.pushedPageInset ?? effectiveLibraryWidth(libraryCover.width)
+        } else if libraryCover.pushedPageInset != nil {
+            self.libraryCover?.pushedPageInset = effectiveLibraryWidth(width)
+        }
+        tweenLibrary(from: start, to: (effectiveLibraryWidth(width), 0), timing: .resize, animated: animated)
+    }
+
+    func hideLibrary(animated: Bool) {
+        if isHosted {
+            shellSplit?.hideLibrary(animated: animated)
+            return
+        }
+        guard let libraryCover, let start = libraryPosition else { return }
+        self.libraryCover?.isClosing = true
+        if libraryCover.pushedPageInset != nil { self.libraryCover?.pushedPageInset = libraryCover.sidebarWidth }
+        // A sidebar collapsed under Library has no width to slide back to.
+        tweenLibrary(from: start, to: (libraryCover.sidebarWidth, effectiveLibraryWidth(libraryCover.width)),
+                     animated: animated && !isSidebarCollapsed)
+    }
+
+    private func effectiveLibraryWidth(_ width: CGFloat) -> CGFloat {
+        ShellSplitGeometry.effectiveLibraryWidth(width, inContainerOfWidth: view.bounds.width)
+    }
+
+    private var libraryPosition: (pageEdge: CGFloat, paneOffset: CGFloat)? {
+        guard let libraryCover else { return nil }
+        guard let libraryTween else {
+            return libraryCover.isClosing ? nil : (effectiveLibraryWidth(libraryCover.width), 0)
+        }
+        let progress = libraryTween.timing.progress(at: CACurrentMediaTime() - libraryTween.start)
+        let (from, to) = (libraryTween.from, libraryTween.to)
+        return (from.pageEdge + (to.pageEdge - from.pageEdge) * progress,
+                from.paneOffset + (to.paneOffset - from.paneOffset) * progress)
+    }
+
+    private func tweenLibrary(from: (pageEdge: CGFloat, paneOffset: CGFloat), to: (pageEdge: CGFloat, paneOffset: CGFloat),
+                              timing: LibrarySlide.Timing = .slide, animated: Bool) {
+        libraryTween?.link.invalidate()
+        libraryTween = nil
+        guard animated, LibrarySlide.shouldAnimate(in: view) else {
+            landLibrary()
+            return
+        }
+        let link = view.displayLink(target: self, selector: #selector(stepLibrary))
+        libraryTween = LibraryTween(from: from, to: to, timing: timing, link: link)
+        layOutLibrary(pageEdge: from.pageEdge, paneOffset: from.paneOffset)
+        link.add(to: .main, forMode: .common)
+        // The link gives no frames while the display sleeps.
+        DispatchQueue.main.asyncAfter(deadline: .now() + timing.duration * 2) { [weak self] in
+            guard let self, self.libraryTween?.link === link else { return }
+            self.landLibrary()
+        }
+    }
+
+    @objc private func stepLibrary() {
+        guard let libraryTween, let position = libraryPosition else { return }
+        if CACurrentMediaTime() - libraryTween.start >= libraryTween.timing.duration {
+            landLibrary()
+        } else {
+            layOutLibrary(pageEdge: position.pageEdge, paneOffset: position.paneOffset)
+        }
+    }
+
+    private func landLibrary() {
+        libraryTween?.link.invalidate()
+        libraryTween = nil
+        guard let libraryCover else { return }
+        guard libraryCover.isClosing else {
+            let width = effectiveLibraryWidth(libraryCover.width)
+            layOutLibrary(pageEdge: width, paneOffset: 0)
+            // The page was moved only for the way here.
+            if libraryCover.pushedPageInset == width { self.libraryCover?.pushedPageInset = nil }
+            return
+        }
+        splitEdges.forEach { $0.constant = 0 }
+        if isSidebarCollapsed {
+            pendingDockWidth = libraryCover.sidebarWidth
+        } else {
+            pinSidebar(to: libraryCover.sidebarWidth)
+            view.layoutSubtreeIfNeeded()
+        }
+        sideBarSplitViewItem.minimumThickness = Self.leftItemMinWidth
+        sideBarSplitViewItem.maximumThickness = Self.leftItemMaxWidth
+        // The pane is used again, and holds this constraint itself.
+        libraryCover.paneWidth.isActive = false
+        libraryCover.pane.removeFromSuperview()
+        self.libraryCover = nil
+        standaloneSidebar.setContentCovered(false)
+        updateSidebarWidth()
+    }
+
+    private func layOutLibrary(pageEdge: CGFloat, paneOffset: CGFloat) {
+        guard let libraryCover else { return }
+        libraryCover.edge.constant = libraryCover.onRight ? paneOffset : -paneOffset
+        // Only a pane that slides keeps its width; one that is in ends at the page.
+        libraryCover.paneWidth.constant = paneOffset > 0 ? effectiveLibraryWidth(libraryCover.width) : pageEdge
+        let inset = libraryCover.pushedPageInset ?? pageEdge
+        splitEdges.forEach { $0.constant = libraryCover.onRight ? inset - pageEdge : pageEdge - inset }
+        if !isSidebarCollapsed { pinSidebar(to: inset) }
+    }
+
+    /// Minimum and maximum meet, so the divider cannot be dragged.
+    private func pinSidebar(to width: CGFloat) {
+        guard let item = sideBarSplitViewItem else { return }
+        item.maximumThickness = max(width, item.minimumThickness)
+        item.minimumThickness = width
+        item.maximumThickness = width
     }
 }

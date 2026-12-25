@@ -7,12 +7,12 @@ import Combine
 /// Keeps Library navigation and storage attached to its originating browser.
 @MainActor
 final class LibraryWindowController: NSWindowController, NSWindowDelegate {
-    private(set) weak var browserOwner: SpaceSessionController?
+    private(set) weak var browserOwner: SpaceSessionWindowController?
     private let module: LibraryViewModule
     private var themeSubscription: AnyCancellable?
 
     init(parent: NSWindow, browserState: BrowserState) {
-        browserOwner = SpaceSessionControllersManager.shared.findControllerWith(window: parent)
+        browserOwner = BrowserWindowControllersManager.shared.findControllerWith(window: parent) as? SpaceSessionWindowController
         module = LibraryViewModule(browserState: browserState, presentation: .standalone)
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1120, height: 780),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],

@@ -6,15 +6,16 @@
 import Cocoa
 import Combine
 
-/// The shell window's one split: the sidebar column and the page area. It belongs to the window, not to any Space session,
-/// which is what makes the sidebar read as one sidebar across Space
-/// switches: its width, collapsed state, vibrancy backdrop and divider never
-/// rebuild when the presented session changes. A session contributes two
-/// views — its sidebar content (`SidebarViewController.view`, painting no
-/// backdrop of its own) into `sidebarHost`, and its page tree
-/// (`MainSplitViewController.view`) into `contentHost` — and the
-/// vertical-layout switch slides the sidebar band inside the column while
-/// the page area swaps underneath (`SpaceWindowSlot.HostedBandSlide`).
+/// The shell window's one split: the sidebar column and the page area. It belongs to the window, not to any Space session:
+/// its width, collapsed state, vibrancy backdrop and divider never rebuild
+/// when the presented session changes, and neither does the sidebar in the
+/// column (`sidebar`), whose header, Spaces strip and bottom bar follow the
+/// presented Space. A session contributes two views — its page of that
+/// sidebar (`SidebarSpacePageViewController`: pinned tabs and tab list), and
+/// its page tree (`MainSplitViewController.view`) into `contentHost` — and
+/// the vertical-layout switch slides the sidebar pages' bands inside the
+/// column while the page area swaps underneath
+/// (`SpaceWindowSlot.HostedBandSlide`).
 ///
 /// This controller is the sole owner of sidebar geometry: the width the
 /// user chose for each side, the collapsed state and the toggle in flight.
@@ -31,6 +32,24 @@ final class ShellSplitViewController: NSViewController {
     let floatingSidebarHost = FloatingSidebarHostViewController()
     private var cancellables = Set<AnyCancellable>()
     private var lastTraditionalLayout: Bool?
+
+    /// The window's one sidebar, in the column. Made when the first session
+    /// arrives, whose Space it starts on.
+    private(set) var sidebar: SidebarViewController?
+
+    /// The window's sidebar, made for `session` if this is the first one.
+    func sidebar(startingWith session: SpaceSessionWindowController) -> SidebarViewController {
+        if let sidebar { return sidebar }
+        loadViewIfNeeded()
+        let sidebar = SidebarViewController(
+            presented: PresentedSession(presenting: session.browserState),
+            mediaController: session.slot?.sidebarMediaController
+                ?? SidebarMediaController(browserState: session.browserState))
+        sidebar.paintsOwnBackdrop = false
+        self.sidebar = sidebar
+        sidebarHost.install(sidebar)
+        return sidebar
+    }
 
     private var sidebarOnRight = false
     private var side: SidebarPosition { sidebarOnRight ? .right : .left }
@@ -105,7 +124,10 @@ final class ShellSplitViewController: NSViewController {
         NotificationCenter.default.publisher(for: NSWindow.willEnterFullScreenNotification)
             .merge(with: NotificationCenter.default.publisher(for: NSWindow.willExitFullScreenNotification))
             .filter { [weak self] in ($0.object as? NSWindow) === self?.view.window }
-            .sink { [weak self] _ in self?.settleTransition() }
+            .sink { [weak self] _ in
+                self?.settleTransition()
+                self?.landLibrarySlide()
+            }
             .store(in: &cancellables)
         updateLayoutForHorizontalTabs()
         floatingSidebarHost.install(in: self)
@@ -157,6 +179,11 @@ final class ShellSplitViewController: NSViewController {
 
     private func updateToastOverlayInsets() {
         guard let toastOverlay else { return }
+        // Little of a pushed page is in view, so its toasts have the window.
+        guard library?.pushedPageInset == nil else {
+            toastOverlay.setContentInsets(NSEdgeInsetsZero)
+            return
+        }
         let pageArea = contentHost.view.convert(contentHost.view.bounds, to: view)
         toastOverlay.setContentInsets(NSEdgeInsets(
             top: 0, left: pageArea.minX, bottom: 0, right: view.bounds.width - pageArea.maxX))
@@ -183,11 +210,18 @@ final class ShellSplitViewController: NSViewController {
         takesPageSpaceSubject.removeDuplicates().eraseToAnyPublisher()
     }
 
-    var sidebarTakesPageSpace: Bool { transitions.columnTakesPageSpace }
+    var sidebarTakesPageSpace: Bool {
+        if librarySlide.isRunning, !librarySlide.movesPage { return false }
+        return isLibraryOpen || transitions.columnTakesPageSpace
+    }
 
     var isSidebarCollapsed: Bool { transitions.isCollapsed }
 
-    var sidebarWidth: CGFloat {
+    /// The width beside the page: Library's while it is open, else the column's.
+    var sidebarWidth: CGFloat { openLibraryWidth ?? userSidebarWidth }
+
+    /// The column's own width, 0 while collapsed: the width to remember for the window.
+    var userSidebarWidth: CGFloat {
         guard isViewLoaded, !transitions.isCollapsed else { return 0 }
         return splitView.geometry.effectiveWidth(inContainerOfWidth: containerWidth)
     }
@@ -202,8 +236,14 @@ final class ShellSplitViewController: NSViewController {
     func setSidebarCollapsed(_ collapsed: Bool, animated: Bool, completion: ((_ finished: Bool) -> Void)? = nil) {
         // A toggle during a hand-off starts from the hand-off's end state.
         floatingSidebarHost.finishSidebarHandOffImmediately()
-        sidebarHost.setResidentsHidden(false)
+        sidebarHost.setSidebarHidden(false)
         let target = isTraditionalLayout || collapsed
+        landLibrarySlide()
+        if library != nil {
+            // Under Library, where nothing shows. Library's owner sees the change and slides it out to the new state.
+            changeCollapsed(to: target, duration: nil, widensWindow: false, completion: completion)
+            return
+        }
         let shouldAnimate = animated && !floatingSidebarHost.prefersReducedMotion()
         if animated, transitions.isCollapsed != target,
            handOffSidebar(collapsing: target, animated: shouldAnimate, completion: completion) {
@@ -226,7 +266,7 @@ final class ShellSplitViewController: NSViewController {
     }
 
     func containsSidebarTabDragBoundary(at screenLocation: CGPoint) -> Bool {
-        guard !transitions.isCollapsed else { return false }
+        guard !transitions.isCollapsed, library == nil else { return false }
         return sidebarHost.view.containsScreenLocation(screenLocation)
     }
 
@@ -234,6 +274,7 @@ final class ShellSplitViewController: NSViewController {
         let right = SidebarPosition.isOnRight
         guard sidebarOnRight != right else { return }
         settleTransition()
+        landLibrarySlide()
         dividerDrag = nil
         let width = preferredWidth
         sidebarOnRight = right
@@ -282,15 +323,20 @@ final class ShellSplitViewController: NSViewController {
         } else if transitions.flight?.collapsing != true {
             geometry.preferredWidth = preferredWidth
         }
-        geometry.columnTakesPageSpace = transitions.columnTakesPageSpace
+        geometry.columnTakesPageSpace = sidebarTakesPageSpace
+        geometry.libraryWidth = library?.width
+        geometry.pushedPageInset = library?.pushedPageInset
+        geometry.isLibraryLeaving = library?.isClosing == true
         splitView.geometry = geometry
-        splitView.isColumnHidden = transitions.isCollapsed && transitions.flight == nil
+        let isCovered = library != nil && !(librarySlide.isRunning && library?.slidesOverTabs == true)
+        splitView.isColumnHidden = isCovered || (transitions.isCollapsed && transitions.flight == nil)
         // No divider on a collapsed edge or under a column in flight; one
         // that collapsed the column mid-drag keeps the drag.
-        splitView.divider.isHidden = !transitions.columnTakesPageSpace && dividerDrag == nil
+        // Library has a width of its own, which is not dragged.
+        splitView.divider.isHidden = library != nil || (!transitions.columnTakesPageSpace && dividerDrag == nil)
         collapsedSubject.send(transitions.isCollapsed)
         widthSubject.send(sidebarWidth)
-        takesPageSpaceSubject.send(transitions.columnTakesPageSpace)
+        takesPageSpaceSubject.send(sidebarTakesPageSpace)
     }
 
     /// The one way the collapsed state changes. `duration` is a whole
@@ -379,6 +425,7 @@ final class ShellSplitViewController: NSViewController {
 
     private func containerWidthDidChange() {
         settleTransition()
+        landLibrarySlide()
         widthSubject.send(sidebarWidth)
     }
 
@@ -424,7 +471,7 @@ final class ShellSplitViewController: NSViewController {
 
         let collapse = proposed < Self.leftItemMinWidth / 2
         if collapse != transitions.isCollapsed {
-            let animate = collapse && !floatingSidebarHost.prefersReducedMotion()
+            let animate = !floatingSidebarHost.prefersReducedMotion()
             changeCollapsed(to: collapse, duration: animate ? SidebarToggleAnimation.dragCollapseDuration : nil,
                             widensWindow: false)
         } else if !collapse {
@@ -582,6 +629,83 @@ final class ShellSplitViewController: NSViewController {
         collapsedToStore = nil
     }
 
+    // MARK: - Library
+
+    private struct LibraryState {
+        let pane: LibraryPaneView
+        var width: CGFloat
+        var isClosing = false
+        /// It is sliding in or out, over the tabs, rather than changing width.
+        var slidesOverTabs = false
+        /// With the page pushed, the width it gave up when that began.
+        var pushedPageInset: CGFloat?
+    }
+
+    private var library: LibraryState?
+    private let librarySlide = LibrarySlide()
+
+    /// Library covers the column, or is on its way in.
+    var isLibraryOpen: Bool { library?.isClosing == false }
+
+    private var openLibraryWidth: CGFloat? {
+        guard let library, !library.isClosing else { return nil }
+        return effectiveLibraryWidth(library.width)
+    }
+
+    private func effectiveLibraryWidth(_ width: CGFloat) -> CGFloat {
+        ShellSplitGeometry.effectiveLibraryWidth(width, inContainerOfWidth: containerWidth)
+    }
+
+    /// The page's near edge without Library: at the column, or at the card's margin with the column away.
+    private var pageEdgeWithoutLibrary: CGFloat {
+        transitions.isCollapsed ? splitView.pageCard?()?.margin ?? 0 : userSidebarWidth
+    }
+
+    /// Slides Library from `start` to where its state has it.
+    private func slideLibrary(from start: LibrarySlide.Position, overTabs: Bool, movesPage: Bool, timing: LibrarySlide.Timing = .slide, animated: Bool) {
+        guard var state = library else { return }
+        state.slidesOverTabs = overTabs
+        library = state
+        guard animated, LibrarySlide.shouldAnimate(in: view) else {
+            landLibrarySlide(force: true)
+            return
+        }
+        let width = effectiveLibraryWidth(state.width)
+        let end = state.isClosing
+            ? LibrarySlide.Position(pageEdge: pageEdgeWithoutLibrary, paneOffset: width, tabsOpacity: 1)
+            : LibrarySlide.Position(pageEdge: width, paneOffset: 0)
+        let showsTabs = overTabs && !transitions.isCollapsed
+        contentHost.setPageBackdropPaintsPageBackground(true)
+        splitView.movingPageBackdrop = movesPage ? splitView.movingPageBackdrop ?? makeBackdrop(matching: state.pane) : nil
+        librarySlide.run(.init(container: splitView, onRight: sidebarOnRight, pane: state.pane,
+                               column: showsTabs ? sidebarHost.view : nil, tabs: showsTabs ? sidebar?.view : nil,
+                               page: movesPage ? contentHost.view : nil,
+                               card: movesPage ? nil : splitView.pageCard?(),
+                               layOutPage: { [weak self] in self?.contentHost.setPageInsetInFlight($0) }),
+                         from: start, to: end, timing: timing) { [weak self] in self?.landLibrarySlide() }
+        applyState()
+    }
+
+    private func makeBackdrop(matching pane: LibraryPaneView) -> NSView {
+        let backdrop = BackdropContainerView()
+        backdrop.subtreeThemeSource = pane.subtreeThemeSource
+        return backdrop
+    }
+
+    /// Puts Library where its slide ends, now. `force` applies its state without a slide.
+    private func landLibrarySlide(force: Bool = false) {
+        guard librarySlide.isRunning || force else { return }
+        librarySlide.end()
+        splitView.movingPageBackdrop = nil
+        contentHost.setPageBackdropPaintsPageBackground(false)
+        if library?.isClosing == true {
+            library = nil
+            splitView.libraryPane = nil
+            floatingSidebarHost.setLibraryOpen(false)
+        }
+        applyState()
+    }
+
     // MARK: - Dock hand-off
 
     private var sidebarHandOffRun = 0
@@ -630,7 +754,7 @@ final class ShellSplitViewController: NSViewController {
         let run = sidebarHandOffRun
         // The panel covers the column throughout; the column's own rows
         // would show in or out under it.
-        sidebarHost.setResidentsHidden(true)
+        sidebarHost.setSidebarHidden(true)
         NSAnimationContext.runAnimationGroup { context in
             context.duration = FloatingSidebarHostViewController.sidebarHandOffDuration
             context.timingFunction = SidebarToggleAnimation.timingFunction
@@ -643,29 +767,21 @@ final class ShellSplitViewController: NSViewController {
         } completionHandler: { [weak self] in
             // A later toggle already finished this hand-off and may run its own.
             guard let self, sidebarHandOffRun == run else { return }
-            sidebarHost.setResidentsHidden(false)
+            sidebarHost.setSidebarHidden(false)
             floatingSidebarHost.finishSidebarHandOff()
         }
         return true
     }
 }
 
-/// The sidebar column: the vibrancy material and themed fill every Space's
-/// sidebar content shows through, and the host of that content. The
-/// backdrop follows the theme of the session the column stands for —
-/// normally the presented one; during a band slide the leaving one, whose
-/// theme is ramping to the entering Space's colors — through
-/// `BrowserThemeContextProviding`, which the views' theme lookup consults
-/// on the responder chain.
-///
-/// Every session of the slot keeps its sidebar content *resident* here —
-/// added once, sized with the column, hidden unless presented. That is what
-/// lets a Space switch start on the next frame: a resident view's layers
-/// exist and its layout is current, so presenting it is a flag flip, where
-/// a view brought into the window on the switch pays for its layer tree,
-/// its layout and the theme rebinds of everything in it first.
+/// The sidebar column: the vibrancy material and themed fill the window's
+/// sidebar shows through, and the host of that sidebar, which paints no
+/// backdrop of its own. The backdrop follows the theme of the session the
+/// column stands for — normally the presented one; during a band slide the
+/// entering one, whose colors it ramps to — through
+/// `BrowserThemeContextProviding`.
 final class ShellSidebarHostViewController: NSViewController, BrowserThemeContextProviding {
-    private(set) weak var themeSession: SpaceSessionController?
+    private(set) weak var themeSession: SpaceSessionWindowController?
 
     var providedBrowserThemeContext: BrowserThemeContext? {
         themeSession?.browserState.themeContext
@@ -683,158 +799,53 @@ final class ShellSidebarHostViewController: NSViewController, BrowserThemeContex
     }
 
     /// Points the backdrop at `session`'s theme.
-    func followTheme(of session: SpaceSessionController?) {
+    func followTheme(of session: SpaceSessionWindowController?) {
         themeSession = session
         backdrop.rebindThemeProvider()
     }
 
-    /// How firmly a resident's trailing edge follows the column's, and a
-    /// hidden one holds its width: above every default content preference
-    /// (`NSLayoutConstraint.Priority.defaultLow`), so a resident with no
+    /// How firmly the sidebar's trailing edge follows the column's: above
+    /// every default content preference
+    /// (`NSLayoutConstraint.Priority.defaultLow`), so a sidebar with no
     /// demand of its own spans the column exactly, and short of required, so
     /// one whose content insists on more width overruns the column, which
     /// clips it, instead of contending with the column's frame.
-    static let residentTrailingPriority = NSLayoutConstraint.Priority(259)
+    static let sidebarTrailingPriority = NSLayoutConstraint.Priority(259)
 
-    /// Hides the residents, leaving the backdrop, while the floating panel
-    /// covers the column in a hand-off
-    /// (`ShellSplitViewController.handOffSidebar(collapsing:completion:)`).
-    func setResidentsHidden(_ hidden: Bool) {
-        for resident in view.subviews where residentWidthConstraints[ObjectIdentifier(resident)] != nil {
-            resident.alphaValue = hidden ? 0 : 1
-        }
-    }
+    private weak var sidebarView: NSView?
 
-    /// Makes `sidebarView` resident in the column, hidden, filling it and
-    /// following its size. A view already resident is left as it is.
-    ///
-    /// Residents follow the column; the column never follows a resident: its
-    /// frame is the split's to set (`ShellSplitView`). The leading, top and
-    /// bottom edges are pinned outright and the trailing edge at
-    /// `residentTrailingPriority`. A resident tree can carry a minimum width
-    /// at a higher priority (an `NSHostingView` left with its default
+    /// Puts the window's sidebar in the column, filling it. The sidebar
+    /// follows the column; the column never follows the sidebar: its frame is
+    /// the split's to set (`ShellSplitView`). The leading, top and bottom
+    /// edges are pinned outright and the trailing edge at
+    /// `sidebarTrailingPriority`. A tree can carry a minimum width at a
+    /// higher priority (an `NSHostingView` left with its default
     /// `sizingOptions` pins its SwiftUI content's minimum and maximum width
     /// at 999.9); such a tree overruns a narrower column, which is visible
     /// and fixable where it happens.
-    ///
-    /// Only the presented resident follows the column's width live. A hidden
-    /// one holds its width (`heldWidth`, at the same priority) and catches up
-    /// once the column has stopped changing: AppKit lays out hidden views
-    /// too, so with every resident following, a divider drag re-laid out
-    /// every Space's sidebar on every frame. They are caught up well before
-    /// a switch can present one, so presenting stays a flag flip. Nothing
-    /// moves a hidden resident during a toggle: the column slides by its
-    /// layer, and its frame stays put.
-    func host(_ sidebarView: NSView) {
-        guard sidebarView.superview !== view else { return }
-        sidebarView.removeFromSuperview()
-        sidebarView.isHidden = true
+    func install(_ sidebar: SidebarViewController) {
+        guard sidebarView == nil else { return }
+        addChild(sidebar)
+        let sidebarView = sidebar.view
+        self.sidebarView = sidebarView
         sidebarView.frame = view.bounds
         sidebarView.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(sidebarView)
         let trailing = sidebarView.trailingAnchor.constraint(equalTo: view.trailingAnchor)
-        trailing.priority = Self.residentTrailingPriority
-        let heldWidth = sidebarView.widthAnchor.constraint(equalToConstant: view.bounds.width)
-        heldWidth.priority = Self.residentTrailingPriority
-        residentWidthConstraints[ObjectIdentifier(sidebarView)] = ResidentWidthConstraints(
-            trailing: trailing,
-            heldWidth: heldWidth
-        )
+        trailing.priority = Self.sidebarTrailingPriority
         NSLayoutConstraint.activate([
             sidebarView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             sidebarView.topAnchor.constraint(equalTo: view.topAnchor),
             sidebarView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-            heldWidth,
+            trailing,
         ])
     }
 
-    /// Shows a resident `sidebarView` as the column's content, above the
-    /// other resident views. The reorder is a sort, not a re-add: re-adding
-    /// takes the view out of the window and back, which is the cost
-    /// residency exists to avoid.
-    func present(_ sidebarView: NSView) {
-        host(sidebarView)
-        if let constraints = residentWidthConstraints[ObjectIdentifier(sidebarView)] {
-            constraints.heldWidth.isActive = false
-            constraints.trailing.isActive = true
-        }
-        sidebarView.isHidden = false
-        if view.subviews.last !== sidebarView {
-            let presented = Unmanaged.passUnretained(sidebarView).toOpaque()
-            view.sortSubviews({ a, b, context in
-                let presented = context!
-                if Unmanaged.passUnretained(a).toOpaque() == presented { return .orderedDescending }
-                if Unmanaged.passUnretained(b).toOpaque() == presented { return .orderedAscending }
-                return .orderedSame
-            }, context: presented)
-        }
-    }
-
-    /// Hides a resident `sidebarView`; it stays resident for its next turn.
-    func conceal(_ sidebarView: NSView) {
-        guard sidebarView.superview === view else { return }
-        sidebarView.isHidden = true
-        if let constraints = residentWidthConstraints[ObjectIdentifier(sidebarView)] {
-            constraints.heldWidth.constant = view.bounds.width
-            constraints.trailing.isActive = false
-            constraints.heldWidth.isActive = true
-        }
-    }
-
-    /// Takes `sidebarView` out of the column for good: its session is
-    /// leaving the shell.
-    func evict(_ sidebarView: NSView) {
-        guard sidebarView.superview === view else { return }
-        // The held width is the view's own constraint and would outlive the
-        // removal, following the view wherever it goes next.
-        residentWidthConstraints.removeValue(forKey: ObjectIdentifier(sidebarView))?
-            .heldWidth.isActive = false
-        sidebarView.removeFromSuperview()
-        sidebarView.translatesAutoresizingMaskIntoConstraints = true
-        sidebarView.isHidden = false
-    }
-
-    private struct ResidentWidthConstraints {
-        /// Follows the column; active while the resident is presented.
-        let trailing: NSLayoutConstraint
-        /// Holds a width; active while the resident is hidden.
-        let heldWidth: NSLayoutConstraint
-    }
-
-    private var residentWidthConstraints: [ObjectIdentifier: ResidentWidthConstraints] = [:]
-    private var heldWidthSyncWorkItem: DispatchWorkItem?
-    /// Quiet period after the column's last width change before the hidden
-    /// residents take the new width.
-    private static let heldWidthSyncDelay: TimeInterval = 0.2
-
-    override func viewDidLoad() {
-        super.viewDidLoad()
-        view.postsFrameChangedNotifications = true
-        NotificationCenter.default.addObserver(
-            self,
-            selector: #selector(columnFrameDidChange),
-            name: NSView.frameDidChangeNotification,
-            object: view
-        )
-    }
-
-    @objc private func columnFrameDidChange(_ notification: Notification) {
-        heldWidthSyncWorkItem?.cancel()
-        let workItem = DispatchWorkItem { [weak self] in
-            self?.heldWidthSyncWorkItem = nil
-            self?.syncHeldWidths()
-        }
-        heldWidthSyncWorkItem = workItem
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.heldWidthSyncDelay, execute: workItem)
-    }
-
-    /// Brings every hidden resident to the column's current width.
-    private func syncHeldWidths() {
-        let width = view.bounds.width
-        for constraints in residentWidthConstraints.values
-        where constraints.heldWidth.isActive && constraints.heldWidth.constant != width {
-            constraints.heldWidth.constant = width
-        }
+    /// Hides the sidebar, leaving the backdrop, while the floating panel
+    /// covers the column in a hand-off
+    /// (`ShellSplitViewController.handOffSidebar(collapsing:completion:)`).
+    func setSidebarHidden(_ hidden: Bool) {
+        sidebarView?.alphaValue = hidden ? 0 : 1
     }
 }
 
@@ -846,7 +857,7 @@ final class ShellSidebarHostViewController: NSViewController, BrowserThemeContex
 /// switch ramps this one backdrop on the slide's clock, in step with the
 /// column, instead of leaving the frame to the leaving tree's theme.
 final class ShellContentHostViewController: NSViewController, BrowserThemeContextProviding {
-    private(set) weak var themeSession: SpaceSessionController?
+    private(set) weak var themeSession: SpaceSessionWindowController?
 
     var providedBrowserThemeContext: BrowserThemeContext? {
         themeSession?.browserState.themeContext
@@ -865,7 +876,7 @@ final class ShellContentHostViewController: NSViewController, BrowserThemeContex
     }
 
     /// Points the backdrop at `session`'s theme.
-    func followTheme(of session: SpaceSessionController?) {
+    func followTheme(of session: SpaceSessionWindowController?) {
         themeSession = session
         backdrop.rebindThemeProvider()
     }
@@ -934,5 +945,52 @@ final class ShellContentHostViewController: NSViewController, BrowserThemeContex
     func evict(_ contentView: NSView) {
         contentView.removeFromSuperview()
         contentView.isHidden = false
+    }
+}
+
+extension ShellSplitViewController: LibraryHost {
+    func showLibrary(_ pane: LibraryPaneView, width: CGFloat, pushesPage: Bool, animated: Bool) {
+        floatingSidebarHost.finishSidebarHandOffImmediately()
+        settleTransition()
+        let newWidth = effectiveLibraryWidth(width)
+        var start = librarySlide.position
+        if let library, library.pane === pane, let shown = start {
+            start?.paneOffset = shown.paneOffset + newWidth - effectiveLibraryWidth(library.width)
+        } else {
+            start = nil
+        }
+        let movesPage = pushesPage || librarySlide.movesPage
+        pane.paintsBackdrop = true
+        library = LibraryState(pane: pane, width: width, pushedPageInset: pushesPage ? pageEdgeWithoutLibrary : nil)
+        splitView.libraryPane = pane
+        floatingSidebarHost.setLibraryOpen(true)
+        slideLibrary(from: start ?? .init(pageEdge: pageEdgeWithoutLibrary, paneOffset: newWidth, tabsOpacity: 1),
+                     overTabs: true, movesPage: movesPage, animated: animated)
+    }
+
+    func setLibraryWidth(_ width: CGFloat, pushesPage: Bool, animated: Bool) {
+        guard let library, !library.isClosing, library.width != width else { return }
+        landLibrarySlide()
+        let oldWidth = effectiveLibraryWidth(library.width)
+        let newWidth = effectiveLibraryWidth(width)
+        self.library?.width = width
+        self.library?.pushedPageInset = pushesPage ? library.pushedPageInset ?? oldWidth : nil
+        // Library stays put and the page uncovers or covers it.
+        let offset = max(0, newWidth - oldWidth)
+        slideLibrary(from: .init(pageEdge: oldWidth, paneOffset: offset, contentOffset: offset),
+                     overTabs: false, movesPage: pushesPage || library.pushedPageInset != nil, timing: .resize, animated: animated && newWidth != oldWidth)
+    }
+
+    func hideLibrary(animated: Bool) {
+        guard let library else { return }
+        guard !library.isClosing else {
+            if !animated { landLibrarySlide() }
+            return
+        }
+        let start = librarySlide.position ?? .init(pageEdge: effectiveLibraryWidth(library.width), paneOffset: 0)
+        let movesPage = library.pushedPageInset != nil || librarySlide.movesPage
+        self.library?.isClosing = true
+        self.library?.pushedPageInset = nil
+        slideLibrary(from: start, overTabs: true, movesPage: movesPage, animated: animated)
     }
 }

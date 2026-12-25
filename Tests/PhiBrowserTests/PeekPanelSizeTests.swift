@@ -449,7 +449,7 @@ final class PeekPanelSizeTests: XCTestCase {
 
     private struct Fixture {
         let state: BrowserState
-        let session: SpaceSessionController
+        let session: SpaceSessionWindowController
         let container: WebContentContainerViewController
         let panel: PeekPanelController
         let opener: Tab
@@ -468,7 +468,7 @@ final class PeekPanelSizeTests: XCTestCase {
         state.tabs = [opener]
         state.updateNormalTabs()
         state.focusingTab = opener
-        let session = SpaceSessionController(window: slot.shell!.window, windowId: state.windowId,
+        let session = SpaceSessionWindowController(window: slot.shell!.window, windowId: state.windowId,
             profileId: state.profileId, spaceId: sid("first"), account: store.account,
             slot: slot, browserState: state, dormant: true)
         slot.registerWindow(session, for: sid("first"))

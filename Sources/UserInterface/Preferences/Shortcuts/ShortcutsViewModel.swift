@@ -694,7 +694,9 @@ private extension CommandWrapper {
             return NSLocalizedString("settings.shortcuts.command.inspectWithDeveloperTools", value: "Dev Tools Inspect", comment: "Shortcuts settings - Command title for inspecting the page with developer tools")
         case .IDC_DEV_TOOLS_CONSOLE:
             return NSLocalizedString("settings.shortcuts.command.openDeveloperConsole", value: "Dev Tools Console", comment: "Shortcuts settings - Command title for opening the developer tools console")
-        case .PHI_TOGGLE_SIDEBAR:
+        case .PHI_TOGGLE_LIBRARY:
+            return LibraryViewModule.title
+        case .PHI_TOGGLE_SIDEBAR, .IDC_TOGGLE_VERTICAL_TABS_COLLAPSE:
             return NSLocalizedString("settings.shortcuts.command.toggleSidebar", value: "Toggle Sidebar", comment: "Shortcuts settings - Command title for showing or hiding the sidebar")
         case .PHI_TOGGLE_BALANCED_LAYOUT:
             return NSLocalizedString("settings.shortcuts.command.toggleBalancedLayout", value: "Toggle Balanced Layout", comment: "Shortcuts settings - Command title for switching to the Balanced layout, or to the Performance layout when Balanced is already active; Balanced is a layout option name")

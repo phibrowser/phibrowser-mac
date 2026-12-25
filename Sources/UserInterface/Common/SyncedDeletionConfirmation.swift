@@ -36,36 +36,45 @@ enum SyncedDeletionNotice {
     }
 }
 
-/// The single delete-Space confirmation shared by Settings, the sidebar strip
-/// and the app menu. Callers keep their own guards, the deletion and analytics.
+/// Shared by Settings, the sidebar strip, the app menu and Redo.
 @MainActor
 enum SpaceDeletionConfirmation {
-    /// Returns true when the user confirmed the deletion.
     static func run(space: Space) -> Bool {
-        let alert = NSAlert()
-        alert.messageText = String(
-            format: NSLocalizedString("settings.spaces.deleteConfirmation.title", value: "Delete \u{201C}%@\u{201D}?", comment: "Title of the delete-Space confirmation"),
-            space.name
+        NSApp.runPhiAlert(configuration(space: space)) == .alertFirstButtonReturn
+    }
+
+    static func configuration(space: Space) -> PhiAlertAppKitConfiguration {
+        PhiAlertAppKitConfiguration(
+            title: String(
+                format: NSLocalizedString("settings.spaces.deleteConfirmation.title", value: "Delete \u{201C}%@\u{201D}?", comment: "Title of the delete-Space confirmation"),
+                space.name
+            ),
+            message: informativeText(
+                pinnedTabScope: AccountController.shared.localDataAccount?.localStorage.pinStore.displayedScope,
+                showsSyncedDevicesNote: SyncedDeletionNotice.appliesToSpace(space.spaceId)
+            ),
+            style: .critical,
+            secondaryAction: PhiAlertAppKitAction(
+                NSLocalizedString("settings.spaces.deleteConfirmation.cancelButton", value: "Cancel", comment: "Cancel button"),
+                response: .alertSecondButtonReturn
+            ),
+            primaryAction: PhiAlertAppKitAction(
+                NSLocalizedString("settings.spaces.deleteConfirmation.deleteButton", value: "Delete", comment: "Destructive button"),
+                role: .primary,
+                response: .alertFirstButtonReturn
+            )
         )
-        alert.informativeText = informativeText(
-            pinnedTabScope: AccountController.shared.localDataAccount?.localStorage.pinStore.displayedScope,
-            showsSyncedDevicesNote: SyncedDeletionNotice.appliesToSpace(space.spaceId)
-        )
-        alert.alertStyle = .warning
-        alert.addButton(withTitle: NSLocalizedString("settings.spaces.deleteConfirmation.deleteButton", value: "Delete", comment: "Destructive button"))
-        alert.addButton(withTitle: NSLocalizedString("settings.spaces.deleteConfirmation.cancelButton", value: "Cancel", comment: "Cancel button"))
-        return alert.runModal() == .alertFirstButtonReturn
     }
 
     static func informativeText(pinnedTabScope: PinnedTabScope?, showsSyncedDevicesNote: Bool) -> String {
         var text: String
         if pinnedTabScope == .space {
-            text = NSLocalizedString("settings.spaces.deleteConfirmation.spaceScopedMessage", value: "Bookmarks and pinned tabs belonging to this Space will also be removed. This action cannot be undone.",
-                comment: "Body of the delete-Space confirmation with Space-scoped pinned tabs"
+            text = NSLocalizedString("settings.spaces.deleteConfirmation.bookmarksPinsAndUndoLimit", value: "Bookmarks and pinned tabs belonging to this Space will also be removed. Undoing this action won’t restore open tabs.",
+                comment: "Delete-Space confirmation when pinned tabs belong to the Space. Undo does not reopen pages."
             )
         } else {
-            text = NSLocalizedString("settings.spaces.deleteConfirmation.message", value: "Bookmarks belonging to this Space will also be removed. This action cannot be undone.",
-                comment: "Body of the delete-Space confirmation"
+            text = NSLocalizedString("settings.spaces.deleteConfirmation.bookmarksAndUndoLimit", value: "Bookmarks belonging to this Space will also be removed. Undoing this action won’t restore open tabs.",
+                comment: "Delete-Space confirmation when pinned tabs are shared. Undo does not reopen pages."
             )
         }
         if showsSyncedDevicesNote {
@@ -194,9 +203,16 @@ enum ProfileDeletionFlow {
     }
 
     private static func presentFailure(_ reason: String) {
-        let errAlert = NSAlert()
-        errAlert.messageText = NSLocalizedString("settings.profiles.deleteFailure.title", value: "Couldn't delete profile", comment: "Title of the profile-delete error")
-        errAlert.informativeText = reason
-        errAlert.runModal()
+        let configuration = PhiAlertAppKitConfiguration(
+            title: NSLocalizedString("settings.profiles.deleteFailure.title", value: "Couldn't delete profile", comment: "Title of the profile-delete error"),
+            message: reason,
+            icon: .phiAlertIcon,
+            primaryAction: PhiAlertAppKitAction(
+                NSLocalizedString("settings.profiles.deleteFailure.dismissButton", value: "OK", comment: "Profiles settings - Button dismissing the error shown when a profile couldn't be deleted"),
+                role: .primary,
+                response: .alertFirstButtonReturn
+            )
+        )
+        _ = NSApp.runPhiAlert(configuration)
     }
 }

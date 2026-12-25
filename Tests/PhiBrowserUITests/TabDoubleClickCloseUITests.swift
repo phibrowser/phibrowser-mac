@@ -6,7 +6,7 @@
 import XCTest
 
 /// Run with the OpenSource scheme and PHI_TAB_DOUBLE_CLICK_UI_TESTS=1.
-/// Uses disposable browser data and restores the visible Advanced preference.
+/// Uses disposable browser data and restores both visible Advanced preferences.
 final class TabDoubleClickCloseUITests: XCTestCase {
     private var app: XCUIApplication!
     private var launchArguments: [String] = []
@@ -68,41 +68,68 @@ final class TabDoubleClickCloseUITests: XCTestCase {
     }
 
     @MainActor
-    func testAdvancedSwitchPersistsAfterRelaunch() throws {
+    func testAdvancedSwitchesAreExclusiveAndPersistAfterRelaunch() throws {
         app.launchArguments = launchArguments + ["-layoutMode", "balanced"]
         app.launch()
         XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 60))
-        let toggle = try openAdvancedToggle()
-        let original = try XCTUnwrap(toggle.value as? String)
+        let (rename, close) = openAdvancedToggles()
+        let originalRename = try isOn(rename)
+        let originalClose = try isOn(close)
         defer {
             if app.state == .notRunning { app.launch() }
-            if let restoredToggle = try? openAdvancedToggle(), restoredToggle.value as? String != original {
-                restoredToggle.click()
-            }
+            let (rename, close) = openAdvancedToggles()
+            if (try? isOn(rename)) != originalRename { rename.click() }
+            if (try? isOn(close)) != originalClose { close.click() }
         }
-        toggle.click()
-        let changed = try XCTUnwrap(toggle.value as? String)
-        XCTAssertNotEqual(changed, original)
+        XCTAssertLessThan(rename.frame.minY, close.frame.minY)
+        XCTAssertFalse(originalRename && originalClose)
+        if !originalRename { rename.click() }
+        XCTAssertTrue(try isOn(rename))
+        XCTAssertFalse(try isOn(close))
+        close.click()
+        XCTAssertFalse(try isOn(rename))
+        XCTAssertTrue(try isOn(close))
+
         app.terminate()
         app.launch()
         XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 60))
-        let reopened = try openAdvancedToggle()
-        XCTAssertEqual(reopened.value as? String, changed)
-        reopened.click()
-        XCTAssertEqual(reopened.value as? String, original)
+        let (reopenedRename, reopenedClose) = openAdvancedToggles()
+        XCTAssertFalse(try isOn(reopenedRename))
+        XCTAssertTrue(try isOn(reopenedClose))
+        reopenedClose.click()
+        XCTAssertFalse(try isOn(reopenedRename))
+        XCTAssertFalse(try isOn(reopenedClose))
+        reopenedClose.click()
+        reopenedRename.click()
+        XCTAssertTrue(try isOn(reopenedRename))
+        XCTAssertFalse(try isOn(reopenedClose))
     }
 
     @MainActor
-    private func openAdvancedToggle() throws -> XCUIElement {
+    private func isOn(_ toggle: XCUIElement) throws -> Bool {
+        if let value = toggle.value as? NSNumber { return value.boolValue }
+        return try XCTUnwrap(toggle.value as? String) == "1"
+    }
+
+    @MainActor
+    private func openAdvancedToggles() -> (XCUIElement, XCUIElement) {
         app.activate()
         app.typeKey(",", modifierFlags: .command)
         let advanced = app.toolbars.buttons["Advanced"]
         XCTAssertTrue(advanced.waitForExistence(timeout: 10))
         advanced.click()
-        let toggle = app.descendants(matching: .any)
-            .matching(identifier: "settings.tabs.doubleClickToClose").firstMatch
-        XCTAssertTrue(toggle.waitForExistence(timeout: 5))
-        return toggle
+        let settings = app.windows["Advanced"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 10))
+        let elements = settings.descendants(matching: .any)
+        let rename = elements.matching(identifier: "settings.tabs.doubleClickToRename").firstMatch
+        let close = elements.matching(identifier: "settings.tabs.doubleClickToClose").firstMatch
+        for _ in 0..<8 {
+            if close.exists && close.isHittable { break }
+            settings.scrollViews.firstMatch.scroll(byDeltaX: 0, deltaY: -160)
+        }
+        XCTAssertTrue(rename.isHittable)
+        XCTAssertTrue(close.isHittable)
+        return (rename, close)
     }
 
     private func waitUntil(_ predicate: () -> Bool) -> Bool {

@@ -35,8 +35,8 @@ extension AgentSpaceRouter {
                   windowId != 0 else {
                 return unknownTask()
             }
-            guard let controller = SpaceSessionControllersManager.shared
-                    .controller(for: windowId) else {
+            guard let controller = BrowserWindowControllersManager.shared
+                    .controller(for: windowId) as? SpaceSessionWindowController else {
                 return "{\"ok\":false,\"error\":\"no_window\"}"
             }
             let webImage = webPath.flatMap { NSImage(contentsOfFile: $0) }
@@ -68,7 +68,7 @@ extension AgentSpaceRouter {
     /// there — same window and layout; only chrome of its own (a bookmark
     /// bar, a panel) can differ, until it is presented and measured directly.
     /// Nil with nothing mounted or no shell yet.
-    static func pageAreaSize(of controller: SpaceSessionController) -> CGSize? {
+    static func pageAreaSize(of controller: SpaceSessionWindowController) -> CGSize? {
         if let size = mountedPageAreaSize(of: controller) { return size }
         guard !controller.isPresentedOrLegacy,
               let presented = controller.slot?.visibleController,
@@ -83,7 +83,7 @@ extension AgentSpaceRouter {
     /// A hidden Space therefore answers with the size it holds, and only a
     /// presented one, or one with nothing held yet, is measured.
     @MainActor
-    static func taskPageAreaSize(of controller: SpaceSessionController,
+    static func taskPageAreaSize(of controller: SpaceSessionWindowController,
                                  windowId: Int) -> CGSize? {
         let manager = AgentSpaceManager.shared
         if !controller.isPresentedOrLegacy,
@@ -95,7 +95,7 @@ extension AgentSpaceRouter {
         return size
     }
 
-    private static func mountedPageAreaSize(of controller: SpaceSessionController) -> CGSize? {
+    private static func mountedPageAreaSize(of controller: SpaceSessionWindowController) -> CGSize? {
         let split = controller.mainSplitViewController
         guard split.isViewLoaded else { return nil }
         if !controller.isPresentedOrLegacy {
@@ -112,7 +112,7 @@ extension AgentSpaceRouter {
     /// hidden trees, and a tree never shown in the shell has no frame at all
     /// (see `ShellContentHostViewController.install`). Nil without a shell
     /// or a loaded tree.
-    static func layOutPageTreeInShell(of controller: SpaceSessionController) -> NSView? {
+    static func layOutPageTreeInShell(of controller: SpaceSessionWindowController) -> NSView? {
         let split = controller.mainSplitViewController
         guard split.isViewLoaded, let shell = controller.shellSplit else { return nil }
         let page = split.view
@@ -127,25 +127,16 @@ extension AgentSpaceRouter {
     /// The window as the user would see it, with `webImage` — the page the
     /// caller captured over CDP — drawn over the page panel.
     ///
-    /// Legacy mode: the window's content view. Hosted mode: the presented
-    /// session is the shell's content view; a background session — the
-    /// usual agent Space — is composed from its own trees laid out the way
-    /// the shell shows a Space: its sidebar content in the shell's sidebar
-    /// column and its page tree in the page area. Those trees stay resident
-    /// in the shell, laid out but hidden, and a hidden view draws nothing
-    /// into a bitmap while its unhidden children do — so a hidden tree is
-    /// drawn child by child, each where it sits.
-    static func renderWindow(of controller: SpaceSessionController,
+    /// Only a settled foreground session owns the visible window. During
+    /// a switch both sessions can be on screen. Compose the requested
+    /// session from its own views in that case and for background captures.
+    /// Shared chrome can show another Space's address, media or downloads.
+    static func renderWindow(of controller: SpaceSessionWindowController,
                              webImage: NSImage?) -> NSBitmapImageRep? {
         guard let canvas = controller.window?.contentView else { return nil }
         let split = controller.mainSplitViewController
         let panel = split.isViewLoaded ? split.webContentContainerViewController.view : nil
-        guard controller.isHosted else {
-            return render(canvas: canvas, trees: [(canvas, canvas.bounds)],
-                          panel: panel.map { ($0, $0.convert($0.bounds, to: canvas)) },
-                          webImage: webImage)
-        }
-        if controller.isPresented {
+        if !controller.isHosted || (controller.isPresented && controller.slot?.isSwitchAnimationInFlight == false) {
             return render(canvas: canvas, trees: [(canvas, canvas.bounds)],
                           panel: panel.map { ($0, $0.convert($0.bounds, to: canvas)) },
                           webImage: webImage)
@@ -153,12 +144,11 @@ extension AgentSpaceRouter {
         guard let shell = controller.shellSplit,
               let page = layOutPageTreeInShell(of: controller) else { return nil }
         let pageArea = shell.contentHost.view.convert(shell.contentHost.view.bounds, to: canvas)
-        let column = shell.sidebarHost.view.convert(shell.sidebarHost.view.bounds, to: canvas)
-        let sidebar = split.sidebarViewController.view
-        sidebar.layoutSubtreeIfNeeded()
         var trees: [(NSView, NSRect)] = []
-        if !shell.isSidebarCollapsed, column.width >= 1 {
-            trees.append((sidebar, column))
+        if !shell.isSidebarCollapsed, let sidebarPage = split.sidebarPage.viewIfLoaded,
+           sidebarPage.window === controller.window {
+            sidebarPage.layoutSubtreeIfNeeded()
+            trees.append((sidebarPage, sidebarPage.convert(sidebarPage.bounds, to: canvas)))
         }
         trees.append((page, pageArea))
         let panelRect = panel.map { placement(of: $0, in: canvas, tree: page, treeRect: pageArea) }

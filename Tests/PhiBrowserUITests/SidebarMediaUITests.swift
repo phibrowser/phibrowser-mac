@@ -71,7 +71,7 @@ final class SidebarMediaUITests: XCTestCase {
         add(screenshot)
         transport.click()
         XCTAssertTrue(waitUntil(timeout: 5) { transport.label == "Play" },
-                      "Pause must work while the media element remains muted")
+                      "Pause must work while the tab remains muted")
         transport.click()
         XCTAssertTrue(waitUntil(timeout: 5) { transport.label == "Pause" })
         let nextTrack = app.buttons["sidebarMedia.nextTrack"]

@@ -1,6 +1,6 @@
 # Data core import check
 
-Last updated: 2026-12-07
+Last updated: 2026-12-15
 
 The Phi data core (a Rust library with the Swift binding `PhiDataCore`) will
 replace the native legacy store. Before that switch, official builds of this
@@ -91,7 +91,8 @@ It never activates, mounts or writes a claim.
 
 The exporter (`DataCoreLegacyExport.tabsForExport`) leaves out the empty hidden
 bookmark roots that no legacy bookmark list can show. Exported, each would
-refuse the whole store (`needs_repair`). A row is left out when all of these
+refuse the whole store (`needs_repair`) with a core before ABI 1.70; a later core
+leaves it out itself. A row is left out when all of these
 hold:
 
 1. It is a root folder as `LocalStore.bookmarkRoot` makes it: no parent, index
@@ -112,11 +113,14 @@ hold:
 | A root of a Space that no longer exists | `bookmarkRoot(…createIfNeeded: true)` does not check that the Space exists (the import writers do); a bookmark list bound late to a Space whose deletion already ran (`createDefaultRootDir`) makes it | `unplaced` and `dangling_reference`, one of each per root |
 | The root of a Profile whose row was deleted and created again | The deletion keeps the root, its relationship emptied; `profile(with:…createIfNeeded: true)` creates the Profile's row again without linking it | `unplaced` and `wrong_kind`, one of each per root |
 
-What stays in the export and is judged by the core as before: every root that
+What stays in the export and is judged by the core (which, since ABI 1.70, leaves
+out what no legacy list shows): every root that
 holds a bookmark or folder, was synced or edited, or is named by a Profile or
 Space; an empty unlinked root that a Space's list does show (a duplicate root,
 or the root of a Space that has not linked it yet, which the list shows as its
-root); every Pin, Pin backup and URL rule. Such a root cannot be filled by sync
+root); every Pin, Pin backup and URL rule (the core itself drops a deleted URL
+rule of a Space that no longer exists when nothing is owed to the account, and
+refuses it only while its deletion is still owed). Such a root cannot be filled by sync
 or an import either: both write only into a Space that exists for the root's
 Profile (`importTargetSpaceIsWritable`, and the sync landing's own check), and
 they link the root they write into. So nothing a user can see or made is left
@@ -203,6 +207,32 @@ tags. It carries no title, address, name, identifier, path or account. The
 properties are listed in [Analytics](analytics.md#data-core-import-check). Users
 who turned usage statistics off are reported anonymously, as for every native
 event. Local log lines carry the same tags only.
+
+A run that reached the core's build step (`would_import`, `needs_repair`,
+`would_not_mount`) also carries the core's refusal detail (core ABI 1.69):
+`refusal_details`, one string `"<reason>:<record kind>:<count>"` per rule and
+kind of record that the rule refused, sorted by reason and then record kind,
+at most 64 entries, and `refusal_details_truncated`, true only when entries
+were cut. A passed build reports an empty list, so a build with the detail can
+be told from one without. The detail holds numbers only: the codes of
+`MigrationRefusalReason` and `MigrationRecordKind` in `include/phi_host.proto`
+of the pinned core (the reason table names each rule and its class) and a
+count, never a record's content or identity. A code that a newer core adds is
+reported by its number. For example `"9:8:1"` is one folder whose Space is
+missing, and `"80:8:1"` one folder that no linked root reaches.
+
+Since core ABI 1.70 the core imports a malformed store as this client shows it
+instead of refusing it, and the run reports two more lists of numbers.
+`dispositions` says what the import would change or leave out, one string
+`"<reason>:<record kind>:<action>:<count>"` per entry: the action (codes of
+`MigrationDispositionAction`) is 1 left out because this client did not show
+it, 2 repaired, 3 sync bookkeeping dropped, 4 left out although shown, 5 a
+pending deletion given up. `shown_differences` is the core's own comparison of
+what this client shows, computed from the export by this client's selection
+rules, with what the built target shows, one string
+`"<surface>:<kind of difference>:<count>"`; it is empty when both show the
+same and absent when no comparison was made. An entry of action 4 or a
+difference is what to look at; neither stops an import.
 
 The export also carries the device defaults `PhiAgentOnlyProfileIds` and
 `PhiAgentFallbackProfileId` when the device holds them (as the exporter of the
@@ -303,17 +333,18 @@ The release tooling has to:
    without the check (the open-source build).
 
 The pin names a revision of the public repository
-`https://github.com/phibrowser/phi-data-core` and its release: core 0.2.0,
-`39249645` (ABI 1.63, data schema 13), tag `v0.2.0`, asset
-`https://github.com/phibrowser/phi-data-core/releases/download/v0.2.0/PhiCore.xcframework.zip`
+`https://github.com/phibrowser/phi-data-core` and its release: core 0.7.0,
+`aa256d5f` (ABI 1.70, data schema 13), tag `v0.7.0`, asset
+`https://github.com/phibrowser/phi-data-core/releases/download/v0.7.0/PhiCore.xcframework.zip`
 with its SHA-256. `scripts/check_phi_data_core.py` refuses a pin without a
 well-formed release (`--release TAG SHA256` names it, `--pin` keeps it), and
 `scripts/test_download_phi_data_core.py` runs the download offline against a
 synthetic repository and asset, the replacement of an installed library for
-another asset of the same revision included. The release is published; the first real
-download (2026-12-08) took 28 seconds, verified the asset's SHA-256, cloned the
-tag at the pinned commit, passed the pin check, and a second run changed
-nothing.
+another asset of the same revision included. An official build needs the
+pinned release to be published: the script fetches the asset by its tag and
+refuses any other bytes. The first real download (of `v0.2.0`, 2026-12-08)
+took 28 seconds, verified the asset's SHA-256, cloned the tag at the pinned
+commit, passed the pin check, and a second run changed nothing.
 
 ## Verification
 

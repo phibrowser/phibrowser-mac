@@ -41,6 +41,8 @@ final class WebContentHeaderStateTests: XCTestCase {
             pinnedCount: 0,
             showDownload: true,
             showMemory: false,
+            showLibrary: false,
+            showArchive: false,
             showFeedback: true,
             showChat: false
         )
@@ -55,11 +57,50 @@ final class WebContentHeaderStateTests: XCTestCase {
             pinnedCount: 0,
             showDownload: false,
             showMemory: false,
+            showLibrary: false,
+            showArchive: false,
             showFeedback: true,
             showChat: false
         )
 
         XCTAssertFalse(fit.showFeedback)
+    }
+
+    func testArchiveMemoryLibraryAndDownloadCollapseInOrder() {
+        func fit(_ width: CGFloat) -> HeaderTrailingArea.WidthFit {
+            HeaderTrailingArea.widthFit(availableWidth: width, pinnedCount: 0, showDownload: true, showMemory: true,
+                                        showLibrary: true, showArchive: true, showFeedback: false, showChat: false)
+        }
+        let widths = stride(from: CGFloat(200), through: 0, by: -1).map(fit)
+        XCTAssertTrue(widths[0].showMemory && widths[0].showLibrary && widths[0].showDownload && widths[0].showArchive)
+        XCTAssertFalse(widths.contains { $0.showArchive && !$0.showMemory })
+        XCTAssertFalse(widths.contains { $0.showMemory && !$0.showLibrary })
+        XCTAssertFalse(widths.contains { $0.showLibrary && !$0.showDownload })
+        XCTAssertTrue(widths.contains { !$0.showLibrary && $0.showDownload })
+    }
+
+    func testOnlyTheComfortableLayoutShowsLibrary() {
+        let isEnabled = PhiPreferences.GeneralSettings.topBarShowsLibrary.loadValue()
+        for layoutMode in LayoutMode.allCases {
+            PhiPreferences.GeneralSettings.saveLayoutMode(layoutMode)
+            XCTAssertEqual(WebContentHeaderState().showLibraryButton, layoutMode == .comfortable && isEnabled)
+        }
+    }
+
+    func testArchiveButtonsAreOffByDefault() {
+        XCTAssertFalse(PhiPreferences.GeneralSettings.topBarShowsArchive.defaultValue)
+        XCTAssertFalse(PhiPreferences.GeneralSettings.sidebarBottomBarShowsArchive.defaultValue)
+    }
+
+    func testOnlyTheComfortableLayoutShowsArchiveOnceEnabled() {
+        let key = PhiPreferences.GeneralSettings.topBarShowsArchive.rawValue
+        let previous = UserDefaults.standard.object(forKey: key)
+        defer { UserDefaults.standard.set(previous, forKey: key) }
+        UserDefaults.standard.set(true, forKey: key)
+        for layoutMode in LayoutMode.allCases {
+            PhiPreferences.GeneralSettings.saveLayoutMode(layoutMode)
+            XCTAssertEqual(WebContentHeaderState().showArchiveButton, layoutMode == .comfortable)
+        }
     }
 
     func testBalancedLayoutAllowsWindowDrag() {

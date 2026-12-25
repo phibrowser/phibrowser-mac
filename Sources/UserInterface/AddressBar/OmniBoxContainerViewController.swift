@@ -39,8 +39,10 @@ final class OmniBoxContainerViewController: NSViewController {
     private var cancellables = Set<AnyCancellable>()
     
     private let omniBoxWidth: CGFloat = 520
-    /// 57 (base) + 226 (max suggestions) + 1 (separator).
-    static let maxOmniBoxHeight: CGFloat = 284
+    /// Input row + max suggestions + 1 (separator).
+    static var maxOmniBoxHeight: CGFloat {
+        OmniBoxViewController.inputHeight + OmniBoxViewController.maxSuggestionHeight + 1
+    }
     private var maxOmniBoxHeight: CGFloat { Self.maxOmniBoxHeight }
     private let collapsedOmniBoxHeight: CGFloat = 52 // base 52 + separator 1
     private let centeredHorizontalInset: CGFloat

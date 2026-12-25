@@ -90,7 +90,7 @@ enum ReaderExportService {
     /// object to are replaced rather than stripped, so words do not run
     /// together, and the result is capped well under the 255-byte limit —
     /// which counts bytes, not characters, so a CJK title hits it far sooner.
-    static func sanitizedBaseName(title: String, fallbackName: String? = nil) -> String {
+    nonisolated static func sanitizedBaseName(title: String, fallbackName: String? = nil) -> String {
         let forbidden = CharacterSet(charactersIn: "/\\:?%*|\"<>\u{0}")
             .union(.controlCharacters)
         let cleaned = title.components(separatedBy: forbidden).joined(separator: " ")

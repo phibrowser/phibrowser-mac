@@ -39,11 +39,20 @@ import PhiDataCore
     #if !PHI_OSS_BUILD
     var updater: SPUUpdater?
     var sparkleUserDriver: PhiSparkleUserDriver?
+    /// Replaces an update Sparkle fetched earlier once the feed has a newer build.
+    var stagedUpdateRefresh: StagedUpdateRefresh?
     /// Sparkle update state
     var updateState: UpdateState = .idle {
         didSet {
             DispatchQueue.main.async {
                 self.updateCheckForUpdateMenuItem()
+            }
+            if oldValue.isChecking != updateState.isChecking {
+                NotificationCenter.default.post(
+                    name: .sparkleUpdateCheckingDidChange,
+                    object: self,
+                    userInfo: ["isChecking": updateState.isChecking]
+                )
             }
         }
     }
@@ -173,6 +182,7 @@ import PhiDataCore
         // warmed and Chromium has finished launching.
         if isPostHogConfigured {
             observeProfileSpaceCountsForAnalytics()
+            AdaptiveDarkModePreference.updateEnabledMirror()
         }
         #if PHI_DATA_CORE_IMPORT_CHECK
         // The background check of whether the signed-in account's legacy
@@ -257,6 +267,7 @@ import PhiDataCore
                                                name: NSApplication.didBecomeActiveNotification,
                                                object: nil)
         PictureInPictureActivationHandOff.shared.install()
+        SharedFieldEditorUndoCleaner.install()
         NotificationCenter.default.addObserver(self,
                                                selector: #selector(refreshSpacesMenuVisibility),
                                                name: .activeBrowserWindowDidChange,
@@ -378,6 +389,7 @@ import PhiDataCore
             captureApplicationOpened()
             observeApplicationActivationForAnalytics()
             captureUserDefaultsSnapshot()
+            SaveForLaterService.captureLibrarySnapshot()
         } else {
             AppLogInfo("PostHog: project token or host not set in PostHogConfig.generated.swift; skipping init")
         }
@@ -758,7 +770,7 @@ import PhiDataCore
         requiresVisibleRegularWindow: Bool,
         requiresActiveApp: Bool
     ) -> Bool {
-        let windows = SpaceSessionControllersManager.shared
+        let windows = BrowserWindowControllersManager.shared
         return Self.mayForwardExternalOpenNow(
             hasLoadedURLRules: SpaceManager.shared.hasLoadedURLRules,
             opensInKiosk:
@@ -823,7 +835,7 @@ import PhiDataCore
             let isReady = self.isPendingColdOpenBatchReady
             if !isReady,
                self.pendingColdOpenRequiresVisibleRegularWindow {
-                if !SpaceSessionControllersManager.shared
+                if !BrowserWindowControllersManager.shared
                         .hasVisibleRegularBrowserWindow,
                    !self.requestedRegularWindowForPendingKioskOpen,
                    self.coldOpenURLForwardAttempts
@@ -1119,7 +1131,7 @@ import PhiDataCore
         let profileId = manager.profileId(
             forURLRuleTargetSpaceId: targetSpaceId
         )
-        let activeProfileId = SpaceSessionControllersManager.shared
+        let activeProfileId = BrowserWindowControllersManager.shared
             .activeWindowController?.profileId ?? "none"
         AppLogDebug(
             "[ExternalKioskRouting] resolved identity targetSpace=\(targetSpaceId) "
@@ -1241,7 +1253,7 @@ import PhiDataCore
         defaultSpaceId: String,
         returnApplication: NSRunningApplication?
     ) {
-        let controllers = SpaceSessionControllersManager.shared
+        let controllers = BrowserWindowControllersManager.shared
             .getAllWindows()
         // A hosted shell is visible for every session of its slot; only the
         // presented one can host the chooser.
@@ -1418,7 +1430,7 @@ import PhiDataCore
             // window. Ask Chromium to create/reopen one only when neither a
             // live nor a dangling browser already exists.
             if !pendingKioskOwnsPostLoginPresentation,
-               SpaceSessionControllersManager.shared.getFirstAvailableWindowId() == nil {
+               BrowserWindowControllersManager.shared.getFirstAvailableWindowId() == nil {
                 ChromiumLauncher.sharedInstance().bridge?
                     .applicationShouldHandleReopen(NSApp, hasVisibleWindows: false)
             }
@@ -1508,7 +1520,7 @@ import PhiDataCore
             self.pendingHotKioskPresentationInFlight = false
             self.pendingHotKioskPresentationWorkItem = nil
             guard ApplicationState.shared.canUseBrowser,
-                  SpaceSessionControllersManager.shared
+                  BrowserWindowControllersManager.shared
                     .getFirstAvailableWindowId() == nil else {
                 return
             }
@@ -1655,5 +1667,34 @@ extension AppController {
         }
         allDownloadsWindowController?.showWindow(nil)
         allDownloadsWindowController?.window?.makeKeyAndOrderFront(nil)
+    }
+}
+
+/// Works around a system bug. SwiftUI text fields in every window edit through
+/// one shared field editor. A window that goes away mid-edit leaves its typing
+/// in that editor's undo history, and Undo in the next field replays it against
+/// text that is gone, which throws `NSRangeException`.
+@MainActor
+enum SharedFieldEditorUndoCleaner {
+    static func install() {
+        let center = NotificationCenter.default
+        center.addObserver(forName: NSWindow.willCloseNotification, object: nil, queue: nil) { notification in
+            guard let window = notification.object as? NSWindow else { return }
+            MainActor.assumeIsolated { removeTypingHistory(in: window) }
+        }
+        // Ending a sheet does not close it, and the notification names only its
+        // parent; the sheet is hidden by now.
+        center.addObserver(forName: NSWindow.didEndSheetNotification, object: nil, queue: nil) { _ in
+            MainActor.assumeIsolated {
+                for window in NSApp.windows where !window.isVisible && !window.isMiniaturized {
+                    removeTypingHistory(in: window)
+                }
+            }
+        }
+    }
+
+    private static func removeTypingHistory(in window: NSWindow) {
+        guard let editor = window.firstResponder as? NSTextView, editor.isFieldEditor else { return }
+        editor.undoManager?.removeAllActions()
     }
 }

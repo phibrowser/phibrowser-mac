@@ -71,6 +71,40 @@ console.log(reply.notificationId)
 // Keep the client connected until the decision arrives, then call stop().
 ```
 
+## Working cards
+
+`notification.working` shows a [working card](notification-cards.md#working-cards)
+for work the agent has not finished, and updates it (added 2026-12-14 for
+Folio's saves in progress):
+
+```js
+const { notificationId } = await client.phi.send('notification.working', {
+  title: 'Saving 2 pages to Folio',
+  message: 'First page\nSecond page', // optional; one activity per line
+  expiresInSeconds: 600,               // optional, as for notification.show
+})
+// Later: the same call with `notificationId` updates that card where it stands.
+```
+
+`title` must be nonblank. Without `notificationId` Phi shows a new card and
+returns its ID. With one, the card is updated in place, its expiry restarts, and
+the same ID is returned; it must name a working card the same agent session
+showed and that is still up, otherwise the reply is
+`{"ok":false,"error":"not_found"}`. A sender that gets `not_found` should stop
+updating: the user closed the card or it expired. Closing sends `reject` and
+expiry `timeout` as `notification.response`, as for any card.
+
+`notification.revoke { notificationId }` takes down a card the same agent
+session showed, working or not, and sends no `notification.response`. The reply
+is `{"revoked":true}`, or `{"revoked":false}` when no such card was showing.
+
+A result is an ordinary `notification.show`. Send it before revoking the working
+card so the stack never empties in between. While a session's working card leads
+the stack, that session's new `notification.show` cards go in behind it, so what
+is still running is not covered by what has finished; the newest of them leads
+once the working card is revoked. Other senders' cards go in front as always. A Phi older than these calls answers
+a companion `type_not_allowed`.
+
 The Swift path is `AgentDirectConnection.route` → `ExtensionMessageRouter` →
 `NotificationCardManager.handleAgentRequest` → the existing card queue and views.
 Decisions use `ExtensionMessaging.broadcastToAgent` and the principal-scoped

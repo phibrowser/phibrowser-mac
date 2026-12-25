@@ -38,7 +38,7 @@ extension AgentSpaceRouter {
     /// channel only ever reaches its allowlisted types. The guest-transition
     /// block still applies to it.
     static func userSpaceOperationsRefusal(exemptingCompanion: Bool = false) -> String? {
-        if SpaceSessionControllersManager.shared
+        if BrowserWindowControllersManager.shared
             .isGuestTransitionInteractionBlocked {
             return failure("guest_account_transition_in_progress")
         }
@@ -62,7 +62,7 @@ extension AgentSpaceRouter {
         let spaces = MainActor.assumeIsolated { () -> [[String: Any]] in
             let manager = SpaceManager.shared
             let activeId = manager.activeSpaceId
-            let controllers = SpaceSessionControllersManager.shared.getAllWindows()
+            let controllers = BrowserWindowControllersManager.shared.getAllWindows()
             return manager.spaces
                 .filter { !$0.isAgentSpace && !SpaceManager.isIncognitoSpaceId($0.spaceId) }
                 .map { space in
@@ -560,6 +560,20 @@ extension AgentSpaceRouter {
         }
     }
 
+    /// Converts an existing profile between agent-only and user ownership.
+    static func handleProfilesMark(context: ExtensionMessageContext, agentOnly: Bool) -> String? {
+        guard let obj = json(context.payload),
+              let profileId = obj["profileId"] as? String, !profileId.isEmpty else {
+            return invalid()
+        }
+        return MainActor.assumeIsolated {
+            if let error = ProfileManager.shared.setProfileAgentOnly(profileId, agentOnly: agentOnly) {
+                return failure(error)
+            }
+            return encode(["ok": true, "profileId": profileId, "agentOnly": agentOnly])
+        }
+    }
+
     /// `agentSpace.profiles.delete` — async: deletes an AGENT-ONLY profile
     /// (the dedicated agent profile, or one made with `agentOnly: true`) and
     /// everything in it, so agents can clean up the isolated profiles they
@@ -884,7 +898,7 @@ extension AgentSpaceRouter {
         guard let task = AgentSpaceManager.shared.task(forTaskId: taskId),
               task.windowId != 0 else { return nil }
         return (task.windowId,
-                SpaceSessionControllersManager.shared.getBrowserState(for: task.windowId))
+                BrowserWindowControllersManager.shared.getBrowserState(for: task.windowId))
     }
 
     /// Resolves a user Space's open window (its slot's registered controller,
@@ -900,7 +914,7 @@ extension AgentSpaceRouter {
     private static func spaceWindow(spaceId: String, windowId: Int? = nil)
         -> (windowId: Int, state: BrowserState?)? {
         guard !AgentSpaceManager.shared.isAgentSpace(spaceId) else { return nil }
-        let controllers = SpaceSessionControllersManager.shared.getAllWindows()
+        let controllers = BrowserWindowControllersManager.shared.getAllWindows()
             .filter { $0.spaceId == spaceId && $0.browserType == .normal }
         if let windowId {
             guard let chosen = controllers.first(where: { $0.windowId == windowId })
@@ -919,7 +933,7 @@ extension AgentSpaceRouter {
     @MainActor
     private static func windowSpace(windowId: Int)
         -> (windowId: Int, state: BrowserState?, spaceId: String)? {
-        guard let chosen = SpaceSessionControllersManager.shared.getAllWindows()
+        guard let chosen = BrowserWindowControllersManager.shared.getAllWindows()
             .first(where: { $0.windowId == windowId }),
             chosen.browserType == .normal,
             !AgentSpaceManager.shared.isAgentSpace(chosen.spaceId) else { return nil }

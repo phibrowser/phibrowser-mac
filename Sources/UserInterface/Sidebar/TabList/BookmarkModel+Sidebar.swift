@@ -49,12 +49,12 @@ extension Bookmark: ContextMenuRepresentable {
     /// The Space this tab's (or bookmark's) context-menu actions run against:
     /// the one the menu was opened from, else the active one.
     private var contextMenuState: BrowserState? {
-        contextMenuOwnerState ?? SpaceSessionControllersManager.shared.activeWindowController?.browserState
+        contextMenuOwnerState ?? BrowserWindowControllersManager.shared.activeWindowController?.browserState
     }
 
-    @MainActor private var contextMenuWindowController: SpaceSessionController? {
+    @MainActor private var contextMenuWindowController: BrowserWindowController? {
         contextMenuState?.windowController
-            ?? SpaceSessionControllersManager.shared.activeWindowController
+            ?? BrowserWindowControllersManager.shared.activeWindowController
     }
 
     @MainActor
@@ -65,7 +65,7 @@ extension Bookmark: ContextMenuRepresentable {
     @MainActor
     func makeContextMenu(on menu: NSMenu, source: BookmarkMenuSource) {
         menu.removeAllItems()
-        contextMenuOwnerState = SpaceSessionControllersManager.shared
+        contextMenuOwnerState = BrowserWindowControllersManager.shared
             .controllerUnderContextClick()?.browserState
         if !isFolder {
             // Split-view bookmarks expose each URL on its own item — copying
@@ -98,7 +98,7 @@ extension Bookmark: ContextMenuRepresentable {
                 menu.addItem(copySecondary)
             } else {
                 let copyUrlItem = NSMenuItem(title: NSLocalizedString("sidebar.bookmarkContextMenu.copyLinkAction", value: "Copy Link", comment: "Bookmark Copy Link menu item"),
-                                             action: #selector(SpaceSessionController.myCopyLink(_:)),
+                                             action: #selector(SpaceSessionWindowController.myCopyLink(_:)),
                                              keyEquivalent: "")
                 copyUrlItem.representedObject = self
                 menu.addItem(copyUrlItem)

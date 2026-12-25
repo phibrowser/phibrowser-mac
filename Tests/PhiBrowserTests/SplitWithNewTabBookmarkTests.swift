@@ -133,6 +133,42 @@ final class SplitWithNewTabBookmarkTests: XCTestCase {
         XCTAssertNil(result.learning)
     }
 
+    func testGroupedTabOffersCommandsWithoutSavedRowsBeforeAndAfterSplitting() throws {
+        let (state, _, _) = try makeFixture()
+        let tab = Tab(guid: 101, url: "chrome://newtab/", isActive: true, index: 1)
+        tab.groupToken = "group"
+        state.tabs.append(tab)
+        state.focusingTab = tab
+        let snapshot = OmniboxNativeSearchSnapshot(
+            mutationEpoch: "1", pinScope: "test",
+            bookmarks: .init(status: .complete, entities: [
+                .init(kind: .bookmark, entityID: "other", title: "Other", url: "https://other.example")
+            ]), pins: .init(status: .complete, entities: [
+                .init(kind: .pin, entityID: "pin", title: "Pin", url: "https://pin.example")
+            ]))
+        func commands() throws -> Set<String> {
+            let result = try state.decorateOmniboxSnapshot(
+                snapshot, ticket: OmniboxQueryTicket(deadlineUptimeNanoseconds: UInt64.max))
+            XCTAssertEqual(result.bookmarks.status, .unavailable)
+            XCTAssertTrue(result.bookmarks.entities.isEmpty)
+            XCTAssertEqual(result.pins.status, .unavailable)
+            XCTAssertTrue(result.pins.entities.isEmpty)
+            XCTAssertNil(result.learning)
+            return Set(try XCTUnwrap(result.commands).entities.map(\.commandID))
+        }
+
+        let standalone = try commands()
+        XCTAssertTrue(standalone.contains("newSplitView"))
+        XCTAssertFalse(standalone.contains("removeSplitView"))
+
+        state.splits = [SplitGroup(id: "grouped-split", tabIds: [tab.guid, 102, 103],
+                                   layout: .vertical, fractions: [0.33, 0.34, 0.33])]
+        let split = try commands()
+        XCTAssertTrue(split.isSuperset(of: ["removeSplitView", "addLeftSplit", "newSplitView"]))
+        XCTAssertFalse(split.contains("addTopSplit"))
+        XCTAssertFalse(split.contains("addVerticalSplitView"))
+    }
+
     func testNewTabPageUnbindsBookmarkSourceBeforeOpeningPane() throws {
         let (state, source, bookmark) = try makeFixture()
         UserDefaults.standard.set(true, forKey: PhiPreferences.GeneralSettings.openNewTabPageOnCmdT.rawValue)

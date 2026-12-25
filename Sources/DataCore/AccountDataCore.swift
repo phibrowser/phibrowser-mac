@@ -206,7 +206,7 @@ final class AccountDataCore: @unchecked Sendable {
             return OmniboxPinSource.Read(epoch: read.epoch, scope: read.scope?.rawValue,
                                          entities: read.candidates?.compactMap {
                 OmniboxNativeSnapshotReader.pinEntity(id: $0.id, title: $0.title, url: $0.url, panes: $0.panes,
-                                                      lastSeen: $0.lastSeen)
+                                                      lastSeen: $0.lastSeen, icon: $0.icon)
             })
         }
         self.omniboxPins = omniboxPins

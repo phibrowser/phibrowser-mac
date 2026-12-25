@@ -308,7 +308,6 @@ extension AppController {
     static let uninstallPhiItemTag = 500026
     static let browserMigrationItemTag = 500038
     static let fileSaveForLaterLibraryItemTag = 500039
-    static let viewLibraryItemTag = 500040
     /// Every File menu row rendered from `PageActionRegistry`.
     static let filePageActionItemTag = 500041
     static let viewAppearanceParentItemTag = 500042
@@ -357,7 +356,7 @@ extension AppController {
         }
     }
 
-    /// Reserve Tab Search's default chord within Phi, without changing the
+    /// Reserve Tab Search's and Library's default chords within Phi, without changing the
     /// user's Services preferences or removing the service's menu action.
     func startObservingServiceShortcuts() {
         let center = NotificationCenter.default
@@ -395,8 +394,11 @@ extension AppController {
             ? (item.copy() as? NSMenuItem ?? item) : item
         let key = ShortcutsKey(characters: declared.keyEquivalent,
                                modifiers: declared.keyEquivalentModifierMask)
-        let reserved = ShortcutsKey(characters: "a", modifiers: [.command, .shift])
-        guard key.menuKeyEquivalent == reserved.menuKeyEquivalent else { return }
+        // Safari's "Search With…" service declares Command-Shift-L.
+        let isReserved = [CommandWrapper.IDC_TAB_SEARCH, .PHI_TOGGLE_LIBRARY].contains {
+            Shortcuts.DefaultShortcuts[$0]?.menuKeyEquivalent == key.menuKeyEquivalent
+        }
+        guard isReserved else { return }
         // Explicitly clear the declared key too, so detached inventory copies
         // cannot restore it. Reentrant change notifications see an empty key.
         item.keyEquivalent = ""
@@ -446,7 +448,7 @@ extension AppController {
                     item.tag == CommandWrapper.PHI_TOGGLE_CHATBAR.rawValue ||
                     item.tag == CommandWrapper.PHI_NEW_CONVERSATION.rawValue ||
                     item.tag == CommandWrapper.PHI_TOGGLE_READER.rawValue ||
-                    item.tag == AppController.viewLibraryItemTag ||
+                    item.tag == CommandWrapper.PHI_TOGGLE_LIBRARY.rawValue ||
                     item.tag == AppController.viewAppearanceParentItemTag ||
                     item.tag == AppController.viewMenuPhiSectionSeparatorTag ||
                     item.tag == CommandWrapper.IDC_SHOW_BOOKMARK_BAR.rawValue ||
@@ -477,7 +479,8 @@ extension AppController {
                 let libraryItem = NSMenuItem(title: LibraryViewModule.title,
                                              action: #selector(openLibrary(_:)),
                                              keyEquivalent: "")
-                libraryItem.tag = AppController.viewLibraryItemTag
+                libraryItem.tag = CommandWrapper.PHI_TOGGLE_LIBRARY.rawValue
+                Shortcuts.updateShortcut(for: libraryItem)
                 libraryItem.target = self
                 submenu.addItem(libraryItem)
 
@@ -1174,7 +1177,7 @@ extension AppController {
         }
     }
 
-    @objc func newProfile(_ sender: Any?) {
+    @MainActor @objc func newProfile(_ sender: Any?) {
         guard let name = ProfileNameFieldValidator.presentCreate() else { return }
         ProfileManager.shared.addProfile(displayName: name) { _ in }
     }
@@ -1261,7 +1264,7 @@ extension AppController {
     }
 
     private func rebuildBookmarksMenu(_ menu: NSMenu) {
-        let bookmarks = SpaceSessionControllersManager.shared.activeWindowController?.browserState.bookmarkManager.rootFolder.children ?? []
+        let bookmarks = BrowserWindowControllersManager.shared.activeWindowController?.browserState.bookmarkManager.rootFolder.children ?? []
 
         BookmarkMenuContentBuilder.populate(
             menu: menu,
@@ -1279,7 +1282,7 @@ extension AppController {
     }
 
     private func isActiveWindowIncognito() -> Bool {
-        SpaceSessionControllersManager.shared.activeWindowController?.browserState.isIncognito == true
+        BrowserWindowControllersManager.shared.activeWindowController?.browserState.isIncognito == true
     }
 
     /// Re-evaluates the menu-bar "Bookmarks" top-level item's visibility
@@ -1296,7 +1299,7 @@ extension AppController {
 
     private func canBookmarkCurrentTab() -> Bool {
         guard !isActiveWindowIncognito() else { return false }
-        guard let state = SpaceSessionControllersManager.shared
+        guard let state = BrowserWindowControllersManager.shared
             .activeWindowController?.browserState,
               !state.isInPlaceholderMode,
               let tab = state.pageCommandTarget,
@@ -1309,7 +1312,7 @@ extension AppController {
 
     private func canBookmarkAllTabs() -> Bool {
         guard !isActiveWindowIncognito() else { return false }
-        let bookmarkableTabsCount = SpaceSessionControllersManager.shared.activeWindowController?.browserState.normalTabs.filter { !$0.isLocalPage }.count ?? 0
+        let bookmarkableTabsCount = BrowserWindowControllersManager.shared.activeWindowController?.browserState.normalTabs.filter { !$0.isLocalPage }.count ?? 0
         return bookmarkableTabsCount > 1
     }
 
@@ -1319,7 +1322,7 @@ extension AppController {
     /// bookmark tree and keep `pinnedTabs` empty, so the predicate disables
     /// them too.
     private func canExportBookmarks() -> Bool {
-        guard let state = SpaceSessionControllersManager.shared.activeWindowController?.browserState else {
+        guard let state = BrowserWindowControllersManager.shared.activeWindowController?.browserState else {
             return false
         }
         return BookmarkHTMLExporter.hasExportableContent(
@@ -1396,7 +1399,7 @@ extension AppController {
     /// The window's Undo history first, then the responder chain's own Undo (text fields, editors).
     @MainActor
     private func validateSpaceUndoItem(_ item: NSValidatedUserInterfaceItem, redo: Bool) -> Bool {
-        if let window = SpaceUndoCenter.keyWindow(),
+        if let window = SpaceUndoCenter.keyWindow(redo: redo),
            let title = SpaceUndoCenter.shared.menuTitle(redo: redo, in: window) {
             (item as? NSMenuItem)?.title = title
             return window.shownSpaceId.flatMap(window.browserState(forSpace:))?.isRestoringClosedTabs != true
@@ -1440,7 +1443,7 @@ extension AppController {
         if let event = NSApp.currentEvent, event.type == .keyDown, event.isARepeat {
             return
         }
-        guard let state = SpaceSessionControllersManager.shared
+        guard let state = BrowserWindowControllersManager.shared
             .activeWindowController?.browserState,
               !state.isKioskWindow else {
             return
@@ -1449,7 +1452,7 @@ extension AppController {
     }
     
     @objc func toggleChatbar(_ sendar: Any?) {
-        guard let state = SpaceSessionControllersManager.shared
+        guard let state = BrowserWindowControllersManager.shared
             .activeWindowController?.browserState,
               !state.isKioskWindow else {
             return
@@ -1459,7 +1462,7 @@ extension AppController {
 
     @MainActor
     @objc func toggleReaderView(_ sender: Any?) {
-        guard let state = SpaceSessionControllersManager.shared.activeWindowController?.browserState,
+        guard let state = BrowserWindowControllersManager.shared.activeWindowController?.browserState,
               let tab = state.readerViewTarget(focusingTab: state.focusingTab) else {
             return
         }
@@ -1468,30 +1471,32 @@ extension AppController {
 
     @MainActor
     @objc func openLibrary(_ sender: Any?) {
-        guard let owner = SpaceSessionControllersManager.shared.activeWindowController,
-              !owner.browserState.isKioskWindow,
+        guard let owner = BrowserWindowControllersManager.shared.activeWindowController
+                as? SpaceSessionWindowController,
               let source = owner.window?.contentView else { return }
         owner.showLibrary(from: source)
     }
 
     @MainActor
     @objc func viewArchive(_ sender: Any?) {
-        guard let state = SpaceSessionControllersManager.shared.getActiveWindowState(), !state.isIncognito else { return }
+        guard let state = BrowserWindowControllersManager.shared.getActiveWindowState(), !state.isIncognito else { return }
         state.createTab(HistoryRoute.archivedURL)
     }
 
     @MainActor
     @objc func saveTabForLater(_ sender: Any?) {
-        guard let state = SpaceSessionControllersManager.shared.activeWindowController?.browserState,
+        guard let state = BrowserWindowControllersManager.shared.activeWindowController?.browserState,
               let tab = state.pageCommandTarget else {
             return
         }
         SaveForLaterService.save(tab: tab, in: state)
+        SaveForLaterService.captureSaveRequested(from: .fileMenu)
     }
 
     @MainActor
     @objc func openSaveForLaterLibrary(_ sender: Any?) {
-        SaveForLaterService.openLibrary()
+        guard SaveForLaterService.openLibrary() else { return }
+        SaveForLaterService.captureLibraryOpened(from: .fileMenu)
     }
 
     /// A page-action row: reports the page it was chosen on to the channel
@@ -1501,7 +1506,7 @@ extension AppController {
         guard let entry = (sender as? NSMenuItem)?.representedObject as? PageActionRegistry.Entry,
               let action = PageActionRegistry.shared.action(id: entry.action.id,
                                                             channelId: entry.channelId),
-              let state = SpaceSessionControllersManager.shared.activeWindowController?.browserState,
+              let state = BrowserWindowControllersManager.shared.activeWindowController?.browserState,
               let tab = state.pageCommandTarget,
               !state.isIncognito || action.incognito,
               action.applies(toDocumentAt: tab.url) else {
@@ -1553,7 +1558,7 @@ extension AppController {
         }
         // The tab's Profile and DevTools page target, as a File-menu row
         // sends them, when the tab is one of ours.
-        for controller in SpaceSessionControllersManager.shared.getAllWindows() {
+        for controller in BrowserWindowControllersManager.shared.getAllWindows() {
             let state = controller.browserState
             guard let tab = state.tabs.first(where: { $0.guid == tabId }) else { continue }
             payload["profileId"] = state.profileId
@@ -1570,7 +1575,7 @@ extension AppController {
 
     @MainActor
     @objc func copySelectedTabURLs(_ sender: Any?) {
-        guard let state = SpaceSessionControllersManager.shared.activeWindowController?.browserState else {
+        guard let state = BrowserWindowControllersManager.shared.activeWindowController?.browserState else {
             return
         }
         guard let copiedURLs = state.copySelectedTabURLs() else {
@@ -1581,30 +1586,30 @@ extension AppController {
 
     @MainActor
     @objc func copyFullPageScreenshotFromMenu(_ sender: Any?) {
-        guard let state = SpaceSessionControllersManager.shared.getActiveWindowState() else { return }
+        guard let state = BrowserWindowControllersManager.shared.getActiveWindowState() else { return }
         PageScreenshotService.shared.capture(in: state)
     }
 
     @MainActor
     @objc func capturePageAreaFromMenu(_ sender: Any?) {
-        guard let state = SpaceSessionControllersManager.shared.getActiveWindowState() else { return }
+        guard let state = BrowserWindowControllersManager.shared.getActiveWindowState() else { return }
         PageScreenshotService.shared.capture(in: state, area: true)
     }
 
     @MainActor
     @objc func clearAllTabsFromMenu(_ sender: Any?) {
         guard ApplicationState.shared.canUseBrowser else { return }
-        SpaceSessionControllersManager.shared.getActiveWindowState()?.clearAllTabs()
+        BrowserWindowControllersManager.shared.getActiveWindowState()?.clearAllTabs()
     }
 
     @MainActor
     @objc func splitWithNewTabFromMenu(_ sender: Any?) {
-        SpaceSessionControllersManager.shared.getActiveWindowState()?.splitFocusedTabWithNewTab()
+        BrowserWindowControllersManager.shared.getActiveWindowState()?.splitFocusedTabWithNewTab()
     }
 
     @MainActor
     @objc func sharePageFromMenu(_ sender: Any?) {
-        SpaceSessionControllersManager.shared.activeWindowController?.sharePage(sender)
+        BrowserWindowControllersManager.shared.activeWindowController?.sharePage(sender)
     }
 
     /// Starts a new AI conversation in the focused tab's sidebar.
@@ -1621,7 +1626,7 @@ extension AppController {
     /// when the sidebar is created) to let exactly that tab's Sidecar respond.
     @MainActor
     @objc func newConversation(_ sender: Any?) {
-        guard let windowController = SpaceSessionControllersManager.shared.activeWindowController,
+        guard let windowController = BrowserWindowControllersManager.shared.activeWindowController,
               let tabId = windowController.browserState.focusingTab?.guid else {
             return
         }
@@ -1666,11 +1671,11 @@ extension AppController {
     }
 
     @objc func bookmarkThisTab(_ sender: Any?) {
-        SpaceSessionControllersManager.shared.activeWindowController?.toggleBookmark(sender)
+        BrowserWindowControllersManager.shared.activeWindowController?.toggleBookmark(sender)
     }
 
     @objc func bookmarkAllTabs(_ sender: Any?) {
-        guard let state = SpaceSessionControllersManager.shared.activeWindowController?.browserState else {
+        guard let state = BrowserWindowControllersManager.shared.activeWindowController?.browserState else {
             return
         }
 
@@ -1688,7 +1693,7 @@ extension AppController {
     }
 
     @objc func openBookmarkManager(_ sender: Any?) {
-        guard let state = SpaceSessionControllersManager.shared
+        guard let state = BrowserWindowControllersManager.shared
             .activeWindowController?.browserState,
               !state.isIncognito else {
             return
@@ -1702,7 +1707,7 @@ extension AppController {
             return
         }
 
-        SpaceSessionControllersManager.shared.activeWindowController?.browserState.openBookmark(bookmark)
+        BrowserWindowControllersManager.shared.activeWindowController?.browserState.openBookmark(bookmark)
     }
 
     /// Bookmark-export writes still running on the background queue, and
@@ -1717,7 +1722,7 @@ extension AppController {
     /// handles the same-name replace confirmation; the write is atomic so a
     /// mid-write failure leaves any existing file intact.
     @objc func exportBookmarks(_ sender: Any?) {
-        guard let windowController = SpaceSessionControllersManager.shared.activeWindowController,
+        guard let windowController = BrowserWindowControllersManager.shared.activeWindowController,
               let window = windowController.window else { return }
         let state = windowController.browserState
         guard BookmarkHTMLExporter.hasExportableContent(
@@ -2130,7 +2135,7 @@ extension AppController {
     }
 
     @objc func showExtensionInfo(_ sender: Any?) {
-        let versionsDict = SpaceSessionControllersManager.shared.activeWindowController?.browserState.extensionManager.phiExtensionVersions
+        let versionsDict = BrowserWindowControllersManager.shared.activeWindowController?.browserState.extensionManager.phiExtensionVersions
         
         let alert = NSAlert()
         alert.messageText = NSLocalizedString("app.extensionInfoAlert.title", value: "Extension Info", comment: "Extension info alert - Title of the alert showing extension version information")
@@ -2162,7 +2167,7 @@ extension AppController {
     /// showing the menu, as before.
     private var shouldShowSpacesMenu: Bool {
         PhiPreferences.GeneralSettings.spacesFeatureEnabled.loadValue()
-            && SpaceSessionControllersManager.shared
+            && BrowserWindowControllersManager.shared
                 .activeWindowController?.browserState.participatesInSpaces != false
     }
 
@@ -2271,10 +2276,106 @@ extension AppController {
         }
     }
 
-    /// Populates the Spaces submenu from `SpaceManager.shared`. Called from
-    /// `installOrUpdateSpacesMenu` after a main-menu swap and from
-    /// `menuWillOpen` so each open reflects the current Spaces list and the
-    /// active Space of the focused window.
+    private enum SpaceMenuTitle {
+        static let rename = NSLocalizedString("app.activeSpaceContextMenu.renameSpaceAction", value: "Rename Space\u{2026}", comment: "Active Space context menu - Rename the active Space")
+        static let changeIcon = NSLocalizedString("app.tabAreaMenu.changeIcon", value: "Change Space Icon\u{2026}", comment: "Tab-area menu - opens the icon/emoji picker below the active Space's icon")
+        static let editTheme = NSLocalizedString("app.activeSpaceContextMenu.themeSubmenuTitle", value: "Edit Theme\u{2026}", comment: "Active Space context menu - opens the theme editor for the active Space")
+        static let changeProfile = NSLocalizedString("app.activeSpaceContextMenu.profileSubmenuTitle", value: "Change Profile", comment: "Active Space context menu - Submenu to re-bind the active Space to another profile")
+        static let delete = NSLocalizedString("app.activeSpaceContextMenu.deleteSpaceAction", value: "Delete Space\u{2026}", comment: "Active Space context menu - Delete the active Space")
+    }
+
+    /// A pip can belong to a background Space with no window yet. Bind the
+    /// actions and profile checkmark to that Space throughout menu tracking.
+    @MainActor
+    func makeSpacePipMenu(for space: Space, in slot: SpaceWindowSlot, manager: SpaceManager,
+                          triggerScreenPoint: NSPoint, delegate: NSMenuDelegate,
+                          changeIcon: @escaping () -> Void) -> NSMenu? {
+        guard !slot.isCreatingSpace, let store = space.storeIdentifier,
+              manager.acceptsStoreAction(from: store) else { return nil }
+        let id = space.spaceId
+        let incognito = SpaceManager.isIncognitoSpaceId(id)
+        let agent = AgentSpaceManager.shared
+        let locked = agent.isAgentOwned(id)
+        let menu = NSMenu()
+        menu.identifier = NSUserInterfaceItemIdentifier(id)
+        menu.delegate = delegate
+        menu.autoenablesItems = false
+
+        func editableSpace(in slot: SpaceWindowSlot) -> Space? {
+            guard !slot.isCreatingSpace, manager.acceptsStoreAction(from: store),
+                  !agent.isAgentOwned(id) else { return nil }
+            return slot.presentedSpaces.first { $0.spaceId == id && $0.storeIdentifier == store }
+        }
+
+        func addAction(_ title: String, enabled: Bool = true, action: @escaping (Space) -> Void) {
+            let item = menu.addItem(withTitle: title, action: #selector(runSpaceMenuAction(_:)), keyEquivalent: "")
+            item.target = self
+            item.isEnabled = enabled && !locked
+            item.representedObject = {
+                guard enabled, let target = editableSpace(in: slot) else { return }
+                action(target)
+            }
+        }
+
+        // Theme previews and inline folder naming need the target Space on screen.
+        func addPresentedAction(_ title: String, enabled: Bool = true,
+                                action: @escaping (SpaceSessionWindowController) -> Void) {
+            addAction(title, enabled: enabled) { [slot] _ in
+                let perform = { [weak slot] in
+                    // Reversing a slide also settles the interrupted switch.
+                    guard let slot, slot.activeSpaceId == id, let controller = slot.visibleController,
+                          controller.browserState.spaceId == id, controller.browserState.localStore.identifier == store,
+                          editableSpace(in: slot) != nil else { return }
+                    action(controller)
+                }
+                if slot.activeSpaceId == id {
+                    perform()
+                } else {
+                    slot.activate(spaceId: id, userInitiated: true, onSwapSettled: perform)
+                }
+            }
+        }
+
+        if let task = agent.tasksBySpaceId[id] {
+            let item = menu.addItem(
+                withTitle: NSLocalizedString("sidebar.agentContextMenu.showTranscriptAction", value: "Show Transcript",
+                    comment: "Agent pip context menu - open the agent console for this task"),
+                action: #selector(runSpaceMenuAction(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = { AgentTranscriptPanelController.shared.show(focusTaskId: task.taskId) }
+            menu.addItem(.separator())
+        }
+        addAction(SpaceMenuTitle.rename, enabled: !incognito) { self.renameSpace($0) }
+        addAction(SpaceMenuTitle.changeIcon) { _ in changeIcon() }
+        addPresentedAction(SpaceMenuTitle.editTheme) { controller in
+            guard let window = controller.window else { return }
+            SpaceThemeEditorPanelPresenter.shared.present(
+                spaceId: id, from: window, placement: .nearTrigger(triggerScreenPoint),
+                themeSource: controller.browserState.themeContext)
+        }
+        let profile = menu.addItem(withTitle: SpaceMenuTitle.changeProfile, action: nil, keyEquivalent: "")
+        profile.submenu = makeSpacesProfileSubmenu(for: space) { profileId in
+            guard let target = editableSpace(in: slot), !target.isAnyAgentSpace, !agent.isAgentSpace(id) else { return }
+            self.confirmSpaceProfileChange(target, to: profileId)
+        }
+        profile.isEnabled = !locked && !incognito && id != LocalStore.defaultSpaceId
+            && !space.isAnyAgentSpace && !agent.isAgentSpace(id)
+
+        menu.addItem(.separator())
+        addPresentedAction(TabAreaContextMenuHelper.newFolderTitle, enabled: !incognito) { controller in
+            TabAreaContextMenuHelper.newSidebarFolder(in: controller.browserState)
+        }
+        menu.addItem(.separator())
+        addAction(SpaceMenuTitle.delete, enabled: manager.canDeleteSpace(spaceId: id)) {
+            self.confirmSpaceDeletion($0)
+        }
+        return menu
+    }
+
+    @objc private func runSpaceMenuAction(_ sender: NSMenuItem) {
+        (sender.representedObject as? () -> Void)?()
+    }
+
     /// Appends the active-Space actions (Rename, Edit Theme, Change Profile,
     /// plus Change Icon when multiple Spaces exist) to `menu`, so other context
     /// menus — e.g. the sidebar / tab-area menu — can offer the same Space
@@ -2300,7 +2401,7 @@ extension AppController {
         menu.addItem(newSpaceItem)
 
         let renameItem = NSMenuItem(
-            title: NSLocalizedString("app.activeSpaceContextMenu.renameSpaceAction", value: "Rename Space\u{2026}", comment: "Active Space context menu - Rename the active Space"),
+            title: SpaceMenuTitle.rename,
             action: #selector(renameActiveSpace(_:)),
             keyEquivalent: ""
         )
@@ -2310,7 +2411,7 @@ extension AppController {
         let changeIconItem: NSMenuItem?
         if showsChangeIconItem {
             let item = NSMenuItem(
-                title: NSLocalizedString("app.tabAreaMenu.changeIcon", value: "Change Space Icon\u{2026}", comment: "Tab-area menu - opens the icon/emoji picker below the active Space's icon"),
+                title: SpaceMenuTitle.changeIcon,
                 action: #selector(requestActiveSpaceIconPicker(_:)),
                 keyEquivalent: ""
             )
@@ -2324,7 +2425,7 @@ extension AppController {
         let editThemeItem: NSMenuItem?
         if includesEditTheme {
             let item = NSMenuItem(
-                title: NSLocalizedString("app.activeSpaceContextMenu.themeSubmenuTitle", value: "Edit Theme\u{2026}", comment: "Active Space context menu - opens the theme editor for the active Space"),
+                title: SpaceMenuTitle.editTheme,
                 action: #selector(requestActiveSpaceThemeEditor(_:)),
                 keyEquivalent: ""
             )
@@ -2341,7 +2442,7 @@ extension AppController {
         }
 
         let changeProfileParent = NSMenuItem(
-            title: NSLocalizedString("app.activeSpaceContextMenu.profileSubmenuTitle", value: "Change Profile", comment: "Active Space context menu - Submenu to re-bind the active Space to another profile"),
+            title: SpaceMenuTitle.changeProfile,
             action: nil,
             keyEquivalent: ""
         )
@@ -2349,7 +2450,7 @@ extension AppController {
         menu.addItem(changeProfileParent)
 
         let deleteSpaceItem = NSMenuItem(
-            title: NSLocalizedString("app.activeSpaceContextMenu.deleteSpaceAction", value: "Delete Space\u{2026}", comment: "Active Space context menu - Delete the active Space"),
+            title: SpaceMenuTitle.delete,
             action: #selector(deleteActiveSpace(_:)),
             keyEquivalent: ""
         )
@@ -2472,6 +2573,7 @@ extension AppController {
             action: #selector(openBookmarkManager(_:)), target: self)
         add(NSLocalizedString("profile.menu.extensions", value: "Manage Extensions", comment: "Profile menu - Manage Extensions action"),
             action: #selector(commandDispatch(_:)), command: .IDC_MANAGE_EXTENSIONS, target: nil)
+        add(LibraryViewModule.title, action: #selector(openLibrary(_:)), command: .PHI_TOGGLE_LIBRARY, target: self)
         menu.addItem(.separator())
         add(NSLocalizedString("profile.menu.newTab", value: "New Tab", comment: "Profile menu - New Tab action"),
             action: #selector(commandDispatch(_:)), command: .IDC_NEW_TAB, target: nil)
@@ -2703,18 +2805,24 @@ extension AppController {
         rebuildDeleteProfileSubmenu(deleteSubmenu)
     }
 
-    private func makeSpacesProfileSubmenu(for space: Space?) -> NSMenu {
+    private func makeSpacesProfileSubmenu(for space: Space?, onSelect: ((String) -> Void)? = nil) -> NSMenu {
         let menu = NSMenu(title: NSLocalizedString("app.spacesMenu.profileSubmenu.title", value: "Change Profile", comment: "Spaces menu - Profile submenu title for the active Space"))
+        // Active-Space validation would overwrite a pip's checkmark.
+        menu.autoenablesItems = onSelect == nil
         // The agent's fallback profile belongs to the agent — the user can't
         // re-bind a normal Space to it (matches the create-Space pickers).
         for profile in ProfileManager.shared.userAssignableProfiles {
             let item = NSMenuItem(
                 title: profile.displayName,
-                action: #selector(selectSpaceProfile(_:)),
+                action: onSelect == nil ? #selector(selectSpaceProfile(_:)) : #selector(runSpaceMenuAction(_:)),
                 keyEquivalent: ""
             )
             item.target = self
-            item.representedObject = profile.profileId
+            if let onSelect {
+                item.representedObject = { onSelect(profile.profileId) }
+            } else {
+                item.representedObject = profile.profileId
+            }
             item.state = (profile.profileId == space?.profileId) ? .on : .off
             menu.addItem(item)
         }
@@ -2726,7 +2834,7 @@ extension AppController {
     /// (most-recently-key window) when no controller is active — covers the
     /// menu-bar-from-background-app case.
     fileprivate func currentSpacesSlot() -> SpaceWindowSlot? {
-        SpaceSessionControllersManager.shared.activeWindowController?.slot
+        BrowserWindowControllersManager.shared.activeWindowController?.slot
             ?? SpaceManager.shared.keySlot
     }
 
@@ -2803,21 +2911,20 @@ extension AppController {
 
     @objc func renameActiveSpace(_ sender: Any?) {
         guard let space = currentActiveSpace() else { return }
-        let alert = NSAlert()
-        alert.messageText = NSLocalizedString("app.renameSpaceDialog.title", value: "Rename Space", comment: "Title of the rename-Space dialog")
-        alert.informativeText = NSLocalizedString("app.renameSpaceDialog.message", value: "Enter a new name for this Space.", comment: "Body of the rename-Space dialog")
-        alert.addButton(withTitle: NSLocalizedString("app.renameSpaceDialog.renameButton", value: "Rename", comment: "Rename button"))
-        alert.addButton(withTitle: NSLocalizedString("app.renameSpaceDialog.cancelButton", value: "Cancel", comment: "Cancel button"))
-        let textField = NSTextField(frame: NSRect(x: 0, y: 0, width: 240, height: 24))
-        textField.stringValue = space.name
-        textField.placeholderString = space.name
-        alert.accessoryView = textField
-        DispatchQueue.main.async {
-            textField.window?.makeFirstResponder(textField)
-            textField.selectText(nil)
-        }
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
-        let trimmed = textField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        renameSpace(space)
+    }
+
+    private func renameSpace(_ space: Space) {
+        let name = MainActor.assumeIsolated { NSApp.runPhiTextInputAlert(
+            title: NSLocalizedString("app.renameSpaceDialog.title", value: "Rename Space", comment: "Title of the rename-Space dialog"),
+            message: NSLocalizedString("app.renameSpaceDialog.message", value: "Enter a new name for this Space.", comment: "Body of the rename-Space dialog"),
+            initialText: space.name,
+            placeholder: space.name,
+            confirmTitle: NSLocalizedString("app.renameSpaceDialog.renameButton", value: "Rename", comment: "Rename button"),
+            cancelTitle: NSLocalizedString("app.renameSpaceDialog.cancelButton", value: "Cancel", comment: "Cancel button")
+        ) }
+        guard let name else { return }
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, trimmed != space.name else { return }
         SpaceManager.shared.renameSpace(spaceId: space.spaceId, to: trimmed, expectedStoreIdentifier: space.storeIdentifier)
     }
@@ -2863,32 +2970,43 @@ extension AppController {
         // Changing the profile closes and respawns the Space's window (a
         // window's profile is baked in at spawn); its open tabs are
         // reopened on the new profile — confirm like Space deletion does.
-        let alert = NSAlert()
-        alert.alertStyle = .warning
-        alert.messageText = String(
+        let title = String(
             format: NSLocalizedString("app.changeSpaceProfileConfirmation.title", value: "Change Profile to \u{201C}%@\u{201D}?", comment: "Title of the change-Space-profile confirmation"),
             profile.displayName
         )
         let pinnedTabScope = MainActor.assumeIsolated {
             AccountController.shared.localDataAccount?.localStorage.pinStore.displayedScope ?? .profile
         }
+        let message: String
         switch pinnedTabScope {
         case .space:
-            alert.informativeText = NSLocalizedString("app.changeSpaceProfileConfirmation.spaceScopedMessage", value: "This Space's window will be reopened with the new profile and its open tabs will be reloaded there. Site logins won't carry over. Bookmarks and pinned tabs stay with the Space.",
+            message = NSLocalizedString("app.changeSpaceProfileConfirmation.spaceScopedMessage", value: "This Space's window will be reopened with the new profile and its open tabs will be reloaded there. Site logins won't carry over. Bookmarks and pinned tabs stay with the Space.",
                 comment: "Body of the change-Space-profile confirmation with Space-scoped pinned tabs"
             )
         case .profile:
-            alert.informativeText = NSLocalizedString("app.changeSpaceProfileConfirmation.profileScopedMessage", value: "This Space's window will be reopened with the new profile and its open tabs will be reloaded there. Site logins won't carry over. Bookmarks stay with the Space; pinned tabs will be the new profile's.",
+            message = NSLocalizedString("app.changeSpaceProfileConfirmation.profileScopedMessage", value: "This Space's window will be reopened with the new profile and its open tabs will be reloaded there. Site logins won't carry over. Bookmarks stay with the Space; pinned tabs will be the new profile's.",
                 comment: "Body of the change-Space-profile confirmation with Profile-scoped pinned tabs"
             )
         case .app:
-            alert.informativeText = NSLocalizedString("app.changeSpaceProfileConfirmation.appScopedMessage", value: "This Space's window will be reopened with the new profile and its open tabs will be reloaded there. Site logins won't carry over. Bookmarks stay with the Space; pinned tabs remain shared across the app.",
+            message = NSLocalizedString("app.changeSpaceProfileConfirmation.appScopedMessage", value: "This Space's window will be reopened with the new profile and its open tabs will be reloaded there. Site logins won't carry over. Bookmarks stay with the Space; pinned tabs remain shared across the app.",
                 comment: "Body of the change-Space-profile confirmation with App-scoped pinned tabs"
             )
         }
-        alert.addButton(withTitle: NSLocalizedString("app.changeSpaceProfileConfirmation.confirmButton", value: "Change Profile", comment: "Confirm button of the change-Space-profile confirmation"))
-        alert.addButton(withTitle: NSLocalizedString("app.changeSpaceProfileConfirmation.cancelButton", value: "Cancel", comment: "Cancel button"))
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let configuration = PhiAlertAppKitConfiguration(
+            title: title,
+            message: message,
+            secondaryAction: PhiAlertAppKitAction(
+                NSLocalizedString("app.changeSpaceProfileConfirmation.cancelButton", value: "Cancel", comment: "Cancel button"),
+                response: .alertSecondButtonReturn
+            ),
+            primaryAction: PhiAlertAppKitAction(
+                NSLocalizedString("app.changeSpaceProfileConfirmation.confirmButton", value: "Change Profile", comment: "Confirm button of the change-Space-profile confirmation"),
+                role: .primary,
+                response: .alertFirstButtonReturn
+            )
+        )
+        let response = MainActor.assumeIsolated { NSApp.runPhiAlert(configuration) }
+        guard response == .alertFirstButtonReturn else { return }
         SpaceManager.shared.changeProfile(spaceId: space.spaceId, toProfileId: profileId, expectedStoreIdentifier: space.storeIdentifier)
     }
 
@@ -3019,7 +3137,7 @@ extension AppController {
             return
         }
         kioskLaunchOmniBoxPanel = nil
-        let manager = SpaceSessionControllersManager.shared
+        let manager = BrowserWindowControllersManager.shared
         guard let bridge = ChromiumLauncher.sharedInstance().bridge,
               canOpenNewKioskWindow(manager: manager, bridgeAvailable: true) else {
             return
@@ -3084,10 +3202,10 @@ extension AppController {
     private func presentStandaloneKioskLaunchOmniBox(
         screen: NSScreen?,
         bridge: PhiChromiumBridgeProtocol,
-        manager: SpaceSessionControllersManager,
+        manager: BrowserWindowControllersManager,
         returnApplication: NSRunningApplication?
     ) {
-        let host: SpaceSessionController
+        let host: BrowserWindowController
         let ownsHost: Bool
         if let active = manager.activeWindowController, !active.isDormant {
             host = active
@@ -3140,7 +3258,7 @@ extension AppController {
     @MainActor
     private func createKioskLaunchOmniBoxHost(
         bridge: PhiChromiumBridgeProtocol,
-        manager: SpaceSessionControllersManager
+        manager: BrowserWindowControllersManager
     ) -> KioskBrowserWindowController? {
         guard let result = bridge.createBrowser(
             withWindowType: .kiosk,
@@ -3173,7 +3291,7 @@ extension AppController {
     @MainActor
     private static func closeKioskLaunchOmniBoxHost(
         windowId: Int,
-        manager: SpaceSessionControllersManager
+        manager: BrowserWindowControllersManager
     ) {
         guard let window = manager.controller(for: windowId)?.window else { return }
         AppLogDebug("[KioskLaunch] closing omnibox host \(windowId)")
@@ -3184,7 +3302,7 @@ extension AppController {
     /// omnibox that precedes an empty one.
     @MainActor
     private func canOpenNewKioskWindow(
-        manager: SpaceSessionControllersManager,
+        manager: BrowserWindowControllersManager,
         bridgeAvailable: Bool
     ) -> Bool {
         guard ApplicationState.shared.canOpenExternalLinksInKiosk,
@@ -3216,7 +3334,7 @@ extension AppController {
         returnApplication: NSRunningApplication? = nil,
         alignedTopRight: NSPoint? = nil
     ) -> Bool {
-        let manager = SpaceSessionControllersManager.shared
+        let manager = BrowserWindowControllersManager.shared
         let bridge = ChromiumLauncher.sharedInstance().bridge
         AppLogDebug(
             "[ExternalKioskRouting] openNewKioskWindow "
@@ -3306,9 +3424,9 @@ extension AppController {
     @MainActor
     private func openKioskWindow(
         url: String,
-        from source: SpaceSessionController,
+        from source: BrowserWindowController,
         bridge: PhiChromiumBridgeProtocol,
-        manager: SpaceSessionControllersManager
+        manager: BrowserWindowControllersManager
     ) -> KioskBrowserWindowController? {
         let selector = NSSelectorFromString("openURLInKiosk:sourceWindowId:")
         guard bridge.responds(to: selector) else { return nil }
@@ -3330,7 +3448,7 @@ extension AppController {
         url: String,
         profileId: String? = nil,
         bridge: PhiChromiumBridgeProtocol,
-        manager: SpaceSessionControllersManager
+        manager: BrowserWindowControllersManager
     ) -> KioskBrowserWindowController? {
         guard let result = bridge.createBrowser(
             withWindowType: .kiosk,
@@ -3521,7 +3639,7 @@ extension AppController {
     @MainActor
     @objc func showImportDataWindowFromMenu(_ sender: Any?) {
         guard let sender,
-              let window = SpaceSessionControllersManager.shared
+              let window = BrowserWindowControllersManager.shared
                 .activeWindowController?.window else { return }
         _ = CommandDispatcher.dispatchCommand(sender, window: window)
     }
@@ -3564,13 +3682,13 @@ extension AppController {
         if item.action == #selector(toggleSidebar(_:))
             || item.action == #selector(toggleChatbar(_:)) {
             guard let currentWindow = NSApp.keyWindow ?? NSApp.mainWindow,
-                  let sessionController = currentWindow.windowController as? SpaceSessionController,
+                  let sessionController = currentWindow.windowController as? SpaceSessionWindowController,
                   !sessionController.isLibraryOverlayVisible else {
                 return false
             }
         }
 
-        if SpaceSessionControllersManager.shared
+        if BrowserWindowControllersManager.shared
             .isGuestTransitionInteractionBlocked {
             let lifecycleSafeActions: [Selector] = [
                 #selector(orderFrontStandardAboutPanel(_:)),
@@ -3590,7 +3708,7 @@ extension AppController {
         // most of these because the placeholder isn't in TabStripModel; this
         // is belt-and-suspenders for selector-based items (AI sidebar) and
         // defensive against any Chromium command that might still trip.
-        if SpaceSessionControllersManager.shared
+        if BrowserWindowControllersManager.shared
             .getActiveWindowState()?.isInPlaceholderMode == true {
             if item.action == #selector(toggleChatbar(_:)) { return false }
             if let menuItem = item as? NSMenuItem {
@@ -3632,7 +3750,7 @@ extension AppController {
 
         if item.action == #selector(toggleChatbar(_:)) {
             let phiAIEnabled = UserDefaults.standard.bool(forKey: PhiPreferences.AISettings.phiAIEnabled.rawValue)
-            let state = SpaceSessionControllersManager.shared.getActiveWindowState()
+            let state = BrowserWindowControllersManager.shared.getActiveWindowState()
             if !phiAIEnabled || state?.isKioskWindow == true
                 || state?.isIncognito ?? false || state?.groupOverviewState != nil
                 || state?.focusingTab?.aiChatEnabled == false {
@@ -3645,7 +3763,7 @@ extension AppController {
         // original behavior.
         if item.action == #selector(newConversation(_:)) {
             let phiAIEnabled = UserDefaults.standard.bool(forKey: PhiPreferences.AISettings.phiAIEnabled.rawValue)
-            let state = SpaceSessionControllersManager.shared.getActiveWindowState()
+            let state = BrowserWindowControllersManager.shared.getActiveWindowState()
             guard phiAIEnabled,
                   let state,
                   !state.isKioskWindow,
@@ -3659,7 +3777,7 @@ extension AppController {
 
         // Toggle Sidebar is unavailable in the traditional layout.
         if item.action == #selector(toggleSidebar(_:)) {
-            if SpaceSessionControllersManager.shared
+            if BrowserWindowControllersManager.shared
                 .getActiveWindowState()?.isKioskWindow == true
                 || PhiPreferences.GeneralSettings.loadLayoutMode().isTraditional {
                 return false
@@ -3675,7 +3793,7 @@ extension AppController {
         // is in flight — window closed included. The import item additionally
         // needs a window, because that is where it reads its target Space from.
         if item.action == #selector(showImportDataWindowFromMenu(_:)) {
-            guard SpaceSessionControllersManager.shared
+            guard BrowserWindowControllersManager.shared
                 .activeWindowController != nil else { return false }
             // `validateUserInterfaceItem` is a nonisolated @objc entry point
             // but always arrives on the main thread, so assume isolation here
@@ -3692,7 +3810,7 @@ extension AppController {
 
         if item.action == #selector(openBookmarkManager(_:)) {
             return ApplicationState.shared.canUseBrowser &&
-                SpaceSessionControllersManager.shared.activeWindowController != nil &&
+                BrowserWindowControllersManager.shared.activeWindowController != nil &&
                 !isActiveWindowIncognito()
         }
         
@@ -3744,7 +3862,7 @@ extension AppController {
         if item.action == #selector(toggleReaderView(_:)) {
             if let menuItem = item as? NSMenuItem {
                 let tab = MainActor.assumeIsolated { () -> Tab? in
-                    guard let state = SpaceSessionControllersManager.shared
+                    guard let state = BrowserWindowControllersManager.shared
                         .activeWindowController?.browserState else { return nil }
                     return state.readerViewTarget(focusingTab: state.focusingTab)
                 }
@@ -3758,12 +3876,12 @@ extension AppController {
 
         if item.action == #selector(viewArchive(_:)) {
             return ApplicationState.shared.canUseBrowser
-                && SpaceSessionControllersManager.shared.getActiveWindowState()?.isIncognito == false
+                && BrowserWindowControllersManager.shared.getActiveWindowState()?.isIncognito == false
         }
 
         if item.action == #selector(openLibrary(_:)) {
             let canOpen = MainActor.assumeIsolated {
-                guard let owner = SpaceSessionControllersManager.shared.activeWindowController else {
+                guard let owner = BrowserWindowControllersManager.shared.activeWindowController else {
                     return false
                 }
                 return !owner.browserState.isKioskWindow && owner.window?.contentView != nil
@@ -3776,7 +3894,7 @@ extension AppController {
         // return when a regular window is in front.
         if item.action == #selector(saveTabForLater(_:)) {
             let canSave = MainActor.assumeIsolated { () -> Bool in
-                let state = SpaceSessionControllersManager.shared.activeWindowController?.browserState
+                let state = BrowserWindowControllersManager.shared.activeWindowController?.browserState
                 (item as? NSMenuItem)?.isHidden = state?.isIncognito == true
                 return SaveForLaterService.canSave(state?.pageCommandTarget, in: state)
             }
@@ -3785,7 +3903,7 @@ extension AppController {
 
         if item.action == #selector(openSaveForLaterLibrary(_:)) {
             let available = MainActor.assumeIsolated { () -> Bool in
-                let state = SpaceSessionControllersManager.shared.activeWindowController?.browserState
+                let state = BrowserWindowControllersManager.shared.activeWindowController?.browserState
                 (item as? NSMenuItem)?.isHidden = state?.isIncognito == true
                 return SaveForLaterService.isAvailable(in: state)
             }
@@ -3803,7 +3921,7 @@ extension AppController {
                                                                     channelId: entry.channelId) else {
                     return false
                 }
-                let state = SpaceSessionControllersManager.shared.activeWindowController?.browserState
+                let state = BrowserWindowControllersManager.shared.activeWindowController?.browserState
                 menuItem.isHidden = state?.isIncognito == true && !action.incognito
                 guard !menuItem.isHidden, let tab = state?.pageCommandTarget else { return false }
                 return action.applies(toDocumentAt: tab.url)
@@ -3864,7 +3982,7 @@ extension AppController {
                   ChromiumLauncher.sharedInstance().bridge != nil else {
                 return false
             }
-            return SpaceSessionControllersManager.shared
+            return BrowserWindowControllersManager.shared
                 .activeWindowController != nil
                 || !SpaceManager.shared.isSessionRestoreInFlight
         }
@@ -3955,7 +4073,7 @@ extension AppController {
             return true
         }
         if item.action == #selector(copySelectedTabURLs(_:)) {
-            guard let state = SpaceSessionControllersManager.shared.getActiveWindowState() else {
+            guard let state = BrowserWindowControllersManager.shared.getActiveWindowState() else {
                 return false
             }
             if let menuItem = item as? NSMenuItem {
@@ -3968,24 +4086,24 @@ extension AppController {
         if item.action == #selector(copyFullPageScreenshotFromMenu(_:)) || item.action == #selector(capturePageAreaFromMenu(_:)) {
             return MainActor.assumeIsolated {
                 guard ApplicationState.shared.canUseBrowser,
-                      let state = SpaceSessionControllersManager.shared.getActiveWindowState() else { return false }
+                      let state = BrowserWindowControllersManager.shared.getActiveWindowState() else { return false }
                 return PageScreenshotService.shared.canCapture(in: state, area: item.action == #selector(capturePageAreaFromMenu(_:)))
             }
         }
         if item.action == #selector(clearAllTabsFromMenu(_:)) {
             guard ApplicationState.shared.canUseBrowser,
-                  let state = SpaceSessionControllersManager.shared.getActiveWindowState() else { return false }
+                  let state = BrowserWindowControllersManager.shared.getActiveWindowState() else { return false }
             return MainActor.assumeIsolated { state.canClearAllTabs }
         }
         if item.action == #selector(splitWithNewTabFromMenu(_:)) {
             guard ApplicationState.shared.canUseBrowser,
-                  let state = SpaceSessionControllersManager.shared.getActiveWindowState() else {
+                  let state = BrowserWindowControllersManager.shared.getActiveWindowState() else {
                 return false
             }
             return MainActor.assumeIsolated { state.canSplitFocusedTabWithNewTab }
         }
         if item.action == #selector(sharePageFromMenu(_:)) {
-            guard let state = SpaceSessionControllersManager.shared.getActiveWindowState() else {
+            guard let state = BrowserWindowControllersManager.shared.getActiveWindowState() else {
                 return false
             }
             return MainActor.assumeIsolated {
@@ -4067,7 +4185,7 @@ extension AppController {
     ]
 
     @IBAction @objc func commandDispatch(_ sender: Any?) {
-        guard !SpaceSessionControllersManager.shared
+        guard !BrowserWindowControllersManager.shared
             .isGuestTransitionInteractionBlocked else {
             return
         }

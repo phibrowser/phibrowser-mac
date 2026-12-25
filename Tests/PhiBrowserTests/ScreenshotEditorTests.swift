@@ -72,6 +72,7 @@ final class ScreenshotEditorTests: XCTestCase {
         let model = ScreenshotEditorModel(canvas: image())
         stroke(model, tool: .freehand, from: CGPoint(x: 40, y: 40), to: CGPoint(x: 140, y: 140))
         let first = try XCTUnwrap(model.selected)
+        model.selectTool(.select)
         model.beginInteraction(at: CGPoint(x: 140, y: 140), tolerance: 3)
         model.continueInteraction(at: CGPoint(x: 240, y: 240)); model.endInteraction()
         XCTAssertEqual(model.selected?.points, [CGPoint(x: 40, y: 40), CGPoint(x: 240, y: 240)])
@@ -373,6 +374,24 @@ final class ScreenshotEditorTests: XCTestCase {
         XCTAssertTrue(parent.isVisible)
         XCTAssertTrue(parent.firstResponder === responder)
         XCTAssertTrue(parent.childWindows?.isEmpty ?? true)
+    }
+
+    func testOverlayFitsLargeCaptureBeforeItsFirstFrame() throws {
+        let parent = browserWindow()
+        defer { parent.close() }
+        let editor = ScreenshotEditorWindowController(canvas: image(width: 2400, height: 3600), fileName: "Fixture.png", parent: parent)
+        let window = try XCTUnwrap(editor.window as? ScreenshotEditorWindow)
+        defer { window.close() }
+        editor.showWindow(nil)
+        // No run loop turn: this is what the first commit can show.
+        let canvas = try XCTUnwrap(window.canvasResponder)
+        let clip = try XCTUnwrap(canvas.enclosingScrollView?.contentView)
+        let zoom = canvas.zoom
+        XCTAssertLessThan(zoom, 1)
+        XCTAssertLessThanOrEqual(canvas.frame.height, clip.bounds.height)
+        XCTAssertEqual(clip.bounds.midX, canvas.frame.midX, accuracy: 1)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        XCTAssertEqual(canvas.zoom, zoom, "Layout must not refit what the first frame showed")
     }
 
     func testOverlayEscapeCancelsCropBeforeClosingAndCommandWClosesOnlyEditor() throws {

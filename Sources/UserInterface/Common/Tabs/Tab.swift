@@ -5,6 +5,7 @@
 
 import Foundation
 import Combine
+import PostHog
 import Security
 
 /// Tracks whether focus is in web content or the AI Chat sidebar.
@@ -72,17 +73,25 @@ class Tab: WebContentRepresentable {
     @Published private(set) var isDiscarded = false
     @Published private(set) var isUnloaded = false
     @Published private(set) var pageColor: NSColor?
+    @Published private(set) var adaptiveDarkMode: AdaptiveDarkModePageState = .inactive {
+        didSet {
+            if adaptiveDarkMode == .inactive { endAdaptiveDarkModeAnnouncement() }
+        }
+    }
+    /// For a few seconds after the tab's page is first darkened, the address
+    /// bar shows the dark mode button and says so in place of the URL.
+    @Published private(set) var isAnnouncingAdaptiveDarkMode = false
+    private var hasAnnouncedAdaptiveDarkMode = false
+    private var adaptiveDarkModeAnnouncementEnd: DispatchWorkItem?
     @Published private(set) var isLoading = false
     @Published private(set) var loadingProgress: CGFloat = 1
     @Published private(set) var canGoBack: Bool = false
     @Published private(set) var canGoForward: Bool = false
     @Published private(set) var isCurrentlyAudible: Bool = false
     @Published private(set) var isAudioMuted: Bool = false
-    @Published private(set) var isMediaSessionMuted: Bool = false
-    var isMuted: Bool { isAudioMuted || isMediaSessionMuted }
+    var isMuted: Bool { isAudioMuted }
     var audioMutePublisher: AnyPublisher<Bool, Never> {
-        $isAudioMuted.combineLatest($isMediaSessionMuted)
-            .map { $0 || $1 }.removeDuplicates().eraseToAnyPublisher()
+        $isAudioMuted.removeDuplicates().eraseToAnyPublisher()
     }
     @Published private(set) var isCapturingAudio: Bool = false
     @Published private(set) var isCapturingVideo: Bool = false
@@ -216,8 +225,16 @@ class Tab: WebContentRepresentable {
     /// Stable logical identity retained when a pinned record is copied to a
     /// different scope and receives a new physical database guid.
     var pinnedLineageId: String?
-    @Published var pinnedIcon: String?
-    var pinnedIconPopover: NSPopover?
+    /// An IconPicker storage value shown in place of the favicon: a pinned
+    /// record's saved icon, or one the user gave the tab. Chromium keeps a
+    /// copy with the tab's session, like `storedTitle`.
+    @Published var customIcon: String? {
+        didSet {
+            guard customIcon != oldValue, !isSavedRecord else { return }
+            webContentWrapper?.updateTabCustomIcon(customIcon ?? "")
+        }
+    }
+    var iconPopover: NSPopover?
     var profileId: String?
     /// Whether a profile-scoped repository result can update this tab's
     /// persisted favicon snapshot. App-scoped pinned rows have no profile
@@ -231,8 +248,22 @@ class Tab: WebContentRepresentable {
     weak var contextMenuOwnerState: BrowserState?
     weak var contextMenuAnchorView: NSView?
     var isOpenned = true
-    /// DB-persisted title that bypasses title KVO from `webContentWrapper`.
-    var storedTitle: String?
+    /// A saved or user-given title that bypasses title KVO from
+    /// `webContentWrapper`. Chromium keeps a copy with the tab's session, so
+    /// a renamed tab keeps its name across restore and undo close.
+    var storedTitle: String? {
+        didSet {
+            guard storedTitle != oldValue, !isSavedRecord else { return }
+            webContentWrapper?.updateTabCustomTitle(storedTitle ?? "")
+        }
+    }
+    /// Built from a saved row, such as a pinned record. It can share its live
+    /// tab's wrapper but keeps its saved title and icon to itself: Chromium
+    /// holds only the names and icons given to the live tab.
+    private(set) var isSavedRecord = false
+    /// The view showing this tab, in the sidebar or the tab bar, shows its
+    /// inline rename field.
+    @Published var isEditingTitle = false
     /// Original URL persisted in the database for pinned tabs, immune to navigation KVO.
     var pinnedUrl: String?
     /// Locally replaced saved URLs awaiting store publication, in write order.
@@ -345,6 +376,85 @@ class Tab: WebContentRepresentable {
                     && extensionOfferedURLString == url))
     }
     
+    private func observeAdaptiveDarkMode() {
+        $url.removeDuplicates()
+            .sink { [weak self] url in
+                guard let self, let site = self.adaptiveDarkMode.site,
+                      url.flatMap(AdaptiveDarkModePreference.site(forURL:)) != site else { return }
+                self.adaptiveDarkMode = .inactive
+            }
+            .store(in: &cancellables)
+
+        // The delay lets Chromium apply a changed setting or appearance to the
+        // page before it is checked.
+        Publishers.MergeMany(
+            $isLoading.removeDuplicates().filter { !$0 }.map { _ in () }.eraseToAnyPublisher(),
+            $isActive.removeDuplicates().filter { $0 }.map { _ in () }.eraseToAnyPublisher(),
+            $pageColor.removeDuplicates().map { _ in () }.eraseToAnyPublisher(),
+            NotificationCenter.default.publisher(for: AdaptiveDarkModePreference.didChange)
+                .map { _ in () }.eraseToAnyPublisher(),
+            NSApplication.shared.publisher(for: \.effectiveAppearance).map { _ in () }.eraseToAnyPublisher()
+        )
+        .debounce(for: .milliseconds(300), scheduler: DispatchQueue.main)
+        .sink { [weak self] in self?.refreshAdaptiveDarkMode() }
+        .store(in: &cancellables)
+    }
+
+    private func refreshAdaptiveDarkMode() {
+        guard isActive else { return }
+        guard let wrapper = webContentWrapper,
+              NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua,
+              let site = url.flatMap(AdaptiveDarkModePreference.site(forURL:)) else {
+            adaptiveDarkMode = .inactive
+            return
+        }
+        // A page turned off for its site keeps the button to turn it back on,
+        // only while Adaptive Tint is on for other websites.
+        guard AdaptiveDarkModePreference.isEnabled(forSite: site) else {
+            let canTurnBackOn = AdaptiveDarkModePreference.isEnabled && adaptiveDarkMode.site == site
+            adaptiveDarkMode = canTurnBackOn ? .turnedOff(site: site) : .inactive
+            return
+        }
+        wrapper.checkPageIsDarkened { [weak self, weak wrapper] isDarkened in
+            guard let self, let wrapper, self.webContentWrapper === wrapper,
+                  self.url.flatMap(AdaptiveDarkModePreference.site(forURL:)) == site,
+                  AdaptiveDarkModePreference.isEnabled(forSite: site) else { return }
+            self.adaptiveDarkMode = isDarkened ? .darkened(site: site) : .inactive
+            if isDarkened { self.announceAdaptiveDarkMode() }
+        }
+    }
+
+    private func announceAdaptiveDarkMode() {
+        guard !hasAnnouncedAdaptiveDarkMode else { return }
+        hasAnnouncedAdaptiveDarkMode = true
+        isAnnouncingAdaptiveDarkMode = true
+        let end = DispatchWorkItem { [weak self] in self?.endAdaptiveDarkModeAnnouncement() }
+        adaptiveDarkModeAnnouncementEnd = end
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3, execute: end)
+    }
+
+    private func endAdaptiveDarkModeAnnouncement() {
+        adaptiveDarkModeAnnouncementEnd?.cancel()
+        adaptiveDarkModeAnnouncementEnd = nil
+        if isAnnouncingAdaptiveDarkMode { isAnnouncingAdaptiveDarkMode = false }
+    }
+
+    /// Turns Adaptive Tint off for the page's site, or back on by letting the
+    /// setting for other websites cover it again.
+    @MainActor
+    func toggleAdaptiveDarkMode() {
+        guard let site = adaptiveDarkMode.site else { return }
+        PostHogSDK.shared.capture("adaptive_tint_button_tapped", properties: ["enabled": !adaptiveDarkMode.isDarkened])
+        if adaptiveDarkMode.isDarkened {
+            adaptiveDarkMode = .turnedOff(site: site)
+            AdaptiveDarkModePreference.setEnabled(false, forSite: site)
+        } else {
+            adaptiveDarkMode = .darkened(site: site)
+            AdaptiveDarkModePreference.removeChoice(forSite: site)
+        }
+        AdaptiveDarkModePrompt.markHandled()
+    }
+
     private func setupObservers<Wrapper: WebContentWrapper & NSObject>(for wrapper: Wrapper?) {
         MainActor.assumeIsolated {
             chatCanvas = nil
@@ -355,9 +465,9 @@ class Tab: WebContentRepresentable {
         liveFaviconData = nil
         liveFaviconRevision = 0
         pageColor = nil
+        adaptiveDarkMode = .inactive
         isCurrentlyAudible = false
         isAudioMuted = false
-        isMediaSessionMuted = false
         // A pinned tab or bookmark outlives its WebContents; without a reset
         // its last capture state stays on screen after the contents close.
         isCapturingAudio = false
@@ -381,6 +491,14 @@ class Tab: WebContentRepresentable {
 
         // A new WebContents starts out not kept loaded.
         pushKeepLoaded()
+        if !isSavedRecord {
+            if let storedTitle, !storedTitle.isEmpty {
+                wrapper.updateTabCustomTitle(storedTitle)
+            }
+            if let customIcon {
+                wrapper.updateTabCustomIcon(customIcon)
+            }
+        }
 
         // A change can come on whichever thread wrote it (the sync engine
         // writes off the main thread).
@@ -440,8 +558,13 @@ class Tab: WebContentRepresentable {
                 if !loading, self.wantsTransparentChatCanvas {
                     MainActor.assumeIsolated { self.enableTransparentChatCanvas() }
                 }
+                if !loading {
+                    MainActor.assumeIsolated { AdaptiveDarkModePrompt.tabDidFinishLoading(self) }
+                }
             }
             .store(in: &cancellables)
+
+        observeAdaptiveDarkMode()
 
         wrapper.publisher(for: \.isDiscarded)
             .removeDuplicates()
@@ -486,12 +609,6 @@ class Tab: WebContentRepresentable {
             .assign(to: \.isCurrentlyAudible, on: self)
             .store(in: &cancellables)
 
-        if wrapper.responds(to: NSSelectorFromString("isMediaSessionMuted")) {
-            wrapper.publisher(for: \.isMediaSessionMuted)
-                .assign(to: \.isMediaSessionMuted, on: self)
-                .store(in: &cancellables)
-        }
-
         wrapper.publisher(for: \.isAudioMuted)
             .assign(to: \.isAudioMuted, on: self)
             .store(in: &cancellables)
@@ -531,21 +648,7 @@ class Tab: WebContentRepresentable {
         wrapper.publisher(for: \.title)
             .replaceNil(with: "")
             .sink { [weak self] title in
-                guard let self else { return }
-                if let localTitle = self.storedTitle, !localTitle.isEmpty {
-                    self.title = localTitle
-                } else if let page = NativeTabPage(url: self.url) {
-                    self.title = page.tabTitle
-                } else if self.usesNativeNTP, Self.isUntitledNTPTitle(title, url: self.url) {
-                    // A blank off-the-record chrome://newtab has no page
-                    // title, so Chromium reports the raw URL — e.g. in an
-                    // Incognito Space's dedicated OTR profile, whose NTP
-                    // WebUI does not load. Show the incognito NTP name the
-                    // primary OTR profile's real NTP would carry.
-                    self.title = Self.incognitoNewTabTitle
-                } else {
-                    self.title = title
-                }
+                self?.applyWrapperTitle(title)
             }
             .store(in: &cancellables)
         
@@ -714,7 +817,8 @@ class Tab: WebContentRepresentable {
     /// page title, so an older one landing last would stay (a redirector
     /// page's, when its jump is re-homed and the tab goes back).
     func takePageTitle(_ title: String, sentAt: UInt64) {
-        guard wrapperTitleReportedAt <= sentAt else { return }
+        guard wrapperTitleReportedAt <= sentAt,
+              storedTitle?.isEmpty != false else { return }
         self.title = title
     }
 
@@ -722,6 +826,46 @@ class Tab: WebContentRepresentable {
     func applyStoredTitle(_ title: String) {
         storedTitle = title
         self.title = title
+    }
+
+    /// Keeps the title a saved item showed once this, its live tab, leaves
+    /// it, when the user gave it one: told by it differing from the title
+    /// this tab already shows.
+    func adoptSavedTitle(_ title: String?) {
+        guard let title, !title.isEmpty, title != self.title else { return }
+        applyStoredTitle(title)
+    }
+
+    func adoptNameAndIcon(ofPinnedRecord record: Tab) {
+        adoptSavedTitle(record.customTitle)
+        customIcon = record.customIcon
+    }
+
+    /// Names the tab; an empty name goes back to the page's own title.
+    func rename(to newTitle: String) {
+        guard !newTitle.isEmpty else {
+            storedTitle = nil
+            applyWrapperTitle(webContentWrapper?.title ?? "")
+            return
+        }
+        applyStoredTitle(newTitle)
+    }
+
+    private func applyWrapperTitle(_ wrapperTitle: String) {
+        if let storedTitle, !storedTitle.isEmpty {
+            title = storedTitle
+        } else if let page = NativeTabPage(url: url) {
+            title = page.tabTitle
+        } else if usesNativeNTP, Self.isUntitledNTPTitle(wrapperTitle, url: url) {
+            // A blank off-the-record chrome://newtab has no page
+            // title, so Chromium reports the raw URL — e.g. in an
+            // Incognito Space's dedicated OTR profile, whose NTP
+            // WebUI does not load. Show the incognito NTP name the
+            // primary OTR profile's real NTP would carry.
+            title = Self.incognitoNewTabTitle
+        } else {
+            title = wrapperTitle
+        }
     }
 
     /// Placeholder title for native-NTP (off-the-record) new-tab pages.
@@ -778,17 +922,17 @@ class Tab: WebContentRepresentable {
         // its tabs (the ✕ button, split close, ⌘W all funnel here) — the agent
         // drives tab lifecycle over CDP. Taking control re-enables it.
         if windowId != 0,
-           let state = SpaceSessionControllersManager.shared.getBrowserState(for: windowId),
+           let state = BrowserWindowControllersManager.shared.getBrowserState(for: windowId),
            MainActor.assumeIsolated({ AgentSpaceManager.shared.isAgentOwned(state.spaceId) }) {
             return
         }
         let recordUndo = { [self] in
             guard recordingUndo, windowId != 0,
-                  let state = SpaceSessionControllersManager.shared.getBrowserState(for: windowId) else { return }
+                  let state = BrowserWindowControllersManager.shared.getBrowserState(for: windowId) else { return }
             MainActor.assumeIsolated { state.expectUndoableClose(of: [self]) }
         }
         if isActive, windowId != 0 {
-            let manager = SpaceSessionControllersManager.shared
+            let manager = BrowserWindowControllersManager.shared
             let state = manager.getBrowserState(for: windowId)
             // Closing the last tab in the active Space via the UI X button:
             // tag the slot so the resulting browser auto-close falls into
@@ -1118,12 +1262,13 @@ extension Tab {
                   customGuid: pin.id,
                   profileId: pin.owner.profileId,
                   faviconData: pin.favicon)
+        self.isSavedRecord = true
         self.isOpenned = false
         self.isPinned = true
         // App-scoped rows have no Profile owner.
         self.allowsProfileScopedFaviconPersistence = pin.owner.profileId?.isEmpty == false
         self.storedTitle = pin.title
-        self.pinnedIcon = pin.icon
+        self.customIcon = pin.icon
         self.pinnedLineageId = pin.lineageId
         self.pinnedUrl = pin.url
         self.pinnedCreatedDate = pin.createdDate

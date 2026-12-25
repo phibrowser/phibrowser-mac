@@ -105,7 +105,72 @@ ICONS += [(name, name) for name in [
     "cursor-arrow-rays",
     # Places
     "map-pin", "globe-americas", "globe-europe-africa", "globe-asia-australia",
+    # Places, gifts & everyday objects
+    "building-office-2", "gift-top", "home-modern",
+    # People & messages
+    "bell-alert", "bell-slash", "bell-snooze", "chat-bubble-bottom-center",
+    "chat-bubble-bottom-center-text", "chat-bubble-left", "chat-bubble-left-ellipsis",
+    "chat-bubble-oval-left", "envelope-open", "face-frown", "hand-raised", "hand-thumb-down",
+    "phone-arrow-down-left", "phone-arrow-up-right", "phone-x-mark", "user-circle", "user-minus",
+    "user-plus",
+    # Work & organization
+    "archive-box-arrow-down", "archive-box-x-mark", "bookmark-slash", "bookmark-square",
+    "calendar", "calendar-date-range", "clipboard", "clipboard-document", "folder-arrow-down",
+    "folder-minus", "folder-open", "folder-plus", "inbox-arrow-down", "inbox-stack", "printer",
+    # Documents & charts
+    "chart-bar-square", "document", "document-arrow-down", "document-arrow-up",
+    "document-chart-bar", "document-check", "document-currency-bangladeshi",
+    "document-currency-dollar", "document-currency-euro", "document-currency-pound",
+    "document-currency-rupee", "document-currency-yen", "document-duplicate",
+    "document-magnifying-glass", "document-minus", "document-plus", "presentation-chart-bar",
+    # Money & shopping
+    "currency-bangladeshi", "currency-pound", "currency-rupee", "currency-yen", "percent-badge",
+    "receipt-refund",
+    # Devices & connectivity
+    "battery-0", "battery-100", "battery-50", "bolt-slash", "cloud-arrow-down", "cloud-arrow-up",
+    "power", "server-stack", "signal-slash",
+    # Media & playback
+    "backward", "forward", "gif", "pause", "pause-circle", "play-pause", "queue-list",
+    "speaker-x-mark", "stop", "stop-circle", "video-camera-slash",
+    # Tools & privacy
+    "adjustments-horizontal", "adjustments-vertical", "cog-8-tooth", "cursor-arrow-ripple",
+    "eye-dropper", "eye-slash", "lock-open", "magnifying-glass", "magnifying-glass-minus",
+    "magnifying-glass-plus", "viewfinder-circle", "wrench",
+    # Layout & windows
+    "bars-2", "bars-3", "bars-3-bottom-left", "bars-3-bottom-right", "bars-3-center-left",
+    "bars-4", "bars-arrow-down", "bars-arrow-up", "rectangle-group", "square-2-stack",
+    "square-3-stack-3d", "view-columns", "window",
+    # Editing & code
+    "backspace", "bold", "code-bracket-square", "divide", "equals", "h1", "h2", "h3", "hashtag",
+    "italic", "link", "link-slash", "list-bullet", "numbered-list", "pencil", "slash",
+    "strikethrough", "underline", "variable",
+    # Actions & status
+    "check", "check-circle", "ellipsis-horizontal", "ellipsis-horizontal-circle",
+    "ellipsis-vertical", "exclamation-circle", "exclamation-triangle", "information-circle",
+    "minus", "minus-circle", "no-symbol", "plus", "plus-circle", "question-mark-circle", "share",
+    "trash", "x-circle", "x-mark",
+    # Arrows & chevrons
+    "arrow-down", "arrow-down-circle", "arrow-down-left", "arrow-down-on-square",
+    "arrow-down-on-square-stack", "arrow-down-right", "arrow-down-tray", "arrow-left",
+    "arrow-left-circle", "arrow-left-end-on-rectangle", "arrow-left-start-on-rectangle",
+    "arrow-long-down", "arrow-long-left", "arrow-long-right", "arrow-long-up", "arrow-path",
+    "arrow-path-rounded-square", "arrow-right", "arrow-right-circle",
+    "arrow-right-end-on-rectangle", "arrow-right-start-on-rectangle", "arrow-top-right-on-square",
+    "arrow-trending-down", "arrow-turn-down-left", "arrow-turn-down-right",
+    "arrow-turn-left-down", "arrow-turn-left-up", "arrow-turn-right-down", "arrow-turn-right-up",
+    "arrow-turn-up-left", "arrow-turn-up-right", "arrow-up", "arrow-up-circle", "arrow-up-left",
+    "arrow-up-on-square", "arrow-up-on-square-stack", "arrow-up-right", "arrow-up-tray",
+    "arrow-uturn-down", "arrow-uturn-left", "arrow-uturn-right", "arrow-uturn-up",
+    "arrows-pointing-in", "arrows-pointing-out", "arrows-right-left", "arrows-up-down",
+    "chevron-double-down", "chevron-double-left", "chevron-double-right", "chevron-double-up",
+    "chevron-down", "chevron-left", "chevron-right", "chevron-up", "chevron-up-down",
 ]]
+
+# The original Phi slugs "play" and "cog" already identify other artwork.
+ICONS += [
+    ("play-plain", "play"),
+    ("cog-plain", "cog"),
+]
 
 CONTENTS_JSON = """{{
   "images" : [

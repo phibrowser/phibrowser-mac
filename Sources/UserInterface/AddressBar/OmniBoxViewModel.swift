@@ -927,7 +927,8 @@ class OmniBoxViewModel: ObservableObject {
     }
     
     private func handleSearchResults(results: [[String: Any]]) {
-        let finalSuggestions = results.map { OmniBoxSuggestion(chromiumDic: $0) }
+        let allowsTabSwitch = !browserState.isKioskWindow && submissionURLHandler == nil && !shouldCreateInGroupOverview
+        let finalSuggestions = results.map { OmniBoxSuggestion(chromiumDic: $0, allowsTabSwitch: allowsTabSwitch) }
             .filter { !$0.isEmpty && $0.isSupportedType }
 
         // Preserve the user's manual selection (arrow-key navigation) across streamed

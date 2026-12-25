@@ -74,6 +74,70 @@ public extension ThemedColor {
             : NSColor.white.withAlphaComponent(0.18)
     }
     
+    // MARK: - Address Bar Placeholder
+
+    /// Keep the hint visually secondary. A medium-dark surface still wants
+    /// pale ink; a light surface wants gray. Do not promote the hint to primary
+    /// text to satisfy a fixed contrast ratio at the crossover.
+    static func addressBarPlaceholderColor(on surface: NSColor,
+                                           ordinaryFill: NSColor) -> NSColor {
+        let background = composite(ordinaryFill, over: surface)
+        return background.luminance < 0.32
+            ? NSColor.white.withAlphaComponent(0.70)
+            : NSColor.black.withAlphaComponent(0.50)
+    }
+
+    /// Estimate the navigation palette beneath the address bar. The material's
+    /// actual desktop contribution is unavailable as a color; use the neutral
+    /// window backing and the same compositing order as NavigationPaletteLayer.
+    static func addressBarNavigationSurface(theme: Theme, appearance: Appearance,
+                                             verticalPosition: CGFloat) -> NSColor {
+        let colors = theme.navigationColors(for: appearance)
+            ?? [theme.color(for: .windowOverlayBackground, appearance: appearance)]
+        let backing = theme.color(for: .windowBackground, appearance: appearance)
+        guard let primary = colors.first else { return backing }
+        let alpha = primary.alphaComponent
+        var fill = primary.withAlphaComponent(1)
+        let y = min(1, max(0, verticalPosition))
+        if colors.count > 1 {
+            let weight = alpha > 0 ? min(colors[1].alphaComponent / alpha, 1) : 0
+            let strength = 0.72 * weight * max(0, (y - 0.48) / 0.52)
+            fill = composite(colors[1].withAlphaComponent(strength), over: fill)
+        }
+        if colors.count > 2 {
+            let weight = alpha > 0 ? min(colors[2].alphaComponent / alpha, 1) : 0
+            let strength = 0.56 * weight * max(0, (0.62 - y) / 0.62)
+            fill = composite(colors[2].withAlphaComponent(strength), over: fill)
+        }
+        return composite(fill.withAlphaComponent(alpha), over: backing)
+    }
+
+    /// Resolve the existing asset colors in the same appearance used by the bar.
+    static func addressBarPlaceholderColor(on surface: NSColor, appearance: Appearance,
+                                           showBackground: Bool) -> NSColor {
+        func resolve() -> NSColor {
+            addressBarPlaceholderColor(on: surface,
+                ordinaryFill: showBackground ? .sidebarTabHovered : .clear)
+        }
+        guard let nsAppearance = appearance.nsAppearance else { return resolve() }
+        var color = NSColor.labelColor
+        nsAppearance.performAsCurrentDrawingAppearance { color = resolve() }
+        return color
+    }
+
+    private static func composite(_ foreground: NSColor, over background: NSColor) -> NSColor {
+        guard let foreground = foreground.usingColorSpace(.sRGB),
+              let background = background.usingColorSpace(.sRGB) else { return background }
+        let alpha = foreground.alphaComponent
+        let backgroundAlpha = background.alphaComponent * (1 - alpha)
+        let total = alpha + backgroundAlpha
+        guard total > 0 else { return .clear }
+        return NSColor(srgbRed: (foreground.redComponent * alpha + background.redComponent * backgroundAlpha) / total,
+                       green: (foreground.greenComponent * alpha + background.greenComponent * backgroundAlpha) / total,
+                       blue: (foreground.blueComponent * alpha + background.blueComponent * backgroundAlpha) / total,
+                       alpha: total)
+    }
+
     // MARK: - Sidebar Colors
     
     /// Selected sidebar tab background color.

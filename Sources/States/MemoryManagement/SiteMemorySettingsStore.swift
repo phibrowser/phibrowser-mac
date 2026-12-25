@@ -22,6 +22,10 @@ struct SiteMemorySettingsStore: Sendable {
         label: "com.phibrowser.siteMemorySettings", attributes: .concurrent)
     let fileURL: URL
 
+    /// Entry in a profile's list that turns collection off for the whole
+    /// profile. Never a valid host, so it can't collide with one.
+    static let wholeProfileEntry = "*"
+
     func collectionEnabled(for host: String, profileID: String) throws -> Bool {
         let hosts = try Self.collectionHosts(for: host)
         try Self.validateProfileID(profileID)
@@ -40,13 +44,39 @@ struct SiteMemorySettingsStore: Sendable {
             // Remove either legacy spelling and persist one entry for the pair.
             disabled.subtract(hosts)
             if !enabled { disabled.insert(hosts[0]) }
-            if disabled.isEmpty { profiles.removeValue(forKey: profileID) }
-            else { profiles[profileID] = disabled.sorted() }
-            let data = try JSONEncoder().encode(profiles)
-            try FileManager.default.createDirectory(
-                at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try data.write(to: fileURL, options: .atomic)
+            try save(disabled, for: profileID, in: &profiles)
         }
+    }
+
+    func profileCollectionEnabled(profileID: String) throws -> Bool {
+        try Self.validateProfileID(profileID)
+        return try Self.queue.sync {
+            !(try load()[profileID] ?? []).contains(Self.wholeProfileEntry)
+        }
+    }
+
+    func setProfileCollectionEnabled(_ enabled: Bool, profileID: String) throws {
+        try Self.validateProfileID(profileID)
+        try Self.queue.sync(flags: .barrier) {
+            var profiles = try load()
+            var disabled = Set(profiles[profileID] ?? [])
+            if enabled {
+                disabled.remove(Self.wholeProfileEntry)
+            } else {
+                disabled.insert(Self.wholeProfileEntry)
+            }
+            try save(disabled, for: profileID, in: &profiles)
+        }
+    }
+
+    private func save(_ disabled: Set<String>, for profileID: String,
+                      in profiles: inout [String: [String]]) throws {
+        if disabled.isEmpty { profiles.removeValue(forKey: profileID) }
+        else { profiles[profileID] = disabled.sorted() }
+        let data = try JSONEncoder().encode(profiles)
+        try FileManager.default.createDirectory(
+            at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try data.write(to: fileURL, options: .atomic)
     }
 
     private func load() throws -> [String: [String]] {

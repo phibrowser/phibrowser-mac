@@ -7,6 +7,8 @@ import Cocoa
 
 final class SidebarFileDropView: BackdropContainerView {
     var onOpenFiles: (([URL]) -> Bool)?
+    /// Off while Library covers the sidebar: a file dragged out of Library and dropped back is no new tab.
+    var opensDroppedFiles = true
 
     init(paintsBackdrop: Bool) {
         super.init(paintsBackdrop: paintsBackdrop)
@@ -30,7 +32,7 @@ final class SidebarFileDropView: BackdropContainerView {
     }
 
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
-        guard sender.draggingSourceOperationMask.contains(.copy),
+        guard opensDroppedFiles, sender.draggingSourceOperationMask.contains(.copy),
               let onOpenFiles else { return false }
         let urls = Self.fileURLs(from: sender.draggingPasteboard)
         guard !urls.isEmpty else { return false }
@@ -38,7 +40,7 @@ final class SidebarFileDropView: BackdropContainerView {
     }
 
     private func operation(for sender: NSDraggingInfo) -> NSDragOperation {
-        guard onOpenFiles != nil,
+        guard opensDroppedFiles, onOpenFiles != nil,
               sender.draggingSourceOperationMask.contains(.copy),
               !Self.fileURLs(from: sender.draggingPasteboard).isEmpty else { return [] }
         return .copy

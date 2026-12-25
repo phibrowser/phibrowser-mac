@@ -12,6 +12,8 @@ struct DownloadItemRow: View {
     @State private var openAnimationTrigger = 0
     var isLast: Bool
     var usesHoverAppearance = false
+    /// A sidebar's width: hidden actions leave their room to the file name.
+    var compact = false
     var onCopyLink: (DownloadItem) -> Void
     var onOpen: (DownloadItem) -> Void
     var onShowInFinder: (DownloadItem) -> Void
@@ -49,12 +51,14 @@ struct DownloadItemRow: View {
                 .onTapGesture(count: 2) {
                     openCompletedFile()
                 }
+                .modifier(DownloadFileDrag(url: draggableFileURL))
                 
-                // Action buttons
-                actionButtons
-                    .opacity(showsActions ? 1 : 0)
-                    .disabled(!showsActions)
-                    .accessibilityHidden(!showsActions)
+                if !compact || showsActions {
+                    actionButtons
+                        .opacity(showsActions ? 1 : 0)
+                        .disabled(!showsActions)
+                        .accessibilityHidden(!showsActions)
+                }
             }
             .padding(.vertical, 12)
             .padding(.horizontal, usesHoverAppearance ? 10 : 0)
@@ -78,6 +82,13 @@ struct DownloadItemRow: View {
         }
     }
     
+    /// A finished, safe file still on disk can be dragged out, such as onto a page.
+    private var draggableFileURL: URL? {
+        guard item.state == .complete, item.safetyState == .normal, item.canShowInFolder,
+              !item.targetFilePath.isEmpty else { return nil }
+        return URL(fileURLWithPath: item.targetFilePath)
+    }
+
     private func openCompletedFile() {
         guard item.state == .complete,
               item.safetyState == .normal,
@@ -182,6 +193,7 @@ struct DownloadItemRow: View {
                     Text("· \(label)")
                         .font(.system(size: 11, weight: .bold))
                         .foregroundColor(Color.primary.opacity(0.5))
+                        .fixedSize()
                 }
             }
 
@@ -529,6 +541,19 @@ struct DownloadActionButton: View {
             isHovered = hovering
         }
         .help(tooltip)
+    }
+}
+
+private struct DownloadFileDrag: ViewModifier {
+    let url: URL?
+
+    func body(content: Content) -> some View {
+        if let url {
+            // `.draggable` hands other apps a cached copy of the file, not the file itself.
+            content.onDrag { NSItemProvider(object: url as NSURL) }
+        } else {
+            content
+        }
     }
 }
 

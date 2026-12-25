@@ -97,10 +97,35 @@ final class SpacesStripRowLayoutTests: XCTestCase {
 
     // MARK: - Sliding window
 
-    func testTheWindowCentersTheActivePipWithinTheRowsEnds() {
-        XCTAssertEqual(Layout.centeredStart(on: 0, visibleCount: 5, pipCount: 17), 0)
-        XCTAssertEqual(Layout.centeredStart(on: 8, visibleCount: 5, pipCount: 17), 6)
-        XCTAssertEqual(Layout.centeredStart(on: 16, visibleCount: 5, pipCount: 17), 12)
+    func testSwitchesMoveOnlyFarEnoughToRevealTheSelection() {
+        var start = 4
+        for (index, expected) in [(6, 4), (7, 4), (8, 4), (7, 4), (4, 4), (3, 3),
+                                  (8, 4), (9, 5), (16, 12), (0, 0)] {
+            start = Layout.start(revealing: index, from: start, pipCount: 17,
+                                 rowWidth: 220, sitsInControlRow: false)
+            XCTAssertEqual(start, expected, "Switching to pip \(index)")
+        }
+    }
+
+    func testResizeKeepsTheWindowUntilItMustMove() {
+        // The row shows five, four, then six whole pips.
+        func start(_ current: Int, width: CGFloat) -> Int {
+            Layout.start(revealing: 8, from: current, pipCount: 10,
+                         rowWidth: width, sitsInControlRow: false)
+        }
+        XCTAssertEqual(start(4, width: 220), 4)
+        XCTAssertEqual(start(4, width: 168), 5)
+        XCTAssertEqual(start(5, width: 224), 4)
+        XCTAssertEqual(start(4, width: 320), 0)
+    }
+
+    func testControlRowKeepsAnExtraWholePipInPlace() {
+        let row = Layout.viewport(rowWidth: 168, pipCount: 10, start: 2, sitsInControlRow: true)
+        XCTAssertEqual(row.wholePips, 2..<7)
+        XCTAssertEqual(Layout.start(revealing: 6, from: 2, pipCount: 10,
+                                    rowWidth: 168, sitsInControlRow: true), 2)
+        XCTAssertEqual(Layout.start(revealing: 7, from: 2, pipCount: 10,
+                                    rowWidth: 168, sitsInControlRow: true), 3)
     }
 
     func testAWindowPastTheFirstPipShowsHalfOfThePipBeforeIt() {
@@ -136,13 +161,5 @@ final class SpacesStripRowLayoutTests: XCTestCase {
         XCTAssertEqual(viewport(0.5).leadingFade, Layout.peek / 2)
         XCTAssertEqual(viewport(1).contentX,
                        Layout.viewport(rowWidth: 220, pipCount: 17, start: 1, sitsInControlRow: false).contentX)
-    }
-
-    func testCreatingASpaceMovesTheWindowOnlyAsFarAsTheNewSlotNeeds() {
-        XCTAssertEqual(Layout.creatingStart(current: 6, insertion: 8, visibleCount: 5), 6,
-                       "a slot inside the window leaves it alone")
-        XCTAssertEqual(Layout.creatingStart(current: 6, insertion: 11, visibleCount: 5), 7,
-                       "a slot past the window's end pulls it just into view")
-        XCTAssertEqual(Layout.creatingStart(current: 6, insertion: 3, visibleCount: 5), 3)
     }
 }

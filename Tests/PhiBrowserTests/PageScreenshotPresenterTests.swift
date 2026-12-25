@@ -6,6 +6,49 @@ import XCTest
 
 @MainActor
 final class PageScreenshotPresenterTests: XCTestCase {
+    func testMediaArrivalUsesTheFinalSavedSnapshotOnlyOnDismissal() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = ScreenshotMediaStore(root: root)
+        let context = try XCTUnwrap(ScreenshotSceneRenderer.bitmapContext(width: 400, height: 320))
+        let image = try XCTUnwrap(context.makeImage())
+        let png = try ScreenshotImageExport.encode(ScreenshotSnapshot(source: image, annotations: []), format: .png)
+        let id = try XCTUnwrap(store.add(pngData: png, sourceURL: nil, title: "Test", captureKind: .area))
+        let parent = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 960, height: 640),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        parent.isReleasedWhenClosed = false
+        defer { parent.close() }
+        parent.orderFront(nil)
+        var arrivals: [ScreenshotSnapshot] = []
+        func editor(_ media: ScreenshotMediaDocument?) -> ScreenshotEditorWindowController {
+            let editor = ScreenshotEditorWindowController(canvas: image, fileName: "Test.png", parent: parent,
+                                                          media: media, mediaStore: store)
+            editor.onSavedMediaClose = { arrivals.append($0) }
+            editor.showWindow(nil)
+            return editor
+        }
+
+        let capture = editor(store.item(for: id)?.document)
+        capture.model.selectTool(.crop)
+        capture.model.beginInteraction(at: CGPoint(x: 40, y: 40), tolerance: 4)
+        capture.model.continueInteraction(at: CGPoint(x: 240, y: 200))
+        capture.model.endInteraction()
+        capture.model.cropToSelection()
+        capture.model.commitText("Saved", frame: CGRect(x: 10, y: 10, width: 160, height: 40))
+        XCTAssertTrue(arrivals.isEmpty)
+        capture.window?.performClose(nil)
+        let arrival = try XCTUnwrap(arrivals.first)
+        XCTAssertEqual(arrival.width, 200)
+        XCTAssertEqual(arrival.height, 160)
+        XCTAssertEqual(arrival.annotations, store.item(for: id)?.document.annotations)
+
+        editor(nil).window?.performClose(nil)
+        let deleted = editor(store.item(for: id)?.document)
+        store.delete(id: id)
+        deleted.window?.performClose(nil)
+        XCTAssertEqual(arrivals.count, 1)
+    }
+
     func testFileNameUsesThePageTitle() {
         XCTAssertEqual(PageScreenshotPresenter.suggestedFileName(title: "Phi Browser"), "Phi Browser.png")
         XCTAssertEqual(PageScreenshotPresenter.suggestedFileName(title: "  Page / Section: Details  "),

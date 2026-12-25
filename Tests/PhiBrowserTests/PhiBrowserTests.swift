@@ -507,6 +507,7 @@ final class PhiBrowserTests: XCTestCase {
         let previousConfiguration = Shortcuts.configuration
         defer { Shortcuts.configuration = previousConfiguration }
         shortcutOverrides.removeValue(forKey: .PHI_SHARE_PAGE)
+        shortcutOverrides.removeValue(forKey: .PHI_CAPTURE_FULL_PAGE)
 
         let menu = NSMenu(title: "File")
         menu.addItem(.separator())
@@ -539,7 +540,8 @@ final class PhiBrowserTests: XCTestCase {
         let areaItems = menu.items.filter { $0.action == NSSelectorFromString("capturePageAreaFromMenu:") }
         XCTAssertEqual(areaItems.count, 1)
         XCTAssertEqual(menu.items.firstIndex(of: try XCTUnwrap(areaItems.first)), shareIndex - 1)
-        XCTAssertEqual(screenshotItem.keyEquivalent, "")
+        XCTAssertEqual(screenshotItem.keyEquivalent, "!")
+        XCTAssertEqual(screenshotItem.keyEquivalentModifierMask, [.command])
         XCTAssertFalse(screenshotItem.isHidden)
         XCTAssertEqual(
             shareItem.action,
@@ -1530,7 +1532,7 @@ final class PhiBrowserTests: XCTestCase {
         )
         assertColor(
             restoredTheme.color(for: .windowBackground, appearance: .dark),
-            equals: NSColor(hex: 0x212121)
+            equals: DefaultColors.windowBackground.dark
         )
         assertColor(
             restoredTheme.color(for: .themeColor, appearance: .light),
@@ -1573,7 +1575,7 @@ final class PhiBrowserTests: XCTestCase {
         )
         assertColor(
             restoredTheme.color(for: .windowBackground, appearance: .dark),
-            equals: NSColor(hex: 0x212121)
+            equals: DefaultColors.windowBackground.dark
         )
         XCTAssertEqual(
             Theme.pure
@@ -1701,7 +1703,7 @@ final class PhiBrowserTests: XCTestCase {
         )
         assertColor(
             restoredTheme.color(for: .windowBackground, appearance: .dark),
-            equals: NSColor(hex: 0x212121)
+            equals: DefaultColors.windowBackground.dark
         )
     }
 
@@ -1776,6 +1778,37 @@ final class PhiBrowserTests: XCTestCase {
         XCTAssertEqual(PureThemeBrightnessScale.darkWindowBackgroundBrightness(forSlider: 0), 0.30, accuracy: 0.0001)
         XCTAssertEqual(PureThemeBrightnessScale.darkWindowBackgroundBrightness(forSlider: 50), 0.25, accuracy: 0.0001)
         XCTAssertEqual(PureThemeBrightnessScale.darkWindowBackgroundBrightness(forSlider: 100), 0.20, accuracy: 0.0001)
+    }
+
+    func testAddressBarPlaceholderInkFollowsSurfaceInsteadOfAppearance() {
+        let purple = NSColor(srgbRed: 0.67, green: 0.64, blue: 0.95, alpha: 1)
+        let gray = NSColor(srgbRed: 0.54, green: 0.54, blue: 0.54, alpha: 1)
+        for appearance: Appearance in [.light, .dark] {
+            for surface in [purple, NSColor.white] {
+                let ink = ThemedColor.addressBarPlaceholderColor(on: surface,
+                    appearance: appearance, showBackground: true)
+                XCTAssertLessThan(ink.usingColorSpace(.sRGB)!.redComponent, 0.5)
+                XCTAssertEqual(ink.alphaComponent, 0.50, accuracy: 0.001)
+            }
+            for surface in [gray, NSColor(hex: 0x292929)] {
+                let ink = ThemedColor.addressBarPlaceholderColor(on: surface,
+                    appearance: appearance, showBackground: true)
+                XCTAssertGreaterThan(ink.usingColorSpace(.sRGB)!.redComponent, 0.5)
+                XCTAssertEqual(ink.alphaComponent, 0.70, accuracy: 0.001)
+            }
+        }
+    }
+
+    func testAddressBarPlaceholderNeverUsesPrimaryStrengthInk() {
+        for value in stride(from: CGFloat(0), through: 1, by: 0.01) {
+            let surface = NSColor(srgbRed: value, green: value, blue: value, alpha: 1)
+            for direction: NSColor in [.black, .white] {
+                let ink = ThemedColor.addressBarPlaceholderColor(on: surface,
+                    ordinaryFill: direction.withAlphaComponent(0.04))
+                XCTAssertLessThanOrEqual(ink.alphaComponent, 0.70)
+                XCTAssertGreaterThanOrEqual(ink.alphaComponent, 0.50)
+            }
+        }
     }
 
     func testPureTabSubSelectionUsesContrastOverlayAcrossBrightnessRange() {
@@ -2752,6 +2785,75 @@ final class PhiBrowserTests: XCTestCase {
             pointFromBottomLeft,
             "The old-framework fallback must reproduce the icon's visual bottom-left corner exactly as the point-based path did."
         )
+    }
+
+    @MainActor
+    func testExtensionPopupAnchorRegistryPrefersTheIconThenTheExtensionsButton() {
+        let (window, icon, menuButton, _) = makeExtensionAnchorWindow()
+        defer { window.close() }
+        let registry = ExtensionPopupAnchorRegistry()
+        registry.register(icon, extensionId: "pinned")
+        registry.register(menuButton, extensionId: nil)
+
+        XCTAssertEqual(registry.anchorRect(forExtensionId: "pinned"), ExtensionPopupAnchor.rectOfView(icon))
+        XCTAssertEqual(registry.anchorRect(forExtensionId: "unpinned"), ExtensionPopupAnchor.rectOfView(menuButton))
+
+        icon.isHidden = true
+        XCTAssertEqual(registry.anchorRect(forExtensionId: "pinned"), ExtensionPopupAnchor.rectOfView(menuButton))
+
+        icon.isHidden = false
+        registry.register(icon, extensionId: "other")
+        XCTAssertEqual(
+            registry.anchorRect(forExtensionId: "pinned"),
+            ExtensionPopupAnchor.rectOfView(menuButton),
+            "A reused view must stand for its latest extension only."
+        )
+    }
+
+    @MainActor
+    func testExtensionPopupAnchorRegistryIgnoresHiddenAndClippedSurfaces() {
+        let (window, icon, menuButton, bar) = makeExtensionAnchorWindow()
+        defer { window.close() }
+        let registry = ExtensionPopupAnchorRegistry()
+        registry.register(icon, extensionId: "pinned")
+        registry.register(menuButton, extensionId: nil)
+
+        bar.isHidden = true
+        XCTAssertNil(registry.anchorRect(forExtensionId: "pinned"))
+
+        bar.isHidden = false
+        bar.setFrameSize(NSSize(width: 0, height: 24))
+        XCTAssertNil(registry.anchorRect(forExtensionId: "pinned"))
+    }
+
+    @MainActor
+    func testExtensionPopupAnchorRegistryKeepsButtonsHiddenOnlyUntilHover() {
+        let (window, icon, _, bar) = makeExtensionAnchorWindow()
+        defer { window.close() }
+        let registry = ExtensionPopupAnchorRegistry()
+        registry.register(icon, extensionId: "pinned", hoverContainer: bar)
+
+        bar.isHidden = true
+        XCTAssertEqual(registry.anchorRect(forExtensionId: "pinned"), ExtensionPopupAnchor.rectOfView(icon))
+
+        window.contentView?.isHidden = true
+        XCTAssertNil(registry.anchorRect(forExtensionId: "pinned"))
+    }
+
+    /// A window with a bar holding an extension icon and the Extensions button.
+    @MainActor
+    private func makeExtensionAnchorWindow() -> (NSWindow, NSView, NSView, NSView) {
+        let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 300, height: 200),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let bar = NSView(frame: NSRect(x: 0, y: 150, width: 300, height: 24))
+        let icon = NSView(frame: NSRect(x: 200, y: 0, width: 24, height: 24))
+        let menuButton = NSView(frame: NSRect(x: 226, y: 0, width: 24, height: 24))
+        bar.addSubview(icon)
+        bar.addSubview(menuButton)
+        window.contentView?.addSubview(bar)
+        window.orderBack(nil)
+        return (window, icon, menuButton, bar)
     }
 
     func testAuthFailureTraceBufferKeepsMostRecentEntries() {

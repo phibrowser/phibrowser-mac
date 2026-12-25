@@ -23,6 +23,8 @@ struct ProfilesSettingsView: View {
     /// Whether the list shows the agent profiles section. Off each time the
     /// pane opens: agent profiles are hidden unless the user asks.
     @State private var showsAgentProfiles = false
+    @State private var conversionFailed = false
+    @State private var conversionFailureMessage = ""
     /// The profile whose name is being edited in place, and the field's text.
     @State private var renamingProfileId: String?
     @State private var renameDraft = ""
@@ -107,9 +109,7 @@ struct ProfilesSettingsView: View {
             SettingsRowDivider()
 
             HStack(spacing: 0) {
-                toolbarButton(systemName: "plus",
-                              help: NSLocalizedString("settings.profiles.newButtonTooltip", value: "New profile", comment: "Profiles settings - new profile tooltip"),
-                              action: newProfile)
+                newProfileMenu
                 toolbarDivider
                 toolbarButton(systemName: "minus",
                               help: NSLocalizedString("settings.profiles.deleteButtonTooltip", value: "Delete selected profile", comment: "Profiles settings - delete profile tooltip"),
@@ -229,9 +229,7 @@ struct ProfilesSettingsView: View {
         Spacer(minLength: 4)
         Text(ProfileDeletionFlow.isBeingDeleted(profile.profileId)
              ? ProfileDeletionFlow.beingDeletedLabel
-             : count == 0
-             ? NSLocalizedString("settings.profiles.unusedStatus", value: "Not used", comment: "Profiles settings - tag for a profile with no Spaces")
-             : Self.spaceCountLabel(count))
+             : Self.spaceUsageLabel(count))
             .font(.system(size: 11))
             .themedForeground(.textSecondary)
     }
@@ -240,7 +238,11 @@ struct ProfilesSettingsView: View {
                                help: String,
                                disabled: Bool = false,
                                action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+        // Deferred past SwiftUI's action dispatch: these actions run a
+        // synchronous Phi alert, and SwiftUI holds back the alert's own button
+        // actions until the action that opened it returns, which would leave
+        // the alert unanswerable (PHI-2455).
+        Button(action: { DispatchQueue.main.async(execute: action) }) {
             Image(systemName: systemName)
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(disabled ? Color.secondary.opacity(0.4) : Color.primary.opacity(0.7))
@@ -250,6 +252,32 @@ struct ProfilesSettingsView: View {
         .buttonStyle(.plain)
         .disabled(disabled)
         .help(help)
+    }
+
+    /// The "+" toolbar control. A profile created as an agent profile is
+    /// marked before it is ever published as a user profile, so sync never
+    /// registers it (PHI-2627).
+    private var newProfileMenu: some View {
+        // Actions deferred for the same reason as `toolbarButton` (PHI-2455).
+        Menu {
+            Button(NSLocalizedString("settings.profiles.newProfileMenuItem", value: "New Profile…", comment: "Profiles settings - new profile menu item that creates a profile for the user's Spaces")) {
+                DispatchQueue.main.async { newProfile(agentOnly: false) }
+            }
+            Button(NSLocalizedString("settings.profiles.newAgentProfileMenuItem", value: "New Agent Profile…", comment: "Profiles settings - new profile menu item that creates a profile for agent browsing")) {
+                DispatchQueue.main.async { newProfile(agentOnly: true) }
+            }
+        } label: {
+            Image(systemName: "plus")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(Color.primary.opacity(0.7))
+                .frame(width: 34, height: 34)
+                .contentShape(Rectangle())
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .frame(width: 34, height: 34)
+        .help(NSLocalizedString("settings.profiles.newButtonTooltip", value: "New profile", comment: "Profiles settings - new profile tooltip"))
     }
 
     private var toolbarDivider: some View {
@@ -264,7 +292,20 @@ struct ProfilesSettingsView: View {
     private var detailPanel: some View {
         if let profileId = selectedProfileId {
             ScrollView {
-                ProfileDetailSettingsView(profileId: profileId)
+                VStack(alignment: .leading, spacing: 16) {
+                    ProfileDetailSettingsView(profileId: profileId)
+                    if let profile = selectedProfile,
+                       profileId != LocalStore.defaultProfileId,
+                       isAgentProfile(profile) || ProfileManager.convertsUserProfilesToAgentProfiles {
+                        profileConversionCard(profile)
+                    }
+                }
+                .alert(NSLocalizedString("settings.profiles.agentConversion.failedTitle", value: "Couldn't change profile type", comment: "Profiles settings - profile conversion failure title"),
+                       isPresented: $conversionFailed) {
+                    Button(NSLocalizedString("settings.profiles.agentConversion.dismissButton", value: "OK", comment: "Profiles settings - dismisses the profile conversion error"), role: .cancel) {}
+                } message: {
+                    Text(conversionFailureMessage)
+                }
             }
         } else {
             Text(NSLocalizedString("settings.profiles.details.emptyPlaceholder", value: "Select a profile to view its settings.",
@@ -273,6 +314,46 @@ struct ProfilesSettingsView: View {
                 .themedForeground(.textSecondary)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+    }
+
+    private func profileConversionCard(_ profile: PhiBrowserProfile) -> some View {
+        let agentOnly = isAgentProfile(profile)
+        // On the data core's integration branch a user's profile is not
+        // converted (`ProfileManager.convertsUserProfilesToAgentProfiles`), so
+        // the dev line's warning for a synced profile has no place here.
+        let description = agentOnly
+            ? NSLocalizedString("settings.profiles.userConversion.description", value: "Show this profile in your profile lists and make it available for your Spaces.", comment: "Profiles settings - explanation of converting an agent profile to a user profile")
+            : NSLocalizedString("settings.profiles.agentConversion.description", value: "Hide this profile from your profile lists and use it for agent browsing.", comment: "Profiles settings - explanation of converting a profile to agent-only")
+        let title = agentOnly
+            ? NSLocalizedString("settings.profiles.userConversion.button", value: "Mark as User Profile", comment: "Profiles settings - converts the selected agent profile to a user profile")
+            : NSLocalizedString("settings.profiles.agentConversion.button", value: "Mark as Agent Profile", comment: "Profiles settings - converts the selected profile to agent-only")
+        return SettingsDetailCard {
+            SettingsDetailRow(description) {
+                // Deferred: a synced profile asks for confirmation in a
+                // synchronous Phi alert, which SwiftUI's action dispatch would
+                // leave unanswerable (PHI-2455).
+                Button(title) {
+                    DispatchQueue.main.async { convert(profile, toAgentOnly: !agentOnly) }
+                }
+            }
+        }
+    }
+
+    private func convert(_ profile: PhiBrowserProfile, toAgentOnly agentOnly: Bool) {
+        let error = profileManager.setProfileAgentOnly(profile.profileId, agentOnly: agentOnly)
+        guard let error else {
+            if agentOnly { showsAgentProfiles = true }
+            return
+        }
+        switch error {
+        case "invalid_or_duplicate_name":
+            conversionFailureMessage = NSLocalizedString("settings.profiles.userConversion.nameRequired", value: "Rename this profile to a unique, non-reserved name first.", comment: "Profiles settings - a converted user profile needs an available, non-reserved name")
+        case "profile_in_use":
+            conversionFailureMessage = NSLocalizedString("settings.profiles.conversion.inUse", value: "This profile is in use. Close agent windows and remove any Spaces using it before changing its type.", comment: "Profiles settings - conversion refused while a Space or agent window uses the profile")
+        default:
+            conversionFailureMessage = NSLocalizedString("settings.profiles.conversion.unavailable", value: "The profile is unavailable. Please try again.", comment: "Profiles settings - profile conversion could not find an eligible profile")
+        }
+        conversionFailed = true
     }
 
     // MARK: - Selection
@@ -342,6 +423,12 @@ struct ProfilesSettingsView: View {
 
     // MARK: - Helpers
 
+    static func spaceUsageLabel(_ count: Int) -> String {
+        count == 0
+            ? NSLocalizedString("settings.profiles.unusedStatus", value: "Not used", comment: "Profiles settings - tag for a profile with no Spaces")
+            : spaceCountLabel(count)
+    }
+
     static func spaceCountLabel(_ count: Int, bundle: Bundle = .main) -> String {
         String.localizedStringWithFormat(
             NSLocalizedString(
@@ -366,10 +453,22 @@ struct ProfilesSettingsView: View {
         beginRename(profile)
     }
 
-    private func newProfile() {
-        guard let name = ProfileNameFieldValidator.presentCreate() else { return }
-        profileManager.addProfile(displayName: name) { newId in
-            if let newId { select(newId) }
+    private func newProfile(agentOnly: Bool) {
+        guard let name = ProfileNameFieldValidator.presentCreate(agentOnly: agentOnly) else { return }
+        let created: (String?) -> Void = { newId in
+            guard let newId else { return }
+            // An agent profile is listed only while its section is revealed.
+            if agentOnly { showsAgentProfiles = true }
+            select(newId)
+        }
+        // A user's profile is made through the data core (`addProfile`); an
+        // agent profile on the device, marked before it is published, so the
+        // store keeps it device-only (docs/phi-data-core.md, "Device-only
+        // Profiles").
+        if agentOnly {
+            profileManager.createProfile(displayName: name, agentOnly: true, completion: created)
+        } else {
+            profileManager.addProfile(displayName: name, completion: created)
         }
     }
 
@@ -413,10 +512,17 @@ struct ProfilesSettingsView: View {
         guard trimmed != profile.displayName else { return true }
         profileManager.renameLocalProfile(profile.profileId, to: trimmed) { success, error in
             if !success {
-                let errAlert = NSAlert()
-                errAlert.messageText = NSLocalizedString("settings.profiles.renameFailure.title", value: "Couldn't rename profile", comment: "Title of the profile-rename error")
-                errAlert.informativeText = error ?? NSLocalizedString("settings.profiles.renameFailure.unknownError", value: "Unknown error", comment: "Fallback profile-rename error reason")
-                errAlert.runModal()
+                let configuration = PhiAlertAppKitConfiguration(
+                    title: NSLocalizedString("settings.profiles.renameFailure.title", value: "Couldn't rename profile", comment: "Title of the profile-rename error"),
+                    message: error ?? NSLocalizedString("settings.profiles.renameFailure.unknownError", value: "Unknown error", comment: "Fallback profile-rename error reason"),
+                    icon: .phiAlertIcon,
+                    primaryAction: PhiAlertAppKitAction(
+                        NSLocalizedString("settings.profiles.renameFailure.dismissButton", value: "OK", comment: "Profiles settings - Button dismissing the error shown when a profile couldn't be renamed"),
+                        role: .primary,
+                        response: .alertFirstButtonReturn
+                    )
+                )
+                _ = NSApp.runPhiAlert(configuration)
             }
         }
         return true
@@ -427,23 +533,14 @@ struct ProfilesSettingsView: View {
     }
 }
 
-/// Live validator for the new-profile name field inside an `NSAlert`. Owns the
-/// field and a vertical accessory (field above, an inline red message below) and
-/// keeps the alert's confirm button greyed out until the trimmed name is
-/// non-empty and unique. Errors appear inline without the alert flickering.
-/// Shared by every create entry point (Phi menu / Profiles settings /
-/// create-Space); renaming happens in place in the Profiles settings list. An
-/// empty field just disables confirm — no red message until the user types a
-/// duplicate.
-///
-/// The caller must keep the instance alive for the modal's lifetime; a local
-/// `let` across `runModal()` suffices (`NSTextField.delegate` is weak).
-final class ProfileNameFieldValidator: NSObject, NSTextFieldDelegate {
-    let field = NSTextField(frame: NSRect(x: 0, y: 20, width: 240, height: 24))
-    let accessory = NSView(frame: NSRect(x: 0, y: 0, width: 240, height: 44))
-    private let errorLabel = NSTextField(labelWithString: "")
-    private weak var confirmButton: NSButton?
-
+/// The new-profile name prompt shared by every create entry point (Phi menu /
+/// Profiles settings / create-Space); renaming happens in place in the Profiles
+/// settings list. The confirm button stays disabled until the trimmed name is
+/// non-empty and unique, and a duplicate shows an inline message under the
+/// field. An empty field just disables confirm — no message until the user
+/// types a duplicate.
+@MainActor
+enum ProfileNameFieldValidator {
     /// The inline message for a name another profile already uses — shown by
     /// this prompt and by the in-place rename in Profiles settings.
     static var duplicateNameMessage: String {
@@ -451,71 +548,44 @@ final class ProfileNameFieldValidator: NSObject, NSTextFieldDelegate {
             comment: "Validation shown when a new or renamed profile name duplicates an existing profile")
     }
 
-    init(confirmButton: NSButton, placeholder: String) {
-        self.confirmButton = confirmButton
-        super.init()
-        field.placeholderString = placeholder
-        field.delegate = self
-        field.autoresizingMask = [.width]
-        errorLabel.frame = NSRect(x: 0, y: 0, width: 240, height: 16)
-        errorLabel.font = .systemFont(ofSize: 11)
-        errorLabel.textColor = .systemRed
-        errorLabel.autoresizingMask = [.width]
-        accessory.addSubview(field)
-        accessory.addSubview(errorLabel)
-        revalidate()
-    }
-
-    /// The field's trimmed contents — what the caller should persist.
-    var trimmedValue: String {
-        field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
     /// Presents the new-profile name alert modally and returns the confirmed,
-    /// trimmed name — or nil if the user cancelled. Centralizes the `NSAlert` +
-    /// field wiring that every create entry point would otherwise duplicate. The
-    /// live validator greys out the confirm button on an empty/duplicate name;
-    /// `ProfileManager` re-checks uniqueness at submit time.
-    static func presentCreate() -> String? {
-        // Pull the latest profile list before the live validator reads it: the
+    /// trimmed name — or nil if the user cancelled. `ProfileManager` re-checks
+    /// uniqueness at submit time.
+    /// `agentOnly` names a new agent profile: its name must be unique among
+    /// agent profiles too, matching `ProfileManager.createProfile`.
+    static func presentCreate(agentOnly: Bool = false) -> String? {
+        // Pull the latest profile list before the live validation reads it: the
         // singleton can still be empty if it was first touched before the
         // Chromium bridge came up, which would let an existing name pass the
         // inline check and then fail silently at submit time. refresh() is sync.
         ProfileManager.shared.refresh()
-        let alert = NSAlert()
-        alert.messageText = NSLocalizedString("settings.profiles.createDialog.title", value: "New Profile", comment: "Title of the create-profile dialog")
-        alert.informativeText = NSLocalizedString("settings.profiles.createDialog.message", value: "Enter a name for the new profile. Each profile has its own cookies, history, and extensions.",
-            comment: "Body of the create-profile dialog")
-        alert.addButton(withTitle: NSLocalizedString("settings.profiles.createDialog.createButton", value: "Create", comment: "Create button"))
-        alert.addButton(withTitle: NSLocalizedString("settings.profiles.createDialog.cancelButton", value: "Cancel", comment: "Cancel button"))
-        let validator = ProfileNameFieldValidator(
-            confirmButton: alert.buttons[0],
-            placeholder: NSLocalizedString("settings.profiles.nameField.placeholder", value: "Profile name", comment: "Placeholder for the profile-name field"))
-        alert.accessoryView = validator.accessory
-        DispatchQueue.main.async {
-            validator.field.window?.makeFirstResponder(validator.field)
-        }
-        guard alert.runModal() == .alertFirstButtonReturn else { return nil }
-        return validator.trimmedValue
+        let title = agentOnly
+            ? NSLocalizedString("settings.profiles.createAgentDialog.title", value: "New Agent Profile", comment: "Title of the create-agent-profile dialog")
+            : NSLocalizedString("settings.profiles.createDialog.title", value: "New Profile", comment: "Title of the create-profile dialog")
+        let message = agentOnly
+            ? NSLocalizedString("settings.profiles.createAgentDialog.message", value: "Enter a name for the new agent profile. Agents use it for their own browsing. It is hidden from your profile lists and does not sync.",
+                comment: "Body of the create-agent-profile dialog")
+            : NSLocalizedString("settings.profiles.createDialog.message", value: "Enter a name for the new profile. Each profile has its own cookies, history, and extensions.",
+                comment: "Body of the create-profile dialog")
+        let name = NSApp.runPhiTextInputAlert(
+            title: title,
+            message: message,
+            placeholder: NSLocalizedString("settings.profiles.nameField.placeholder", value: "Profile name", comment: "Placeholder for the profile-name field"),
+            confirmTitle: NSLocalizedString("settings.profiles.createDialog.createButton", value: "Create", comment: "Create button"),
+            cancelTitle: NSLocalizedString("settings.profiles.createDialog.cancelButton", value: "Cancel", comment: "Cancel button"),
+            validate: { validateNewName($0, agentOnly: agentOnly) }
+        )
+        return name?.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    /// Greys out the confirm button unless the name is non-empty and unique, and
-    /// shows the inline red message only on a duplicate.
-    private func revalidate() {
-        let trimmed = trimmedValue
+    private static func validateNewName(_ text: String, agentOnly: Bool) -> PhiTextInputValidation {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty {
-            errorLabel.stringValue = ""
-            confirmButton?.isEnabled = false
-        } else if ProfileManager.shared.displayNameExists(trimmed, excluding: nil) {
-            errorLabel.stringValue = Self.duplicateNameMessage
-            confirmButton?.isEnabled = false
-        } else {
-            errorLabel.stringValue = ""
-            confirmButton?.isEnabled = true
+            return .invalid(message: nil)
         }
-    }
-
-    func controlTextDidChange(_ obj: Notification) {
-        revalidate()
+        if ProfileManager.shared.displayNameExists(trimmed, excluding: nil, includingAgentProfiles: agentOnly) {
+            return .invalid(message: duplicateNameMessage)
+        }
+        return .valid
     }
 }

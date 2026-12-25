@@ -16,7 +16,7 @@ import Combine
 @MainActor
 final class SitePreviewStore: ObservableObject {
     static let shared = SitePreviewStore(windowHasBrowser: { windowID in
-        SpaceSessionControllersManager.shared.controller(for: windowID).map { !$0.isDormant } ?? false
+        BrowserWindowControllersManager.shared.controller(for: windowID).map { !$0.isDormant } ?? false
     })
 
     struct Key: Hashable {

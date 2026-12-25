@@ -94,7 +94,7 @@ DevTools user-Space gate on stock CDP are unchanged.
 - `agentSpace.shadow.create|list|openTab|ping|close`
 - `agentSpace.listProfiles`
 - `agentSpace.spaces.list|listTabs|openTab`
-- `notification.show`
+- `notification.show`, `notification.working`, `notification.revoke`
 - `pageActions.register`
 
 Any other type gets `{"id": N, "error": "type_not_allowed"}` at once. Stock CDP

@@ -8,8 +8,20 @@ import UniformTypeIdentifiers
 /// Owns one image document, presented over its browser or in the standalone fixture.
 @MainActor
 final class ScreenshotEditorWindowController: NSWindowController, NSWindowDelegate {
+    struct CardPlacement {
+        var insets: NSEdgeInsets
+        var cornerRadius: CGFloat
+        /// The parent shows nothing that already dims it.
+        var needsScrim = false
+    }
+
     let model: ScreenshotEditorModel
     var onExported: ((ScreenshotSnapshot) -> Void)?
+    var onSavedMediaClose: ((ScreenshotSnapshot) -> Void)?
+    /// The Media item this document saves into as it changes; nil keeps the export-only flow.
+    let mediaID: UUID?
+    private let mediaStore: ScreenshotMediaStore
+    private var lastMediaSaveAttempt: Int?
     private let fileName: String
     private var retainedWhileOpen: ScreenshotEditorWindowController?
     private var savedGeneration = 0
@@ -18,15 +30,21 @@ final class ScreenshotEditorWindowController: NSWindowController, NSWindowDelega
     fileprivate var isReviewingTermination = false
     private var allowsDiscard = false
     private weak var parent: NSWindow?
+    /// Where the card sits in the parent; nil uses the default insets and a scrim.
+    private let placement: CardPlacement?
     private weak var previousResponder: NSResponder?
     private var parentObservers: [NSObjectProtocol] = []
     private var appearanceObservation: NSKeyValueObservation?
     private let host: NSHostingController<ScreenshotCanvasScrollView>
 
-    init(canvas: CGImage, fileName: String, parent: NSWindow? = nil) {
-        model = ScreenshotEditorModel(canvas: canvas)
+    init(canvas: CGImage, fileName: String, parent: NSWindow? = nil, placement: CardPlacement? = nil,
+         media: ScreenshotMediaDocument? = nil, mediaStore: ScreenshotMediaStore? = nil) {
+        model = ScreenshotEditorModel(canvas: canvas, crop: media?.crop, annotations: media?.annotations ?? [])
+        mediaID = media?.id
+        self.mediaStore = mediaStore ?? .shared
         self.fileName = fileName
         self.parent = parent
+        self.placement = placement
         host = NSHostingController(rootView: ScreenshotCanvasScrollView(model: model))
         let window = ScreenshotEditorWindow(contentRect: NSRect(x: 0, y: 0, width: 1100, height: 780),
                                             styleMask: [.titled, .closable, .resizable, .miniaturizable],
@@ -46,6 +64,7 @@ final class ScreenshotEditorWindowController: NSWindowController, NSWindowDelega
         host.sizingOptions = []
         model.onChange = { [weak self] in
             guard let self else { return }
+            self.saveToMedia()
             self.window?.isDocumentEdited = self.model.generation != self.savedGeneration
         }
         if let parent {
@@ -78,6 +97,14 @@ final class ScreenshotEditorWindowController: NSWindowController, NSWindowDelega
         }
     }
 
+    /// Shows an editor that is already open, restoring its browser window if it was minimized.
+    func bringToFront() {
+        if let parent, parent.isMiniaturized {
+            parent.deminiaturize(nil)
+        }
+        showWindow(nil)
+    }
+
     private func configureOverlay(in parent: NSWindow, window: ScreenshotEditorWindow) {
         window.isOverlay = true
         window.isOpaque = false
@@ -95,8 +122,12 @@ final class ScreenshotEditorWindowController: NSWindowController, NSWindowDelega
             MainActor.assumeIsolated { window?.appearance = parent.appearance }
         }
         let container = NSViewController()
-        let overlay = ScreenshotEditorOverlayView(card: host.view)
+        // Set explicitly, or clicks on the clear area around the card would reach the parent.
+        if placement != nil { window.ignoresMouseEvents = false }
+        let overlay = ScreenshotEditorOverlayView(card: host.view, placement: placement)
         overlay.dismiss = { [weak window] in window?.performClose(nil) }
+        // The viewport refits only after its first layout, too late to keep a full-size frame off screen.
+        if let content = parent.contentView { model.fitZoom(in: overlay.cardFrame(in: content.bounds).size) }
         container.view = overlay
         container.addChild(host)
         window.contentViewController = container
@@ -113,7 +144,7 @@ final class ScreenshotEditorWindowController: NSWindowController, NSWindowDelega
             })
         }
         parentObservers.append(NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: parent, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.parentWillClose() }
+            MainActor.assumeIsolated { self?.endOverlay() }
         })
         layoutOverlay()
     }
@@ -153,14 +184,15 @@ final class ScreenshotEditorWindowController: NSWindowController, NSWindowDelega
         self.parent = nil
     }
 
-    private func parentWillClose() {
-        _ = model.snapshot()
+    /// The parent is going away: closes a saved document, or keeps an unsaved one in its own window.
+    func endOverlay() {
+        commitEdits()
         guard requiresTerminationReview, let window = window as? ScreenshotEditorWindow else {
             detachOverlay(restoreFocus: false)
             close()
             return
         }
-        // Browser teardown cannot be vetoed from willClose. Keep unsaved work and
+        // The parent's teardown cannot be vetoed. Keep unsaved work and
         // confirmed exports available using the existing standalone presentation.
         detachOverlay(restoreFocus: false)
         host.removeFromParent()
@@ -196,7 +228,7 @@ final class ScreenshotEditorWindowController: NSWindowController, NSWindowDelega
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         guard !isExporting, !isReviewingTermination, sender.attachedSheet == nil else { return false }
-        _ = model.snapshot()
+        commitEdits()
         guard !allowsDiscard, model.generation != savedGeneration else { return true }
         isReviewingTermination = true
         Task { @MainActor [self] in
@@ -213,7 +245,7 @@ final class ScreenshotEditorWindowController: NSWindowController, NSWindowDelega
     func prepareForTermination(confirmDiscard: () async -> Bool) async -> Bool {
         await waitForConfirmedExport()
         guard let window, window.attachedSheet == nil else { return false }
-        _ = model.snapshot()
+        commitEdits()
         if model.generation == savedGeneration { return true }
         return await confirmDiscard()
     }
@@ -242,7 +274,33 @@ final class ScreenshotEditorWindowController: NSWindowController, NSWindowDelega
             }
         }
     }
+    /// Ends text entry, then saves to Media; a failed save is retried here before asking to discard.
+    func commitEdits() {
+        _ = model.snapshot()
+        saveToMedia(retry: true)
+        window?.isDocumentEdited = model.generation != savedGeneration
+    }
+
+    /// Saves each committed change once; a gesture in progress is not committed and stays untouched.
+    private func saveToMedia(retry: Bool = false) {
+        guard let mediaID, model.generation != savedGeneration,
+              retry || lastMediaSaveAttempt != model.generation else { return }
+        let generation = model.generation
+        lastMediaSaveAttempt = generation
+        if mediaStore.save(id: mediaID, crop: model.crop,
+                           snapshot: ScreenshotSnapshot(source: model.source, annotations: model.annotations)) {
+            savedGeneration = generation
+        }
+    }
+
     func windowWillClose(_ notification: Notification) {
+        // Only a normal dismissal reveals the browser. Parent teardown detaches first.
+        if let onSavedMediaClose, parent != nil, !isReviewingTermination, let mediaID,
+           let document = mediaStore.item(for: mediaID)?.document,
+           document.crop == model.crop, document.annotations == model.annotations {
+            onSavedMediaClose(ScreenshotSnapshot(source: model.source, annotations: document.annotations))
+        }
+        onSavedMediaClose = nil
         detachOverlay(restoreFocus: !isReviewingTermination)
         model.prepareForCommand = nil
         model.onChange = nil
@@ -297,20 +355,22 @@ final class ScreenshotEditorWindowController: NSWindowController, NSWindowDelega
     }
 }
 
-/// The full-window scrim owns background input without filtering browser mouse events.
+/// Covers the parent and owns background input without filtering browser mouse events.
 @MainActor
 private final class ScreenshotEditorOverlayView: NSView {
     let card: NSView
+    private let cardInsets: NSEdgeInsets
     var dismiss: (() -> Void)?
 
-    init(card: NSView) {
+    init(card: NSView, placement: ScreenshotEditorWindowController.CardPlacement?) {
         self.card = card
+        cardInsets = placement?.insets ?? NSEdgeInsets(top: 36, left: 36, bottom: 36, right: 36)
         super.init(frame: .zero)
         autoresizingMask = [.width, .height]
         wantsLayer = true
-        layer?.backgroundColor = NSColor.black.withAlphaComponent(0.28).cgColor
+        if placement?.needsScrim ?? true { layer?.backgroundColor = NSColor.black.withAlphaComponent(0.28).cgColor }
         card.wantsLayer = true
-        card.layer?.cornerRadius = 12
+        card.layer?.cornerRadius = placement?.cornerRadius ?? 12
         card.layer?.masksToBounds = true
         addSubview(card)
     }
@@ -319,8 +379,14 @@ private final class ScreenshotEditorOverlayView: NSView {
     override var acceptsFirstResponder: Bool { true }
     override func layout() {
         super.layout()
-        guard bounds.width > 72, bounds.height > 72 else { return }
-        card.frame = bounds.insetBy(dx: 36, dy: 36)
+        let frame = cardFrame(in: bounds)
+        guard frame.width > 0, frame.height > 0 else { return }
+        card.frame = frame
+    }
+    func cardFrame(in bounds: NSRect) -> NSRect {
+        NSRect(x: cardInsets.left, y: cardInsets.bottom,
+               width: max(0, bounds.width - cardInsets.left - cardInsets.right),
+               height: max(0, bounds.height - cardInsets.top - cardInsets.bottom))
     }
     override func mouseDown(with event: NSEvent) {
         if !card.frame.contains(convert(event.locationInWindow, from: nil)) { dismiss?() }
@@ -337,7 +403,7 @@ extension NSApplication {
     func reviewScreenshotEditorsForTermination(completion: @escaping (Bool) -> Void) -> Bool {
         let editors = windows.compactMap { $0.windowController as? ScreenshotEditorWindowController }
         guard !editors.contains(where: { $0.isReviewingTermination }) else { return true }
-        editors.forEach { _ = $0.model.snapshot() }
+        editors.forEach { $0.commitEdits() }
         guard editors.contains(where: { $0.requiresTerminationReview }) else {
             editors.forEach { _ = $0.closeAfterApprovedTermination(generation: $0.model.generation) }
             return false
@@ -355,7 +421,7 @@ extension NSApplication {
             }
             // A different editor can change or open while another window's sheet is up.
             let current = self.windows.compactMap { $0.windowController as? ScreenshotEditorWindowController }
-            current.forEach { _ = $0.model.snapshot() }
+            current.forEach { $0.commitEdits() }
             let approved = current.allSatisfy { editor in
                 !editor.requiresTerminationReview || approvedGenerations[ObjectIdentifier(editor)] == editor.model.generation
             }
@@ -374,7 +440,7 @@ extension NSApplication {
     }
 }
 
-/// The app's menu uses commandDispatch:, so route editing commands locally through this native window.
+/// Keep editing commands in the key panel while the browser remains the main window.
 @MainActor
 final class ScreenshotEditorWindow: NSPanel {
     weak var editor: ScreenshotEditorWindowController?
@@ -426,12 +492,29 @@ final class ScreenshotEditorWindow: NSPanel {
         case .cut: if let text = firstResponder as? NSTextView { text.cut(sender) } else { canvasResponder?.cut(sender) }
         case .copy: if let text = firstResponder as? NSTextView { text.copy(sender) } else { canvasResponder?.copy(sender) }
         case .paste: if let text = firstResponder as? NSTextView { text.paste(sender) } else { canvasResponder?.paste(sender) }
-        case .selectAll: if let text = firstResponder as? NSTextView { text.selectAll(sender) } else { editor?.model.selectAll() }
+        case .selectAll: selectAll(sender)
         }
     }
     @objc func commandDispatchUsingKeyModifiers(_ sender: Any?) { commandDispatch(sender) }
 
+    // Edit > Select All sends selectAll: directly through the responder chain.
+    override func selectAll(_ sender: Any?) {
+        if let text = firstResponder as? NSTextView {
+            text.selectAll(sender)
+            return
+        }
+        editor?.model.selectAll()
+        canvasResponder?.synchronize()
+    }
+
+    private var canSelectAll: Bool {
+        if firstResponder is NSTextView { return true }
+        guard let model = editor?.model else { return false }
+        return model.tool != .crop && !model.annotations.isEmpty
+    }
+
     override func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
+        if item.action == #selector(selectAll(_:)) { return canSelectAll }
         guard item.action == #selector(commandDispatch(_:)) || item.action == #selector(commandDispatchUsingKeyModifiers(_:)) else {
             return super.validateUserInterfaceItem(item)
         }
@@ -442,7 +525,7 @@ final class ScreenshotEditorWindow: NSPanel {
         case .close: return true
         case .cut, .copy: return firstResponder is NSTextView || editor?.model.hasSelection == true
         case .paste: return firstResponder is NSTextView || canvasResponder?.hasPasteableAnnotation == true
-        case .selectAll: return firstResponder is NSTextView || editor?.model.annotations.isEmpty == false
+        case .selectAll: return canSelectAll
         }
     }
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
@@ -456,9 +539,21 @@ final class ScreenshotEditorWindow: NSPanel {
             }
         }
         // IMEs can retain local-script characters in charactersIgnoringModifiers.
-        // Use the shared layout-aware identity while preserving text undo ownership.
-        if let shortcut = ShortcutsKey.eventKeys(for: event)?.canonical,
-           shortcut.characters == "z",
+        let shortcut = ShortcutsKey.eventKeys(for: event)?.canonical
+        if shortcut == ShortcutsKey(characters: "a", modifiers: .command) {
+            if canSelectAll { selectAll(nil) }
+            return true
+        }
+        if shortcut == ShortcutsKey(characters: "d", modifiers: .command) {
+            // Keep the browser's bookmark shortcut out of the editor even without a selection.
+            if let model = editor?.model, model.hasSelection, !model.isEditingText,
+               !(firstResponder is NSTextView) {
+                model.duplicateSelection()
+                canvasResponder?.synchronize()
+            }
+            return true
+        }
+        if let shortcut, shortcut.characters == "z",
            shortcut.modifiers == [.command] || shortcut.modifiers == [.command, .shift] {
             replayUndo(redo: shortcut.modifiers.contains(.shift))
             return true

@@ -316,6 +316,63 @@ final class ProfileManager: ObservableObject {
         }
     }
 
+    /// Whether a user's profile can be turned into an agent profile on this
+    /// branch. The dev line takes a synced profile out of the account first
+    /// (PHI-2627, `3f2d4e71`, `368a3027`). The data core offers neither a read
+    /// of whether a native Profile is in the account nor a call that takes an
+    /// account Profile out of it, and it refuses the device-only mark on such a
+    /// Profile without an answer, so the profile would stay in the account
+    /// while the app hid it. Until the core has both, this conversion is off
+    /// (docs/phi-data-core.md, "The merge of the Mac dev line at `ea473d12`").
+    static let convertsUserProfilesToAgentProfiles = false
+
+    /// The refusal of a conversion to an agent profile while
+    /// `convertsUserProfilesToAgentProfiles` is off.
+    static let agentConversionUnavailable = "agent_conversion_unavailable"
+
+    /// Changes whether an existing profile belongs to agents, preserving its
+    /// browser data. Repeating a successful conversion is safe.
+    ///
+    /// On the data core's integration branch only the conversion to a user
+    /// profile is offered: the agent-only mark is dropped, the store follows
+    /// the native list without the device-only mark and the profile enters
+    /// the account by the core's rules for a Profile that is not yet mapped
+    /// (docs/phi-data-core.md, "Device-only Profiles"). The conversion to an
+    /// agent profile is refused with `agentConversionUnavailable`
+    /// (`convertsUserProfilesToAgentProfiles`).
+    @MainActor
+    func setProfileAgentOnly(_ profileId: String, agentOnly: Bool) -> String? {
+        guard refresh(), let profile = profile(for: profileId) else { return "unknown_profile" }
+        let wasAgentOnly = PhiPreferences.AgentSpaces.isAgentProfile(
+            profileId: profileId, displayName: profile.displayName)
+        guard wasAgentOnly != agentOnly else { return nil }
+        guard profileId != LocalStore.defaultProfileId else { return "default_profile" }
+        guard !SpaceManager.shared.isProfileInUse(profileId),
+              !ProfileDeletionFlow.isBeingDeleted(profileId),
+              !AgentSpaceManager.shared.shadowWindowsByTaskId.values.contains(where: { $0.profileId == profileId }) else {
+            return "profile_in_use"
+        }
+        if agentOnly {
+            guard Self.convertsUserProfilesToAgentProfiles else { return Self.agentConversionUnavailable }
+            PhiPreferences.AgentSpaces.markAgentOnlyProfile(profileId)
+        } else {
+            // User profiles need a unique name, including when reclaiming the
+            // dedicated profile whose reserved name identifies it as agent-only.
+            guard !displayNameExists(profile.displayName, excluding: profileId) else {
+                return "invalid_or_duplicate_name"
+            }
+            PhiPreferences.AgentSpaces.forgetAgentOnlyProfile(profileId)
+        }
+        // Republish so subscribers re-evaluate the user's profiles even though
+        // the underlying Chromium profile identities are unchanged, and let the
+        // store follow the list with the changed device-only mark.
+        let currentProfiles = profiles
+        profiles = currentProfiles
+        NotificationCenter.default.post(name: Self.listDidChange, object: self)
+        Self.followNativeProfilesInStore(reason: "agent profile conversion")
+        return nil
+    }
+
     // Note: mirroring the OOBE iCloud Passwords choice onto newly created
     // profiles is handled Chromium-side (PhiICloudPasswordsExternalLoader),
     // which reads `autoInstallICloudPasswords` through the bridge delegate.

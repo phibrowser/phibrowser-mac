@@ -11,6 +11,7 @@ class BookmarkBar: NSView {
     // MARK: - Properties
     private let state: BrowserState
     private var cancellables = Set<AnyCancellable>()
+    private var textSizeCancellable: AnyCancellable?
     private var isActive = false
     private var pageColorPresentation = WebContentHeaderPageColorPresentation.inherited
 
@@ -34,7 +35,9 @@ class BookmarkBar: NSView {
     var onBookmarksChanged: ((Int) -> Void)?
 
     // MARK: - Layout Constants
-    private let barHeight: CGFloat = 32
+    private var barHeight: CGFloat {
+        InterfaceTextSize.current.rowHeight(InterfaceTextSize.Base.Height.bookmarkBar)
+    }
     private let itemSpacing: CGFloat = 8
     private let horizontalPadding: CGFloat = 8
     private let verticalPadding: CGFloat = 4
@@ -88,6 +91,8 @@ class BookmarkBar: NSView {
         self.state = browserState
         super.init(frame: .zero)
         setupUI()
+        textSizeCancellable = NotificationCenter.default.publisher(for: InterfaceTextSize.didChangeNotification)
+            .sink { [weak self] _ in self?.applyInterfaceTextSize() }
     }
 
     required init?(coder: NSCoder) {
@@ -134,6 +139,13 @@ class BookmarkBar: NSView {
             .store(in: &cancellables)
     }
 
+    private func applyInterfaceTextSize() {
+        invalidateIntrinsicContentSize()
+        if isActive {
+            updateBookmarks(state.bookmarkManager.rootFolder.children)
+        }
+    }
+
     private func syncCurrentState() {
         updateBookmarks(state.bookmarkManager.rootFolder.children)
         applyThemeAppearance()
@@ -156,7 +168,8 @@ class BookmarkBar: NSView {
 
         for bookmark in bookmarks {
             let itemView = BookmarkItemView(bookmark: bookmark)
-            itemView.onClick = { [weak self] clickedBookmark in
+            itemView.onClick = { [weak self, weak itemView] clickedBookmark in
+                guard let itemView else { return }
                 self?.handleBookmarkClick(clickedBookmark, itemView: itemView)
             }
             stackView.addArrangedSubview(itemView)
@@ -532,7 +545,7 @@ class BookmarkBar: NSView {
               sourceId != state.windowId else {
             return nil
         }
-        return SpaceSessionControllersManager.shared.getBrowserState(for: sourceId)
+        return BrowserWindowControllersManager.shared.getBrowserState(for: sourceId)
     }
 
     // MARK: - Actions

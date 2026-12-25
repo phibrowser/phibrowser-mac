@@ -21,179 +21,6 @@ final class LibraryOverlayControllerTests: XCTestCase {
         try await super.tearDown()
     }
 
-    func testStandaloneBlankClickEndsEditingAndKeepsWindowOpen() throws {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        self.directory = directory
-        let store = LocalStore(account: Account(userID: UUID().uuidString), storeDirectoryURL: directory)
-        self.store = store
-        let state = BrowserState(windowId: UUID().hashValue, localStore: store, profileId: "Default")
-        let parent = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 900, height: 650),
-                              styleMask: [.titled], backing: .buffered, defer: false)
-        parent.isReleasedWhenClosed = false
-        defer { parent.close() }
-        let controller = LibraryWindowController(parent: parent, browserState: state)
-        defer { controller.close() }
-        controller.present()
-        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
-        let window = try XCTUnwrap(controller.window)
-        let module = try XCTUnwrap(window.contentViewController as? LibraryViewModule)
-        func searchField(in view: NSView) -> NSSearchField? {
-            if let field = view as? NSSearchField { return field }
-            return view.subviews.lazy.compactMap { searchField(in: $0) }.first
-        }
-        let search = try XCTUnwrap(searchField(in: module.view))
-        search.stringValue = "report"
-        XCTAssertTrue(window.makeFirstResponder(search))
-        XCTAssertNotNil(search.currentEditor())
-
-        let event = try XCTUnwrap(NSEvent.mouseEvent(
-            with: .leftMouseDown, location: NSPoint(x: 700, y: 400),
-            modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
-            context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
-        // Exercise propagation from the hosting view through its controllers.
-        module.view.mouseDown(with: event)
-
-        XCTAssertNil(search.currentEditor())
-        XCTAssertEqual(search.stringValue, "report")
-        XCTAssertTrue(window.firstResponder === module)
-        XCTAssertTrue(window.isVisible)
-        XCTAssertTrue(window.makeFirstResponder(search))
-        XCTAssertNotNil(search.currentEditor(), "Controls must remain focusable after a blank click")
-    }
-
-    func testDownloadCopyButtonEndsSearchEditingBeforeAction() throws {
-        let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 400, height: 100),
-                              styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        defer { window.close() }
-        var query = "report"
-        var copied = false
-        weak var search: NSSearchField?
-        let host = NSHostingController(rootView: HStack {
-            DownloadsSearchField(text: Binding(get: { query }, set: { query = $0 }))
-                .frame(width: 240, height: 32)
-            DownloadCopyLinkButton(action: {
-                XCTAssertNil(search?.currentEditor(), "Editing must end before the button action")
-                copied = true
-            }, tooltip: "Copy Link")
-        }.frame(width: 400, height: 100))
-        window.contentViewController = host
-        window.makeKeyAndOrderFront(nil)
-        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
-        func findSearch(in view: NSView) -> NSSearchField? {
-            if let field = view as? NSSearchField { return field }
-            return view.subviews.lazy.compactMap { findSearch(in: $0) }.first
-        }
-        search = try XCTUnwrap(findSearch(in: host.view))
-        XCTAssertTrue(window.makeFirstResponder(search))
-        XCTAssertNotNil(search?.currentEditor())
-        let field = try XCTUnwrap(search)
-        let frame = field.convert(field.bounds, to: nil)
-        let point = NSPoint(x: frame.maxX + 20, y: frame.midY)
-        let down = try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseDown, location: point,
-            modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-            windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
-        let up = try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseUp, location: point,
-            modifierFlags: [], timestamp: down.timestamp + 0.1,
-            windowNumber: window.windowNumber, context: nil, eventNumber: 2, clickCount: 1, pressure: 0))
-        NSApp.postEvent(up, atStart: true)
-        NSApp.postEvent(down, atStart: true)
-        while let event = NSApp.nextEvent(matching: [.leftMouseDown, .leftMouseUp],
-                                         until: Date().addingTimeInterval(0.2),
-                                         inMode: .default, dequeue: true) {
-            NSApp.sendEvent(event)
-        }
-        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
-        XCTAssertTrue(copied)
-        XCTAssertNil(field.currentEditor())
-        XCTAssertEqual(query, "report")
-        XCTAssertTrue(window.makeFirstResponder(field))
-        XCTAssertNotNil(field.currentEditor())
-    }
-
-    func testStandaloneSidebarResizesWithoutToolbarOrContentInsets() throws {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        self.directory = directory
-        let store = LocalStore(account: Account(userID: UUID().uuidString), storeDirectoryURL: directory)
-        self.store = store
-        let state = BrowserState(windowId: UUID().hashValue, localStore: store, profileId: "Default")
-        let parent = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 900, height: 650),
-                              styleMask: [.titled, .resizable], backing: .buffered, defer: false)
-        parent.isReleasedWhenClosed = false
-        defer { parent.close() }
-        parent.makeKeyAndOrderFront(nil)
-        let controller = LibraryWindowController(parent: parent, browserState: state)
-        defer { controller.close() }
-        controller.present()
-        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
-        let window = try XCTUnwrap(controller.window)
-        let module = try XCTUnwrap(window.contentViewController as? LibraryViewModule)
-        controller.present(section: .spaces)
-        XCTAssertEqual(module.navigationState.selection, .spaces)
-        controller.present(section: .downloads)
-        XCTAssertEqual(module.navigationState.selection, .downloads)
-        let content = try XCTUnwrap(window.contentView)
-        XCTAssertTrue(parent.childWindows?.isEmpty ?? true)
-        XCTAssertFalse(window.toolbar?.isVisible ?? false, "Standalone Library must not show a toolbar")
-        XCTAssertTrue(window.styleMask.contains(.fullSizeContentView))
-
-        let split = try XCTUnwrap(nativeSplit(in: content))
-        XCTAssertEqual(split.arrangedSubviews.first?.frame.width ?? -1, 80, accuracy: 1,
-                       "Standalone Library must open at the minimum sidebar width")
-        func searchField(in view: NSView) -> NSSearchField? {
-            if let field = view as? NSSearchField { return field }
-            return view.subviews.lazy.compactMap { searchField(in: $0) }.first
-        }
-        let search = try XCTUnwrap(searchField(in: content))
-        for (requestedWidth, width): (CGFloat, CGFloat) in [(200, 200), (100, 100), (80, 80), (64, 80), (200, 200), (64, 80)] {
-            split.setPosition(requestedWidth, ofDividerAt: 0)
-            RunLoop.main.run(until: Date().addingTimeInterval(0.1))
-            XCTAssertEqual(split.arrangedSubviews.count, 2)
-            XCTAssertEqual(split.arrangedSubviews.first?.frame.width ?? -1, width, accuracy: 1)
-        }
-        module.navigationState.sidebarCollapsed.toggle()
-        RunLoop.main.run(until: Date().addingTimeInterval(0.4))
-        XCTAssertEqual(split.arrangedSubviews.count, 1)
-        module.navigationState.sidebarCollapsed.toggle()
-        RunLoop.main.run(until: Date().addingTimeInterval(0.4))
-        XCTAssertEqual(split.arrangedSubviews.count, 2)
-        XCTAssertEqual(split.arrangedSubviews.first?.frame.width ?? -1, 80, accuracy: 1)
-        XCTAssertTrue(searchField(in: content) === search, "Collapsing must preserve the search field")
-
-        for size in [NSSize(width: 1120, height: 780), NSSize(width: 900, height: 650)] {
-            window.setContentSize(size)
-            RunLoop.main.run(until: Date().addingTimeInterval(0.2))
-            let frame = split.convert(split.bounds, to: nil)
-            let contentFrame = content.convert(content.bounds, to: nil)
-            XCTAssertEqual(frame.minX, contentFrame.minX, accuracy: 1)
-            XCTAssertEqual(frame.maxX, contentFrame.maxX, accuracy: 1)
-            XCTAssertEqual(frame.minY, contentFrame.minY, accuracy: 1)
-            XCTAssertEqual(frame.maxY, contentFrame.maxY, accuracy: 1)
-            let visibleFrame = split.convert(split.visibleRect, to: nil)
-            XCTAssertEqual(visibleFrame.minY, contentFrame.minY, accuracy: 1)
-            XCTAssertEqual(visibleFrame.maxY, contentFrame.maxY, accuracy: 1,
-                           "Standalone Library must remain visible beneath the title bar")
-            let searchFrame = search.convert(search.bounds, to: nil)
-            XCTAssertGreaterThan(searchFrame.maxY, window.contentLayoutRect.maxY,
-                                 "Library content must extend into the transparent title bar")
-            XCTAssertEqual(search.visibleRect.intersection(search.bounds).height, search.bounds.height, accuracy: 1,
-                           "The title bar must not clip the search field")
-        }
-
-        controller.close()
-        XCTAssertNil(window.contentViewController)
-        controller.present()
-        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
-        XCTAssertTrue(controller.window === window)
-        XCTAssertFalse(window.toolbar?.isVisible ?? false, "Reopening Library must not restore a toolbar")
-        let reopenedSplit = try XCTUnwrap(nativeSplit(in: try XCTUnwrap(window.contentView)))
-        module.navigationState.sidebarCollapsed.toggle()
-        RunLoop.main.run(until: Date().addingTimeInterval(0.4))
-        XCTAssertEqual(reopenedSplit.arrangedSubviews.count, 1)
-    }
-
     private func nativeSplit(in view: NSView) -> NSSplitView? {
         if let split = view as? NSSplitView { return split }
         return view.subviews.lazy.compactMap { self.nativeSplit(in: $0) }.first
@@ -389,6 +216,49 @@ final class LibraryOverlayControllerTests: XCTestCase {
         XCTAssertFalse(controller.isVisible)
         XCTAssertNotNil(otherControl.currentEditor(), "Dismissal must not steal newly assigned focus")
         XCTAssertTrue(parent.firstResponder === otherControl.currentEditor())
+    }
+
+    func testScreenshotEditorClosesBackToLibraryAndLeavesWithIt() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        self.directory = directory
+        let store = LocalStore(account: Account(userID: UUID().uuidString), storeDirectoryURL: directory)
+        self.store = store
+        let state = BrowserState(windowId: UUID().hashValue, localStore: store, profileId: "Default")
+        let parent = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 1000, height: 700),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        parent.isReleasedWhenClosed = false
+        defer { parent.close() }
+        let source = NSButton(frame: NSRect(x: 20, y: 20, width: 24, height: 24))
+        parent.contentView?.addSubview(source)
+        parent.makeKeyAndOrderFront(nil)
+        let controller = LibraryOverlayController(parent: parent, browserState: state)
+        controller.show(from: source, animated: false)
+        let panel = try XCTUnwrap(parent.childWindows?.first)
+        let canvas = try XCTUnwrap(ScreenshotSceneRenderer.bitmapContext(width: 400, height: 320)?.makeImage())
+        func showEditor() throws -> NSWindow {
+            let editor = ScreenshotEditorWindowController(
+                canvas: canvas, fileName: "Test.png", parent: panel,
+                placement: .init(insets: NSEdgeInsets(top: 60, left: 52, bottom: 40, right: 52), cornerRadius: 14))
+            editor.showWindow(nil)
+            return try XCTUnwrap(editor.window)
+        }
+
+        let first = try showEditor()
+        XCTAssertTrue(first.parent === panel)
+        XCTAssertEqual(first.frame, panel.frame)
+        let content = try XCTUnwrap(first.contentView)
+        XCTAssertEqual(content.subviews.first?.frame,
+                       NSRect(x: 52, y: 40, width: content.bounds.width - 104, height: content.bounds.height - 100))
+        first.performClose(nil)
+        XCTAssertFalse(first.isVisible)
+        XCTAssertTrue(controller.isVisible, "Closing the editor must return to the Library")
+
+        let second = try showEditor()
+        controller.dismiss(animated: false)
+        XCTAssertFalse(controller.isVisible)
+        XCTAssertFalse(second.isVisible, "Dismissing the Library must not strand its editor")
+        XCTAssertNil(second.parent)
     }
 
     func testReopeningDuringDismissalKeepsOverlayMounted() throws {

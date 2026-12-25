@@ -28,7 +28,7 @@ Width and window width
   the floating panel's width and the stored frames all took it, so a relaunch
   in a wide window opened the sidebar at the squeezed width.
 - The split's constraints stopped a programmatic resize at 393 (expanded) or
-  200 (collapsed). `ShellWindowController` separately sets `minSize.width = 400`.
+  200 (collapsed). `ShellWindowCoordinator` separately sets `minSize.width = 400`.
 - Expanding where the page cannot give the column its width widened the window
   by the whole column (449 → 699 for a 250 column). At 450 it did not.
 - The floating panel's width was `lastExpandedSidebarWidth`, whatever the
@@ -52,7 +52,7 @@ Divider
   `W − 200`. The width it ends on stays when the window grows.
 - Below 96.5pt the column slides out over 0.22s with `cubic-bezier(0.1, 0.4, 0.6, 1)`,
   or closes immediately with Reduce Motion. Dragging back to 96.5pt in the
-  same gesture reopens it and resumes live resizing. Releasing while collapsed
+  same gesture slides it back in the same way and resumes live resizing. Releasing while collapsed
   preserves the previous preferred width.
 - Double-click does nothing. Accessibility exposes one `AXSplitter` whose value
   is the divider's position.
@@ -88,9 +88,13 @@ ShellSplitViewController.view            TitlebarTransparentView
 └─ floatingSidebarHost.view
 ```
 
-`sidebarHost`, `contentHost` and `floatingSidebarHost` are the same
-controllers with the same views as before, so the Space-switch band slide, the
-hosted capture and the session install/conceal paths work on them unchanged.
+`sidebarHost` holds the window's docked sidebar (`ShellSplitViewController.sidebar`).
+`floatingSidebarHost` manages one floating panel with its own sidebar. Each
+sidebar shares its header, Spaces strip and bottom bar across sessions and
+keeps a separate page of pinned tabs and tab list for each resident Space.
+`contentHost` holds the sessions' page trees. See
+[Space runtime behavior](../../Sources/States/Space/README.md) for the rules
+for switching and capturing these views.
 
 The column sits above the page area because the two overlap while the column
 is collapsed or a toggle is in flight. Both paint the same material.
@@ -191,7 +195,7 @@ turn of the main queue.
 
 `sidebarCollapsedPublisher` is not coalesced: its consumers have to see the
 state at the start of the toggle it belongs to. They are the traffic lights
-(`SpaceSessionController`, already delivered on the next main-queue turn),
+(`SpaceSessionWindowController`, already delivered on the next main-queue turn),
 the floating host's availability, the sidebar header, the page header's
 borrowed buttons, the placeholder shell, the side address bar, the sidebar
 and floating sidebar controllers, and the page tree's sidebar-side inset
@@ -334,6 +338,26 @@ frame changes. Everything else keeps reading the collapsed flag.
 - Window widening (D2) happens, and is laid out, before the flight starts, so
   it does not settle the flight it belongs to.
 
+### Library
+
+Library covers the column in `ShellSplitView.libraryPane`, a pane with the
+column's backdrop and a width of its own (`ShellSplitGeometry.libraryWidth`).
+The column is hidden meanwhile, its width and collapsed state untouched and
+nothing stored, and there is no divider to drag. `sidebarWidth` reports
+Library's width, `userSidebarWidth` the column's.
+
+`LibrarySlide` moves it like a toggle: the page area spans the container, the
+pane's layer slides, and the page's mask draws the card's near edge, all on
+one critically damped spring (response 0.205 s) from one commit. Opening and
+closing move the pane over the tabs, which fade; changing width moves only the
+card's edge. A reversal starts from what is on screen. A resize, a sidebar
+toggle, a side switch, a Space switch or full screen lands it first.
+
+A standalone window, whose split is an `NSSplitView`, moves its divider frame
+by frame, or docks Library in the page area (`WebContentContainerViewController`,
+same slide) while its sidebar is collapsed. Comfortable has no sidebar and
+shows Library over the window instead (`LibraryOverlayController`).
+
 ### Content surface
 
 `ContentSurfaceHosting` keeps reporting model rects. The surface's view is
@@ -421,11 +445,12 @@ decrement moving it 10pt.
 
 ## Residents
 
-Residents keep `heldWidth`: a hidden one must not follow a divider drag. They
-are pinned to the column and nothing else. The NSSplitView shell also pinned
-hidden ones to the split view's edge, because AppKit slid the column's frame
-on every animation frame; the column now slides by its layer and its frame
-stays put. Page trees keep catching up in `install`.
+The sidebar's hidden pages (`SidebarPageContainerView`) keep `heldWidth`: a
+hidden one must not follow a divider drag. They are pinned to their container
+and nothing else. The NSSplitView shell also pinned hidden residents to the
+split view's edge, because AppKit slid the column's frame on every animation
+frame; the column now slides by its layer and its frame stays put. Page trees
+keep catching up in `install`.
 
 ## Measured
 
@@ -506,7 +531,7 @@ it stays light.
   beside the column. Push was picked first from recordings of both, and
   replaced because it slid the far side off the window.
 - D5: crossing the threshold during a drag slides the column out from its
-  minimum width. Crossing back immediately restores live resizing. A new
+  minimum width. Crossing back slides it in the same way and restores live resizing. A new
   drag requires an expanded column. Double-click has no action.
 - A reversal's duration is scaled to the distance left.
 

@@ -8,6 +8,17 @@ import AppKit
 
 struct AboutView: View {
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage("aboutLastCelebratedYear") private var lastCelebratedYear = 0
+    @State private var currentDate = Date()
+    /// Set once this window rolls the copyright year over.
+    @State private var yearBeforeRoll: Int?
+    @State private var yearRoll = 0.0
+    @State private var showsEnlargedCopyright = false
+    @State private var emphasizesYear = false
+    @State private var bursts: [ConfettiBurst] = []
+    @State private var shotCount = 0
+    private let now: () -> Date
     static let contentSize = NSSize(width: 290, height: 392)
 
     private let appName = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ??
@@ -33,13 +44,19 @@ struct AboutView: View {
         return url
     }()
 
+    /// Shared by all text below the app name.
+    private static let detailFontSize: CGFloat = 10
     private static let acknowledgementsLayoutWidth: CGFloat = 250
     private static let chromiumProjectLinkMarker = "__PHI_CHROMIUM_PROJECT_LINK__"
     private static let chromiumSourceLinkMarker = "__PHI_CHROMIUM_SOURCE_LINK__"
     private static let otherOpenSourceLinkMarker = "__PHI_OTHER_OPEN_SOURCE_LINK__"
 
+    init(now: @escaping () -> Date = { Date() }) {
+        self.now = now
+    }
+
     private var currentYear: Int {
-        Calendar.current.component(.year, from: Date())
+        Calendar.current.component(.year, from: currentDate)
     }
 
     private var chromiumVersion: String {
@@ -117,7 +134,7 @@ struct AboutView: View {
             ),
             url: Self.phiCreditsURL
         )
-        let font = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
+        let font = NSFont.systemFont(ofSize: Self.detailFontSize)
         let labelColor = NSColor.labelColor
         let fullRange = NSRange(location: 0, length: mutable.length)
         mutable.addAttributes([.font: font, .foregroundColor: labelColor], range: fullRange)
@@ -154,8 +171,12 @@ struct AboutView: View {
             Spacer(minLength: 28)
 
             VStack(spacing: 18) {
-                AboutConchView(mapping: selectedMapping)
-                    .frame(width: 112, height: 120)
+                AboutConchLogo(
+                    mapping: selectedMapping,
+                    showsSantaHat: AboutSantaHat.isVisible(on: currentDate),
+                    shotCount: shotCount,
+                    onRelease: fireConfetti(pulledTo:)
+                )
                     .padding(.bottom, 10)
                     .accessibilityLabel(Text(NSLocalizedString(
                         "about.conch.accessibilityLabel",
@@ -175,17 +196,32 @@ struct AboutView: View {
                 
                 VStack(spacing: 2) {
                     Text(String(format: NSLocalizedString("about.versionLabel", value: "Version %@ (%@)", comment: "About window - App version and build number label"), appVersion, buildNumber))
-                        .font(.system(size: 10))
+                        .font(.system(size: Self.detailFontSize))
                         .foregroundColor(Color(NSColor.labelColor))
 
                     Text(String(format: NSLocalizedString("about.chromiumVersionLabel", value: "Chromium Engine Version %@", comment: "About window - Chromium engine version label"), chromiumVersion))
-                        .font(.system(size: 10))
+                        .font(.system(size: Self.detailFontSize))
                         .foregroundColor(Color(NSColor.labelColor))
                 }
 
                 VStack(spacing: 8) {
-                    Text(String(format: NSLocalizedString("about.copyrightNotice", value: "© %d Phinomenon. All rights reserved.", comment: "About window - Copyright notice at bottom"), currentYear))
-                        .font(.caption)
+                    // Animating the font size would snap glyphs to whole pixels on every frame,
+                    // so the line is drawn once at its largest size and scaled down. Both copies
+                    // share a baseline, which the zero-height frame makes the center of the scaling.
+                    copyrightNotice
+                        .font(.system(size: Self.detailFontSize))
+                        .fixedSize()
+                        .opacity(showsEnlargedCopyright ? 0 : 1)
+                        .overlay(alignment: .centerFirstTextBaseline) {
+                            if yearBeforeRoll != nil {
+                                copyrightNotice
+                                    .font(enlargedCopyrightFont)
+                                    .fixedSize()
+                                    .frame(height: 0, alignment: .centerFirstTextBaseline)
+                                    .scaleEffect(emphasizesYear ? 1 : 1 / copyrightEmphasis)
+                                    .opacity(showsEnlargedCopyright ? 1 : 0)
+                            }
+                        }
                         .foregroundColor(Color(NSColor.labelColor))
                         .padding(.top, 5)
 
@@ -202,10 +238,201 @@ struct AboutView: View {
         .padding(.horizontal, 20)
         .frame(width: Self.contentSize.width, height: Self.contentSize.height)
         .background(Color(NSColor.windowBackgroundColor))
+        .overlayPreferenceValue(AboutConchMouthKey.self) { mouth in
+            if let mouth, !bursts.isEmpty {
+                GeometryReader { proxy in
+                    AboutConfettiView(bursts: bursts, origin: proxy[mouth])
+                }
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+            }
+        }
+        .onAppear {
+            currentDate = now()
+            celebrateNewYearIfNeeded()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged).receive(on: DispatchQueue.main)) { _ in currentDate = now() }
+        .onReceive(NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange).receive(on: DispatchQueue.main)) { _ in currentDate = now() }
+    }
+
+    private var copyrightText: String {
+        String(format: NSLocalizedString("about.copyrightNotice", value: "© %d Phinomenon. All rights reserved.", comment: "About window - Copyright notice at bottom"), currentYear)
+    }
+
+    /// Longer translations grow less, to stay inside the window.
+    private var copyrightEmphasis: CGFloat {
+        let font = NSFont.systemFont(ofSize: Self.detailFontSize)
+        let width = (copyrightText as NSString).size(withAttributes: [.font: font]).width
+        return min(1.3, (Self.contentSize.width - 12) / max(width, 1))
+    }
+
+    /// Keeps the small size's letter spacing, so the scaled-down line matches the resting one.
+    private var enlargedCopyrightFont: Font {
+        let size = Self.detailFontSize * copyrightEmphasis
+        let font = NSFont.systemFont(ofSize: size)
+        let opticalSize = NSFontDescriptor.AttributeName(rawValue: kCTFontOpticalSizeAttribute as String)
+        let descriptor = font.fontDescriptor.addingAttributes([opticalSize: Self.detailFontSize])
+        return Font(NSFont(descriptor: descriptor, size: size) ?? font)
+    }
+
+    @ViewBuilder private var copyrightNotice: some View {
+        if let yearBeforeRoll {
+            AboutRollingYearText(text: copyrightText, oldYear: yearBeforeRoll, newYear: currentYear, progress: yearRoll)
+        } else {
+            Text(copyrightText)
+        }
+    }
+
+    /// Plays once a year, the first time the window opens in the new year. A window left open
+    /// over midnight only updates its year, so the animation is never spent unseen.
+    private func celebrateNewYearIfNeeded() {
+        guard AboutNewYear.hasYearTurned(on: currentDate),
+              lastCelebratedYear < currentYear,
+              yearBeforeRoll == nil else { return }
+
+        yearBeforeRoll = currentYear - 1
+        Task {
+            try? await Task.sleep(for: .seconds(0.7))
+            lastCelebratedYear = currentYear
+            guard !reduceMotion else {
+                yearRoll = 1
+                return
+            }
+            // Swapped in ahead of the animation, so drawing it doesn't delay the first frame.
+            showsEnlargedCopyright = true
+            try? await Task.sleep(for: .seconds(0.1))
+            // The line is small, so it grows and rolls before the confetti draws the eye away.
+            withAnimation(.spring(duration: 0.4)) { emphasizesYear = true }
+            try? await Task.sleep(for: .seconds(0.5))
+            withAnimation(.easeInOut(duration: 1)) { yearRoll = 1 }
+            try? await Task.sleep(for: .seconds(1))
+            fireConfetti(power: 1, aim: 0)
+            try? await Task.sleep(for: .seconds(1))
+            withAnimation(.spring(duration: 0.5), completionCriteria: .removed) {
+                emphasizesYear = false
+            } completion: {
+                showsEnlargedCopyright = false
+            }
+        }
+    }
+
+    private func fireConfetti(pulledTo frame: AboutConchFrame) {
+        guard AboutNewYear.isCelebrating(on: currentDate) else { return }
+        fireConfetti(power: frame.pull, aim: frame.aim)
+    }
+
+    private func fireConfetti(power: Double, aim: Double) {
+        guard !reduceMotion, power > 0 else { return }
+        let burst = ConfettiBurst(power: power, aim: aim)
+        bursts.append(burst)
+        shotCount += 1
+        Task {
+            try? await Task.sleep(for: .seconds(ConfettiBurst.lifetime))
+            bursts.removeAll { $0.id == burst.id }
+        }
     }
 
     private var selectedMapping: AboutConchMapping {
         colorScheme == .dark ? .dark : .light
+    }
+}
+
+private struct AboutConchMouthKey: PreferenceKey {
+    static let defaultValue: Anchor<CGPoint>? = nil
+
+    static func reduce(value: inout Anchor<CGPoint>?, nextValue: () -> Anchor<CGPoint>?) {
+        value = value ?? nextValue()
+    }
+}
+
+/// A viewpoint in the 10 × 10 conch frames.
+private struct AboutConchFrame: Equatable {
+    static let center = Self(row: 5, column: 5)
+
+    var row: Int
+    var column: Int
+
+    /// 0 at rest, 1 when dragged to the nearest edge of the frames.
+    var pull: Double {
+        let steps = max(abs(row - Self.center.row), abs(column - Self.center.column))
+        return min(Double(steps) / 4, 1)
+    }
+
+    /// Dragging left turns the shell's mouth right, and the confetti follows it.
+    var aim: Double {
+        min(max(Double(column - Self.center.column) / 4, -1), 1)
+    }
+}
+
+private struct AboutConchLogo: View {
+    let mapping: AboutConchMapping
+    let showsSantaHat: Bool
+    let shotCount: Int
+    let onRelease: (AboutConchFrame) -> Void
+    @State private var frame = AboutConchFrame.center
+
+    var body: some View {
+        AboutConchView(
+            mapping: mapping,
+            onFrameDisplayed: { row, column in
+                let displayed = AboutConchFrame(row: row, column: column)
+                guard frame != displayed else { return }
+                frame = displayed
+            },
+            onRelease: { onRelease(frame) }
+        )
+        .frame(width: 112, height: 120)
+        .overlay(alignment: .top) {
+            if showsSantaHat {
+                AboutSantaHat(row: frame.row, column: frame.column)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        }
+        .keyframeAnimator(initialValue: 0.0, trigger: shotCount) { content, recoil in
+            content
+                .rotationEffect(.degrees(-7 * recoil))
+                .offset(x: -5 * recoil, y: 6 * recoil)
+        } keyframes: { _ in
+            CubicKeyframe(1, duration: 0.07)
+            SpringKeyframe(0, duration: 0.5, spring: .bouncy)
+        }
+        // Outside the recoil, so launched confetti doesn't move with the shell.
+        .anchorPreference(key: AboutConchMouthKey.self, value: .point(CGPoint(x: 69, y: 84))) { $0 }
+    }
+}
+
+private struct AboutSantaHat: View {
+    let row: Int
+    let column: Int
+
+    static func isVisible(on date: Date, timeZone: TimeZone = .current) -> Bool {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        let components = calendar.dateComponents([.month, .day], from: date)
+        guard let day = components.day else { return false }
+        return components.month == 12 && (1...26).contains(day)
+    }
+
+    // The 3D hat is rendered from the same 10 × 10 viewpoints as setting_<row>-<column>.
+    // Each cell includes the crown offset and the conch's occlusion of the rear brim.
+    private static let atlas = NSImage(named: "about-santa-hat")?.cgImage(
+        forProposedRect: nil, context: nil, hints: nil
+    )
+
+    var body: some View {
+        if let atlas = Self.atlas {
+            let width = atlas.width / 10
+            let height = atlas.height / 10
+            let cell = CGRect(x: (column - 1) * width, y: (row - 1) * height, width: width, height: height)
+            if let image = atlas.cropping(to: cell) {
+                Image(decorative: image, scale: 2)
+                    .resizable()
+                    .frame(width: 96, height: 64)
+                    .shadow(color: .black.opacity(0.17), radius: 2, x: 0, y: 1)
+                    .offset(x: 4, y: -24)
+            }
+        }
     }
 }
 
@@ -222,14 +449,19 @@ private struct AboutConchMapping: Equatable {
 /// Interactive logo using the existing multi-angle conch frames.
 private struct AboutConchView: NSViewControllerRepresentable {
     let mapping: AboutConchMapping
+    let onFrameDisplayed: (Int, Int) -> Void
+    let onRelease: () -> Void
 
     func makeNSViewController(context: Context) -> AboutConchViewController {
         let controller = AboutConchViewController()
+        controller.onFrameDisplayed = onFrameDisplayed
+        controller.onRelease = onRelease
         controller.updateMapping(mapping)
         return controller
     }
 
     func updateNSViewController(_ controller: AboutConchViewController, context: Context) {
+        controller.onRelease = onRelease
         controller.updateMapping(mapping)
     }
 
@@ -239,6 +471,7 @@ private struct AboutConchView: NSViewControllerRepresentable {
 }
 
 private final class AboutConchViewController: ConchFrameAnimationBaseViewController {
+    var onRelease: (() -> Void)?
     private var mapping = AboutConchMapping.light
     override var imageNamagePrefix: String { "setting_" }
     override var usesTransparentBackground: Bool { true }
@@ -284,6 +517,7 @@ private final class AboutConchViewController: ConchFrameAnimationBaseViewControl
     }
 
     override func mouseUp(with event: NSEvent) {
+        onRelease?()
         super.mouseUp(with: event)
         NSCursor.openHand.set()
     }
@@ -373,7 +607,7 @@ private struct AboutAcknowledgementsTextView: NSViewRepresentable {
                 return false
             }
 //            NSWorkspace.shared.open(url)
-            SpaceSessionControllersManager.shared.activeWindowController?.browserState.openTab(url.absoluteString)
+            BrowserWindowControllersManager.shared.activeWindowController?.browserState.openTab(url.absoluteString)
             return true
         }
     }

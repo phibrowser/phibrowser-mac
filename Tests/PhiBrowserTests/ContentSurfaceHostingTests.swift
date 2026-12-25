@@ -202,8 +202,11 @@ final class ContentSurfaceHostingTests: XCTestCase {
             let overlay = try XCTUnwrap(descendantViews(fixture.container.view).compactMap { $0 as? EdgeFogOverlayView }.first)
             overlay.layoutSubtreeIfNeeded()
             let root = try XCTUnwrap(overlay.layer)
-            let page = try XCTUnwrap(overlay.superview?.layer)
-            XCTAssertEqual(root.cornerRadius, page.cornerRadius)
+            // A transcript dock restores the framed window in fullscreen.
+            // The page still fills that frame and shares its outer corner.
+            let expectedRadius: CGFloat = enabled && fullscreen && !docked
+                ? 0 : LiquidGlassCompatible.webContentContainerCornerRadius
+            XCTAssertEqual(root.cornerRadius, expectedRadius)
             let glow = try XCTUnwrap(root.sublayers?.first { $0.borderWidth == 1 })
             let ringMask = try XCTUnwrap(root.sublayers?.compactMap(\.mask).first)
             if enabled && fullscreen && !docked {
@@ -499,7 +502,7 @@ final class ContentSurfaceHostingTests: XCTestCase {
         XCTAssertTrue(layer.masksToBounds)
         XCTAssertEqual(layer.cornerRadius, WebContentLayout(browserState: fixture.container.browserState).containerCornerRadius)
         XCTAssertGreaterThan(layer.cornerRadius, 0, "precondition: the card has rounded corners")
-        XCTAssertEqual(layer.cornerCurve, .continuous)
+        XCTAssertEqual(layer.cornerCurve, .circular)
     }
 
     /// Lent to content fullscreen the view fills the screen, where the
@@ -1137,6 +1140,7 @@ final class ContentSurfaceHostingTests: XCTestCase {
         windows.append(window)
         window.contentViewController = container
         window.orderFront(nil)
+        container.mountActiveTabForRestore()
         let deadline = Date().addingTimeInterval(2)
         while webView.window == nil, Date() < deadline {
             RunLoop.main.run(until: Date().addingTimeInterval(0.01))

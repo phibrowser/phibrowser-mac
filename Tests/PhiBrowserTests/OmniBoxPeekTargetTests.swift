@@ -88,7 +88,7 @@ final class OmniBoxPeekTargetTests: XCTestCase {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
                               styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        let controller = SpaceSessionController(window: window, windowId: state.windowId,
+        let controller = SpaceSessionWindowController(window: window, windowId: state.windowId,
                                                 profileId: state.profileId,
                                                 account: try XCTUnwrap(store).account,
                                                 browserState: state)

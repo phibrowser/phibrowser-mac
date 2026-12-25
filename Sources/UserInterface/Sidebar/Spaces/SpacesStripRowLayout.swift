@@ -40,15 +40,24 @@ enum SpacesStripRowLayout {
         return count
     }
 
-    /// The window start that centers pip `index`, kept inside the row's ends.
-    static func centeredStart(on index: Int, visibleCount: Int, pipCount: Int) -> Int {
-        max(0, min(index - visibleCount / 2, pipCount - visibleCount))
-    }
+    /// Keep the row still until the selected pip or creation slot needs revealing.
+    static func start(revealing index: Int, from current: Int, pipCount: Int,
+                      rowWidth: CGFloat, sitsInControlRow: Bool) -> Int {
+        let visibleCount = visiblePipCount(pipCount: pipCount, availableWidth: rowWidth)
+        guard visibleCount > 0, visibleCount < pipCount else { return 0 }
+        let start = min(current, pipCount - visibleCount)
+        var next = max(min(start, index), index - visibleCount + 1)
+        guard sitsInControlRow else { return next }
 
-    /// The window start while a Space is being created: the source stays put
-    /// and the window moves only as far as the new slot needs.
-    static func creatingStart(current: Int, insertion: Int, visibleCount: Int) -> Int {
-        max(0, min(current, insertion), insertion - visibleCount + 1)
+        // The control row can fit extra whole pips in the space reserved for
+        // peeks. Back off any unnecessary steps toward the current window.
+        while next != start {
+            let closer = next + (next > start ? -1 : 1)
+            let window = viewport(rowWidth: rowWidth, pipCount: pipCount, start: closer, sitsInControlRow: true)
+            guard window.wholePips.contains(index) else { break }
+            next = closer
+        }
+        return next
     }
 
     /// The pip row's leading edge, from the viewport's, in the header's

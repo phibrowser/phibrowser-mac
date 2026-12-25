@@ -125,6 +125,7 @@ final class WebContentOuterBorderResizeTests: XCTestCase {
         windows.append(window)
         window.contentViewController = container
         window.orderFront(nil)
+        container.mountActiveTabForRestore()
 
         let deadline = Date().addingTimeInterval(2)
         while webView.window == nil, Date() < deadline {

@@ -721,7 +721,7 @@ final class PeekPanelController {
     private func reveal(focusContent: Bool, flyIn: Bool) {
         guard !isConcealedByInWindowOverlay,
               let parentWindow, anchorView?.window === parentWindow,
-              let content = browserState?.windowController?.mainSplitViewController
+              let content = browserState?.sessionWindowController?.mainSplitViewController
                 .webContentContainerViewController else { return }
         content.installPageOverlay(rootView)
         refreshControlTints()
@@ -1371,7 +1371,7 @@ final class PeekPanelController {
                 }
                 // The floating sidebar now shares this window. A click on it
                 // must reach its controls even where it overlaps the peek.
-                if let sidebar = self.browserState?.windowController?.mainSplitViewController
+                if let sidebar = self.browserState?.sessionWindowController?.mainSplitViewController
                     .webContentContainerViewController.floatingSidebarContainerView,
                    !sidebar.isHiddenOrHasHiddenAncestor,
                    sidebar.bounds.contains(sidebar.convert(event.locationInWindow, from: nil)) {

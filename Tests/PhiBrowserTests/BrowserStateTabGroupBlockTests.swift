@@ -432,7 +432,7 @@ final class BrowserStateTabGroupBlockTests: XCTestCase {
 
     // MARK: - convertGroupToBookmarks
 
-    func testConvertGroupToBookmarks_createsFolderAndRewiresOpenTabsToChildBookmarks() throws {
+    func testConvertGroupToBookmarks_createsFolderAndRewiresOpenTabsToChildBookmarks() async throws {
         let state = try makeBrowserState()
         let tabs = seed(state: state, tabs: [
             (guid: 100, url: "https://n1.example", token: nil),
@@ -478,7 +478,7 @@ final class BrowserStateTabGroupBlockTests: XCTestCase {
     /// A split in the group is saved as one split-view bookmark bound to the
     /// live split, so its panes stay together instead of becoming separate
     /// bookmarks.
-    func testConvertGroupToBookmarks_savesASplitAsOneSplitBookmark() throws {
+    func testConvertGroupToBookmarks_savesASplitAsOneSplitBookmark() async throws {
         let state = try makeBrowserState()
         let tabs = seed(state: state, tabs: [
             (guid: 200, url: "https://a1.example", token: "A"),
@@ -510,7 +510,7 @@ final class BrowserStateTabGroupBlockTests: XCTestCase {
     /// Members hit `moveNormalTab(toBookmark:index:)` in normalTabs order
     /// with monotonically increasing `index`, so the persisted bookmarks
     /// keep the pre-dissolution member order.
-    func testConvertGroupToBookmarks_preservesMemberOrderInBookmarks() throws {
+    func testConvertGroupToBookmarks_preservesMemberOrderInBookmarks() async throws {
         let state = try makeBrowserState()
         seed(state: state, tabs: [
             (guid: 200, url: "https://a1.example", token: "A"),

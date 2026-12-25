@@ -6,8 +6,8 @@ coordinated delivery of both clients (milestone M7 of `phi-data-core`). No produ
 account uses the new store before that. Since 2026-12-08 the branch is pushed to
 `origin`, on the owner's instruction, so that colleagues can build and try it
 ("Trying this branch"); before that it was local only. Its last merge of `dev` is at
-`f7025995` (2026-12-10; see "The merge of the Mac dev line at `f7025995`"), the one
-before at `d19373f7` (2026-12-08).
+`ea473d12` (2026-12-25; see "The merge of the Mac dev line at `ea473d12`"), the one
+before at `f7025995` (2026-12-10).
 
 ## What the core is
 
@@ -2375,6 +2375,7 @@ agent's Profile this way, as the legacy client keeps its agents' Profiles out of
 | Where the mark is set | On every list the app gives the core: the answers of `observeProfiles`, `checkProfileNames` and `compareProfileNames` (`DataCoreProfiles`, from the bridge's list, `DataCoreChromiumProfiles.native`), and the first rows' `InitializeAccount` (`SpaceManager.ensureDataCoreFirstRowsIfReady`, the same function). Each entry is built by `DataCoreNativeProfile.message`. A Profile that the record proves deleted is still left out; the name checks still count a device-only Profile's name as taken |
 | What the app shows | Unchanged: the app hides the agent's Profile by its own rule on Chromium's surfaces and pickers. The read model's Profile values carry `deviceOnly` (`ProfileRow.device_only`); the only reader is the default-Space fallback, which never creates a Space in such a Profile. No new UI |
 | A Profile that is already in the account | The core refuses the mark and the Profile stays an account Profile (for example the agent's fallback Profile that an earlier build of this branch registered on a test account). Nothing on this branch cleans such a Profile up |
+| Converting a Profile (dev `3f2d4e71`, `368a3027`; since the merge of `ea473d12`) | An agent Profile becomes a user Profile by clearing the mark (`ProfileManager.setProfileAgentOnly`), and the store makes it ordinary, so it enters the account. A user's Profile does not become an agent Profile (`ProfileManager.convertsUserProfilesToAgentProfiles` false, answer `agent_conversion_unavailable`): the core neither says whether a native Profile is in the account nor takes one out of it, and it refuses the mark on such a Profile, so the app would hide a Profile that still syncs. New agent Profiles from Settings are created on the device and marked before they are published |
 | The legacy export | The device domain carries `PhiAgentOnlyProfileIds` (an array of strings) and `PhiAgentFallbackProfileId` (a string) as the device holds them, each only when the device's persistent domain has it (`DataCoreLegacyExport.deviceDefaultsKeys`). Since the merge of `d19373f7` this branch writes both, as dev does (an agent-only Profile is created on the device with `ProfileManager.createProfile(agentOnly:)` and marked before it is published). The core's import keeps a legacy Profile device-only when its ID is in the set or is the fallback ID, or its name is the reserved name. The keys come from the device-level seal of the defaults (the M6-4 section above), as every listed device key |
 
 Hostless witnesses: `ProfileTests.testEveryListCarriesTheDeviceOnlyMarkAndDefaultIsNeverMarked`
@@ -3314,6 +3315,61 @@ Verified (logs of the implementer's scratchpad, never launched):
 Not verified: nothing here ran in the app. Duplicate, the folder hint and dev's interface work
 were not seen on a device; the app-hosted tests that dev changed (`SpaceUndoBookmarkTests`,
 `SitePreviewTests`, `ThemeManagerSubscriptionTests`) compile and did not run.
+
+## The merge of the Mac dev line at `ea473d12`
+
+On 2026-12-25 this branch merged the Mac dev line at `ea473d12` (158 commits after the
+previous merge at `f7025995`, 147 of them not merges), to prepare the branch for Canary. The
+rules of this page hold after it, as after the merges before. Both lines pin core `v0.7.0`
+(ABI 1.70), so the pin did not change. The legacy layers stay removed: every dev change to
+`Sources/Sync` and to the legacy store's writers is left out, and what an integration build's
+user needs of it is carried to the core path below.
+
+| Dev change | On this branch |
+| --- | --- |
+| The browser window controller split by window type (`49daae55`): `SpaceSessionController` is `SpaceSessionWindowController`, `SpaceSessionControllersManager` is `BrowserWindowControllersManager`, `ShellWindowController` is `ShellWindowCoordinator`, part of the actions moved into `BrowserWindowController.swift`, the sidebar is `sidebarPage`, `LibrarySpacesView` became `LibrarySpacesViewController` | Taken as dev has it. The branch's own code and tests that named the old types were renamed; the facade calls that this branch had in the moved actions stay facade calls (the bookmark editor's folder source, `addFolder`, `moveBookmark`, and the last-seen time of an opened bookmark, which is the facade's `markSeen`) |
+| A custom icon for a tab or a split, and the icon kept when a tab is pinned (`3ecf19f3`, `d9d43aef`, `7572e282`) | Ported. A tab's or a split's icon is Chromium's, as on dev. A Pin's icon is device-local data of the Pin row in the core (`PinWrite.setIcon`, ABI 1.37), and the core's creation and conversion commands write no icon, so the app sets it after the creation was taken: `BrowserState.carryPinIcons` waits for the creation ticket and then submits `.setIcon` for each new Pin that had an icon (a tab pinned, a bookmark pinned, a split pinned, a split made from a Pin, Pins moved to another window's Space). The undo of an icon change sets a Pin's icon the same way (`TabIconUndoCommand`). A Pin's icon does not sync, as before |
+| The omnibox shows custom titles and icons (`af07637b`) | Ported to the core's entities: a bookmark carries its icon, a solo Pin its device-local icon, a pinned split none, filtered as dev filters it (`OmniboxNativeSnapshotReader.customIcon`) |
+| A deleted Space's windows record nothing when they close (`4e63a26b`) | Ported. The user's deletion already passes `recordsNothing`; the two hides that the core asks for (`SpaceManager.takeWindowsOff`, a deletion's `hideSpace` and the replace of the device's data) pass it too. Dev's retention purge of a remotely deleted Space does not exist here: the core deletes for good |
+| Convert a Profile between the user and the agents (`3f2d4e71`), and a synced Profile that becomes an agent Profile by leaving the account (`368a3027`, PHI-2627) | Partly. Creating an agent Profile from Settings is taken: the Profile is made on the device and marked before it is published, so the store keeps it device-only ("Device-only Profiles"); a user's Profile from Settings is still made through the core (`addProfile`). An agent Profile back to a user Profile is taken: the mark is cleared and the store makes the Profile ordinary, so it enters the account by the core's rules. **A user's Profile to an agent Profile is off** (`ProfileManager.convertsUserProfilesToAgentProfiles` false; the extension message answers `agent_conversion_unavailable`, Settings shows no button for a user's Profile). Gap: dev takes a synced Profile out of the account first; the core (ABI 1.70) has no read of whether a native Profile is in the account and no call that takes an account Profile out of it while the device keeps it, and it refuses the device-only mark on such a Profile without telling the host, so the app would hide a Profile that still syncs. Not even an unmapped Profile is converted: a syncing store registers it soon after it is taken in, and the app cannot tell when that happened. What the core would need: the mapping state of a native Profile in the read model, and a command that leaves the account with one Profile (a tombstone that the other devices apply) and marks it device-only in one step |
+| Start over without the old data on stable builds (`7065e3b4`) | Not in the merge commit; ported in the follow-up commit ("Starting sync over") |
+| Favicon fast paths for Pins (`479147c8`) and bookmarks (`0537bd5d`) | Not taken as code: both are legacy store notifications. The Pin facade's `pinUpdates(at:)` already delivers only to the places whose list changed, and the bookmark tree delivery already applies a row's favicon in place when the tree's shape is the same; dev's in-place favicon apply (`Bookmark.applyStoredFaviconData`) is taken there. A favicon-only delivery of the core's adapters would be new adapter work; it is a possible performance follow-up, not a data question |
+| Library screenshots kept per account (`c922adca`) | Taken: the screenshots live in the account's directory (`Media`), outside the core's store. Dev moves the guest's screenshots to the account in the legacy guest import, which this branch does not call, so a guest's screenshots stay with the guest's data, as the rest of it does ("The guest's store") |
+| The AppleScript snapshots of Pins with extra panes and of bookmarks with their folder path | Ported to the facades: Pins grouped by their split links (`PhiScriptingPinnedSplitGrouping` over `PinRecord`), bookmarks with their extra panes and their folder path read from the facade's tree |
+| The import check's reporting (`347b14c7`, `fb231cb7`) and its other files | Taken byte for byte and not compiled, as before ("The merge of the Mac dev line at `f7025995`") |
+| Dev's Space deletion confirmation in the Phi alert style | Taken; it reads the displayed Pin scope from the Pin facade. The Profile deletion keeps the core's flow (preview, refusal, retry); dev's legacy warning that the account's Spaces were not read yet is not taken |
+| The Profiles settings, Phi Memory per Profile, Adaptive Tint, the History retention, the Library and its media, text size, the fullscreen hints, tab and split names, and the other interface work and strings | Taken as dev has it; none of it writes a moved family. Phi Memory's per-Profile switch is the memory service's setting, not a synced setting |
+| The updater's refresh of a staged update (`StagedUpdateRefresh`, `UpdateFeedProbe`) | Taken; the updater stays off on this branch (`updatesDisabledOnIntegrationBranch`), so none of it runs |
+| `project.pbxproj`, `Localizable.xcstrings`, `docs/analytics.md`, `docs/space-undo.md` | Merged by object, by key and by row. The project: dev's new files are in the target, the legacy sync files stay out, and dev's re-sorting of the `DataCore` groups is resolved to the branch's groups once; every object is defined once, checked against both parents. The strings: both sides' keys, without the six of dev's synced-Profile conversion that this branch does not show |
+
+Unchanged integration-only guards: the updater stays off, the pre-release notice before a join
+stays, `DataCoreDataGuards` is unchanged, and the import check is not compiled.
+
+Dev changes that touch this branch's assumptions, recorded for the release work: the bridge
+header (`PhiChromiumBridgeHeader.h`) gained about 25 selectors (tab and split names and icons,
+Adaptive Tint, history retention, memory collection per Profile, fullscreen hints, extension
+popup anchors, window groups), so a build needs a Phi Framework that has them; the legacy store
+format is unchanged (schema V15); one new Keychain item, `com.phibrowser.bitwarden.session`
+(Bitwarden); new device-local settings keys (for example `interfaceTitleFontSize`,
+`library.media.sources`, `library.slide`, `sidebarBottomBarOrder`,
+`adaptiveDarkModePromptHandled`, `metrics.adaptiveTint.enabled`), none of them a synced
+setting; new analytics events (`adaptive_tint_*`, `edited_screenshot_saved`, `folio_*`,
+`library_section_*`, `profile_memory_collection_toggled`); no change to `Configs` or to the
+release scripts, only three test harness scripts and `scripts/generate-phi-icons.py`.
+
+Verified (logs of the implementer's scratchpad, never launched):
+
+| Check | Before (`390cb8e9`) | After |
+| --- | --- | --- |
+| Hostless suite (`build-scripts/test-data-core-adapter.sh`, against the installed release `v0.7.0`) | | 370 tests, 0 failures (dev changed nothing it covers; the omnibox icon is witnessed by nothing hostless) |
+| Pin check against the installed release | `v0.7.0`, ABI 1.70 | Unchanged |
+| Call-site gate | | 729 files, 98 allowlisted hits, 0 violations; no new allowlist entry |
+| `PhiBrowser-canary`, Debug-Canary (unsigned, against the Phi Framework of the installed Canary) | | Succeeded |
+| `build-for-testing` of `PhiBrowser-canary`, Debug-Canary | Succeeded | Succeeded after four of dev's app-hosted test files were moved to the core-backed fixture (`LibrarySpacesViewControllerTests`, `SpaceUndoTabIconTests`, and dev's new cases in `SpaceDeletionTests` and `SpaceSwipeTransitionTests`); compiled, not run |
+| Test functions of the app's test target | 4609 | 4928 |
+
+Not verified: nothing here ran in the app, and the app-hosted tests did not run (on this
+machine they would share the installed Canary's data). The open-source build was not built.
 
 ## The open-source build
 

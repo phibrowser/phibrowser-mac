@@ -32,7 +32,7 @@ final class SpaceChipView: NSView, TitlebarAwareHitTestable {
 
     private let slot: SpaceWindowSlot
     private let manager: SpaceManager
-    private let resolveOwnerController: () -> SpaceSessionController?
+    private let resolveOwnerController: () -> BrowserWindowController?
     private let iconLayer = CALayer()
     private let tooltipController = SpaceHoverTooltipController()
 
@@ -47,7 +47,7 @@ final class SpaceChipView: NSView, TitlebarAwareHitTestable {
     private var themeSubscription: AnyObject?
 
     init(manager: SpaceManager = .shared, slot: SpaceWindowSlot,
-         resolveOwnerController: @escaping () -> SpaceSessionController?) {
+         resolveOwnerController: @escaping () -> BrowserWindowController?) {
         self.manager = manager
         self.slot = slot
         self.resolveOwnerController = resolveOwnerController

@@ -26,11 +26,11 @@ final class ThemePaletteTests: XCTestCase {
             ]
             for theme in variants {
                 XCTAssertEqual(theme.colorPair(for: .windowBackground),
-                               ColorPair(light: NSColor(hex: 0xFFFFFF), dark: NSColor(hex: 0x212121)))
+                               DefaultColors.windowBackground)
                 XCTAssertEqual(ThemedColor.windowBackground.resolve(theme: theme, appearance: .light),
-                               NSColor(hex: 0xFFFFFF))
+                               DefaultColors.windowBackground.light)
                 XCTAssertEqual(ThemedColor.windowBackground.resolve(theme: theme, appearance: .dark),
-                               NSColor(hex: 0x212121))
+                               DefaultColors.windowBackground.dark)
             }
         }
     }
@@ -507,11 +507,15 @@ final class ThemePaletteTests: XCTestCase {
                         brightness: brightness, colorCount: 3
                     )
                     for appearance in [Appearance.light, .dark] {
-                        for (index, handle) in palette.colors(for: appearance).enumerated() {
+                        let handles = palette.colors(for: appearance)
+                        for (index, handle) in handles.enumerated() {
                             let field = try XCTUnwrap(palette.color(
                                 at: palette.handlePosition(at: index), appearance: appearance
                             ).usingColorSpace(.sRGB))
-                            let expected = try XCTUnwrap(handle.usingColorSpace(.sRGB))
+                            // At zero radius all handles share one coordinate. The field
+                            // retains the primary hue when that angle is undefined.
+                            let expectedHandle = saturation == 0 ? handles[0] : handle
+                            let expected = try XCTUnwrap(expectedHandle.usingColorSpace(.sRGB))
                             XCTAssertEqual(field.redComponent, expected.redComponent, accuracy: 0.000001)
                             XCTAssertEqual(field.greenComponent, expected.greenComponent, accuracy: 0.000001)
                             XCTAssertEqual(field.blueComponent, expected.blueComponent, accuracy: 0.000001)

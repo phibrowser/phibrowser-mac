@@ -527,7 +527,7 @@ enum SidebarNativeMenu {
               request.anchor.viewportWidth > 0, request.anchor.viewportHeight > 0 else {
             return #"{"error":"invalid_native_menu"}"#
         }
-        guard let controller = SpaceSessionControllersManager.shared.getAllWindows().first(where: {
+        guard let controller = BrowserWindowControllersManager.shared.getAllWindows().first(where: {
             $0.browserState.windowId == request.windowId
         }), controller.isPresentedOrLegacy,
               let chat = controller.browserState.aiChatTabs.values.first(where: { tab in

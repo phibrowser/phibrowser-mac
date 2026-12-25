@@ -264,11 +264,11 @@ class SideBarOutlineView: DiffableOutlineView {
     weak var phiOutlineDelegate: SideBarOutlineViewDelegate?
     var mouseDownAction: ((Int, NSEvent) -> Bool)?
     private(set) var handledMouseDownAction = false
-    private var lastMouseDownModifierFlags: NSEvent.ModifierFlags?
+    private var lastMouseDownEvent: NSEvent?
 
-    func consumeMouseDownModifierFlags() -> NSEvent.ModifierFlags? {
-        defer { lastMouseDownModifierFlags = nil }
-        return lastMouseDownModifierFlags
+    func consumeMouseDownEvent() -> NSEvent? {
+        defer { lastMouseDownEvent = nil }
+        return lastMouseDownEvent
     }
 
     // Focusing a tab can insert/remove bookmark proxy rows before it.
@@ -452,15 +452,15 @@ class SideBarOutlineView: DiffableOutlineView {
             )
             // The row action (`outlineViewClicked`) fires inside super's
             // tracking loop, which also swallows the matching mouseUp —
-            // scope the exposed mouse-down modifiers to exactly that window
-            // so an unconsumed click can't leak stale flags.
-            lastMouseDownModifierFlags = event.modifierFlags
+            // scope the exposed mouse-down event to exactly that window
+            // so an unconsumed click can't leak a stale event.
+            lastMouseDownEvent = event
             let paneHandledClick = (view(atColumn: 0, row: index, makeIfNecessary: false)
                 as? SidebarSplitCellView)?.handledPaneClick(onMouseDown: event) == true
             handledMouseDownAction = paneHandledClick || mouseDownAction?(index, event) == true
             super.mouseDown(with: event)
             handledMouseDownAction = false
-            lastMouseDownModifierFlags = nil
+            lastMouseDownEvent = nil
             AppLogDebug(
                 "[SIDEBAR_TAB_DRAG_THRESHOLD] super mouseDown returned row=\(index)"
             )

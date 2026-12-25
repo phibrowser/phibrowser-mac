@@ -130,15 +130,15 @@ Phi serves native data only for the window's current context
 - the window is presented (not dormant or hidden) and its LocalStore is open and
   accepted by `SpaceManager`;
 - no group overview, split preview or visible Peek; the focused tab is not
-  grouped or waiting to become a split.
+  waiting to become a split.
 
 Bookmarks come from the current profile and Space. Pins come from the current
 pin scope (Space, profile or app). The scope, account, store, profile, Space and
 target tab form a binding. Each binding carries a token that Chromium stores;
 a revoke with an old token cannot close a newer binding.
 
-When the focused tab is in a split, bookmarks and pins are reported as
-`unavailable`; commands are still offered.
+When the focused tab belongs to a tab group or a split, bookmarks and pins
+are reported as `unavailable`. Search and commands remain available.
 
 ### Split pins and bookmarks
 
@@ -379,7 +379,29 @@ NTP sessions get pins, bookmarks and commands from Phi but offer no row
 deletion. Like the legacy NTP, they get no site-search rows or Tab-to-search
 hints; those stay in the Mac Omnibox. Pin and bookmark rows show the same hints as the Mac Omnibox; split
 rows show the joined title and the pane favicons. The NTP keeps its own
-selection state; see `docs/sidecar-omnibox-v2.md` in `phi-ai`.
+selection state. See `docs/sidecar-unified-omnibox.md` in `phi-ai`.
+
+An optional `match.customIcon` carries a picker key for display only. Saved
+rows use their record's key. A pinned split has no group key, so its first
+pane's icon does not replace the tile. A URL suggestion with a switch hint
+uses the same URL normalization, profile and exclusions as the tab matcher.
+Only decorate a unique match when the browser's switch lookup selects the
+same tab. The navigator can also find active or saved tabs. An open-tab row
+identifies its target by title and exact URL and drops the switch hint if
+that target cannot be confirmed. Ordinary URL rows keep their page metadata
+on ambiguity. The original URL and inline completion stay intact.
+
+Mac unified and legacy results pass `customTitle` and `customIcon` separately
+so URL-only surfaces such as Kiosk can keep the original description. In the
+NTP, Chromium applies the title to the display fields of switchable rows.
+
+Sidecar resolves a key with
+`chrome.phinomenonPrivate.sendMessageToApp("sidecar.getCustomIcon", { icon: match.customIcon })`.
+Phi checks the sender and resolves only bundled Phi artwork and supported
+emoji. This message has no access to tabs or saved records. The JSON string
+reply contains a 32 × 32 PNG `dataUrl` or an empty object on a miss. Sidecar
+caches by key and preserves the existing row icon while loading or on error.
+A transport failure can be retried the next time the row appears.
 
 After an accepted pin or bookmark selection that did not open a split, Chromium
 closes the NTP tab when it has no back history and is not bound to a Phi entity,

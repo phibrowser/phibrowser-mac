@@ -393,7 +393,8 @@ class SidebarTabListViewController: NSViewController {
     private var areCleanupButtonsVisible = true
     
     private var browserState: BrowserState
-    private weak var hostVC: NSViewController?
+    /// The sidebar this list shows in; drags measure against its view.
+    weak var hostVC: NSViewController?
     
     init(state: BrowserState, hostVC: NSViewController? = nil) {
         self.browserState = state
@@ -472,7 +473,7 @@ class SidebarTabListViewController: NSViewController {
             guard let bookmark = self.bookmarkForRow(row), !bookmark.isFolder,
                   !bookmark.isEditing,
                   !self.shouldStartBookmarkRename(for: bookmark, event: event) else { return false }
-            self.handleOutlineClick(row: row, modifierFlags: event.modifierFlags)
+            self.handleOutlineClick(row: row, modifierFlags: event.modifierFlags, mouseDownEvent: event)
             return true
         }
         
@@ -621,6 +622,10 @@ class SidebarTabListViewController: NSViewController {
                 self.lastFarringdonAIEnabled = enabled
                 self.updateSeparatorButtonVisibility()
             }
+            .store(in: &cancellables)
+
+        NotificationCenter.default.publisher(for: InterfaceTextSize.didChangeNotification)
+            .sink { [weak self] _ in self?.noteAllRowHeightsChanged() }
             .store(in: &cancellables)
 
         browserState.$normalTabs
@@ -878,6 +883,16 @@ class SidebarTabListViewController: NSViewController {
         return false
     }
 
+    private func noteAllRowHeightsChanged() {
+        guard outlineView.numberOfRows > 0 else { return }
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0
+            context.allowsImplicitAnimation = false
+            outlineView.noteHeightOfRows(withIndexesChanged: IndexSet(integersIn: 0..<outlineView.numberOfRows))
+        }
+        updateFloatingNewTabVisibility()
+    }
+
     private func reconcileTabGroupRowHeightsWithoutAnimation() {
         var groupRows = IndexSet()
         for row in 0..<outlineView.numberOfRows {
@@ -1008,13 +1023,20 @@ class SidebarTabListViewController: NSViewController {
 
     @objc private func outlineViewClicked(_ sender: NSOutlineView) {
         guard !outlineView.handledMouseDownAction else { return }
-        let modifierFlags = (sender as? SideBarOutlineView)?.consumeMouseDownModifierFlags()
+        let mouseDownEvent = (sender as? SideBarOutlineView)?.consumeMouseDownEvent()
+        let modifierFlags = mouseDownEvent?.modifierFlags
             ?? NSApp.currentEvent?.modifierFlags
             ?? []
-        handleOutlineClick(row: sender.clickedRow, modifierFlags: modifierFlags)
+        handleOutlineClick(row: sender.clickedRow, modifierFlags: modifierFlags, mouseDownEvent: mouseDownEvent)
     }
 
-    private func handleOutlineClick(row clickedRow: Int, modifierFlags: NSEvent.ModifierFlags) {
+    /// Takes the mouse-down explicitly: `NSApp.currentEvent` can be a pressure or
+    /// gesture event instead, and reading `clickCount` from one throws.
+    private func handleOutlineClick(
+        row clickedRow: Int,
+        modifierFlags: NSEvent.ModifierFlags,
+        mouseDownEvent: NSEvent?
+    ) {
         guard clickedRow != -1 else {
             handleSidebarBlankAreaClick()
             return
@@ -1041,7 +1063,7 @@ class SidebarTabListViewController: NSViewController {
         if !isCommandClick,
            !isShiftClick,
            let bookmark = bookmarkForRow(clickedRow), !bookmark.isFolder {
-            if shouldStartBookmarkRename(for: bookmark, event: NSApp.currentEvent) {
+            if shouldStartBookmarkRename(for: bookmark, event: mouseDownEvent) {
                 requestBookmarkRename(bookmark)
                 return
             }
@@ -1049,7 +1071,7 @@ class SidebarTabListViewController: NSViewController {
                 cancelPendingBookmarkRenameClick()
                 return
             }
-            rememberBookmarkRenameClick(for: bookmark, event: NSApp.currentEvent)
+            rememberBookmarkRenameClick(for: bookmark, event: mouseDownEvent)
         } else {
             cancelPendingBookmarkRenameClick()
         }
@@ -1068,6 +1090,7 @@ class SidebarTabListViewController: NSViewController {
     private func handleSidebarBlankAreaClick() {
         cancelPendingBookmarkRenameClick()
         endBookmarkEditing(except: nil)
+        browserState.endTabTitleEditing()
         multiSelectionRangeAnchor = nil
         browserState.clearMultiSelection()
     }
@@ -1342,6 +1365,8 @@ class SidebarTabListViewController: NSViewController {
     private func itemClicked(_ item: SidebarItem) {
         cancelPendingBookmarkEditRequest()
         endBookmarkEditing(except: bookmark(from: item))
+        browserState.endTabTitleEditing(except: item as? Tab,
+                                        keptSplitId: (item as? SplitSidebarItem)?.groupId)
         if item.isSelectable {
             userSelectedItem(item)
         } else {
@@ -1408,6 +1433,7 @@ class SidebarTabListViewController: NSViewController {
 
     private func requestBookmarkRename(_ bookmark: Bookmark) {
         cancelPendingBookmarkRenameClick()
+        browserState.endTabTitleEditing()
         browserState.bookmarkManager.triggerRename(for: bookmark)
     }
 
@@ -3765,7 +3791,7 @@ extension SidebarTabListViewController: NSOutlineViewDataSource {
         else { return }
 
         let pt = CGPoint(x: screenPoint.x, y: screenPoint.y)
-        let overPhiTabChrome = SpaceSessionControllersManager.shared.getAllWindows()
+        let overPhiTabChrome = BrowserWindowControllersManager.shared.getAllWindows()
             .contains { $0.containsTabDragBoundary(at: pt) }
         guard !overPhiTabChrome else { return }
 
@@ -3973,7 +3999,7 @@ extension SidebarTabListViewController: NSOutlineViewDataSource {
     
     private func sourceBrowserState(for pasteboard: NSPasteboard) -> BrowserState? {
         guard let sourceId = dragSourceWindowId(from: pasteboard) else { return nil }
-        return SpaceSessionControllersManager.shared.getBrowserState(for: sourceId)
+        return BrowserWindowControllersManager.shared.getBrowserState(for: sourceId)
     }
     
     private func isCrossWindowDrag(_ pasteboard: NSPasteboard) -> Bool {
@@ -4022,7 +4048,7 @@ extension SidebarTabListViewController: NSOutlineViewDataSource {
     }
 
     private func tabIsInSplitInAnyWindow(_ tab: Tab) -> Bool {
-        SpaceSessionControllersManager.shared.getAllWindows().contains {
+        BrowserWindowControllersManager.shared.getAllWindows().contains {
             $0.browserState.splitGroup(forTabId: tab.guid) != nil
         }
     }
@@ -4239,18 +4265,19 @@ extension SidebarTabListViewController: NSOutlineViewDelegate {
     func outlineView(_ outlineView: NSOutlineView, heightOfRowByItem item: Any) -> CGFloat {
         guard let sidebarItem = item as? SidebarItem else { return 32.0 }
         
+        let rowHeight = InterfaceTextSize.current.rowHeight(InterfaceTextSize.Base.Height.sidebarRow)
         switch sidebarItem.itemType {
         case .separator:
             return 28.0
         case .tabGroup:
-            guard let groupItem = sidebarItem as? TabGroupSidebarItem else { return 36.0 }
+            guard let groupItem = sidebarItem as? TabGroupSidebarItem else { return rowHeight }
             if temporarilyCollapsedGroupTokenForDrag == groupItem.group.token {
                 return TabGroupCellView.collapsedRowHeight
             }
             return TabGroupCellView.desiredHeight(
                 for: groupItem, browserState: browserState)
         default:
-            return 36.0
+            return rowHeight
         }
     }
     
@@ -4451,7 +4478,7 @@ extension SidebarTabListViewController: SidebarTabListItemOwner {
     }
     
     func newTabClicked(_ item: any SidebarItem) {
-        browserState.windowController?.newBrowserTab(nil)
+        browserState.sessionWindowController?.newBrowserTab(nil)
     }
 
     private func triggerFarringdonCleanup() {
@@ -5094,7 +5121,7 @@ extension SidebarTabListViewController {
         floatingView.scrollView = scrollView
         floatingView.cellView.configure(with: item)
         floatingView.cellView.clickAction = { [weak self] in
-            self?.browserState.windowController?.newBrowserTab(nil)
+            self?.browserState.sessionWindowController?.newBrowserTab(nil)
         }
         floatingView.hoverStateChanged = { [weak self] hovering in
             self?.setVisibleTabHoverSuppressed(hovering)
@@ -5594,6 +5621,15 @@ extension SidebarTabListViewController: NSMenuDelegate {
         if item is Tab, TabMultiSelectionMenu.populateIfNeeded(menu, browserState: browserState) {
             return
         }
+        if let tab = (item as? Tab) ?? (item as? SplitSidebarItem)?.firstPane {
+            let cell = outlineView.view(atColumn: 0, row: clickedRow, makeIfNecessary: false)
+            if let groupCell = cell as? TabGroupCellView, let location = outlineView.rightClickedLocation {
+                tab.contextMenuAnchorView = groupCell.memberIconAnchorView(
+                    at: groupCell.convert(location, from: outlineView))
+            } else {
+                tab.contextMenuAnchorView = (cell as? SidebarIconAnchoring)?.iconAnchorView
+            }
+        }
 
         if let sidebarItem = item as? SidebarItem,
            let bookmark = bookmark(from: sidebarItem) {
@@ -5735,24 +5771,27 @@ extension SidebarTabListViewController: TabGroupCellViewDelegate {
 
     /// A tab-row shaped drag image: the pane has no row in the list yet.
     private static func paneTabDragImage(for tab: Tab) -> NSImage {
-        let size = NSSize(width: 220, height: 36)
+        let textSize = InterfaceTextSize.current
+        let size = NSSize(width: 220, height: textSize.rowHeight(InterfaceTextSize.Base.Height.sidebarRow))
+        let font = textSize.font(InterfaceTextSize.Base.Font.title)
         let favicon = (tab.liveFaviconData ?? tab.cachedFaviconData).flatMap { NSImage(data: $0) }
         let title = tab.title
+        let iconSize = textSize.faviconSize(InterfaceTextSize.Base.Icon.favicon)
+        let titleX = 10 + iconSize + 8
         return NSImage(size: size, flipped: false) { rect in
             NSColor.windowBackgroundColor.setFill()
             NSBezierPath(roundedRect: rect, xRadius: 8, yRadius: 8).fill()
-            let iconSize: CGFloat = 16
             favicon?.draw(in: NSRect(x: 10, y: (rect.height - iconSize) / 2, width: iconSize, height: iconSize))
             let style = NSMutableParagraphStyle()
             style.lineBreakMode = .byTruncatingTail
             let attributes: [NSAttributedString.Key: Any] = [
-                .font: NSFont.systemFont(ofSize: 13),
+                .font: font,
                 .foregroundColor: NSColor.labelColor,
                 .paragraphStyle: style,
             ]
-            let textHeight = ceil(NSFont.systemFont(ofSize: 13).boundingRectForFont.height)
-            (title as NSString).draw(in: NSRect(x: 34, y: (rect.height - textHeight) / 2,
-                                                width: rect.width - 44, height: textHeight),
+            let textHeight = ceil(font.boundingRectForFont.height)
+            (title as NSString).draw(in: NSRect(x: titleX, y: (rect.height - textHeight) / 2,
+                                                width: rect.width - titleX - 10, height: textHeight),
                                      withAttributes: attributes)
             return true
         }
@@ -6162,9 +6201,11 @@ extension SidebarTabListViewController: SideBarOutlineViewDelegate {
             return
         }
         cancelTabPreview(at: row, in: outlineView)
-        if clickCount == 2, let tab = item as? Tab,
-           tab.closeOnDoubleClick(modifierFlags: modifierFlags) {
-            return
+        if clickCount == 2, let tab = item as? Tab {
+            if tab.closeOnDoubleClick(modifierFlags: modifierFlags)
+                || browserState.beginTitleEditingOnDoubleClick(tab, modifierFlags: modifierFlags) {
+                return
+            }
         }
         if let tab = item as? Tab, modifierFlags.isPureOptionClick {
             let didPerformSplit = MainActor.assumeIsolated {
@@ -6265,6 +6306,10 @@ extension SidebarTabListViewController: SideBarOutlineViewDelegate {
         cancelTabPreview(at: row, in: outlineView)
         guard let item = outlineView.item(atRow: row) as? SidebarItem else { return }
         if let split = item as? SplitSidebarItem {
+            if browserState.splitGroup(forId: split.groupId)?.showsAsOneTab == true {
+                browserState.closeSplit(split.groupId)
+                return
+            }
             // Merged split row renders its panes side-by-side — route the
             // close to the pane whose segment the click landed in. Use the
             // cell frame (not the row rect) so the indent area on the left

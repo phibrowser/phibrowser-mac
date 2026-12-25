@@ -110,7 +110,8 @@ struct ProfileButton: NSViewRepresentable {
                 requestedDownloads = false
                 DispatchQueue.main.async { [weak self] in
                     guard let self, let window = self.window,
-                          let owner = SpaceSessionControllersManager.shared.findControllerWith(window: window) else { return }
+                          let owner = BrowserWindowControllersManager.shared.findControllerWith(window: window)
+                              as? SpaceSessionWindowController else { return }
                     owner.showLibrary(from: self, section: .downloads)
                 }
             }

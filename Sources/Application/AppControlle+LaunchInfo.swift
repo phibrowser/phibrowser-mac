@@ -464,6 +464,7 @@ extension AppController {
             "peek_view_enabled": PhiPreferences.GeneralSettings.peekViewEnabled.loadValue(),
             "always_show_full_url": PhiPreferences.GeneralSettings.alwaysShowURLPath.loadValue(),
             "show_tab_previews": PhiPreferences.GeneralSettings.showTabPreviews.loadValue(),
+            "double_click_to_rename_tabs_enabled": PhiPreferences.GeneralSettings.doubleClickToRenameTabs.loadValue(),
             "show_open_tab_indicators": PhiPreferences.GeneralSettings.showOpenTabIndicators.loadValue(),
             "dim_unloaded_tab_icons": PhiPreferences.GeneralSettings.showUnloadedTabIndicators.loadValue(),
             "restore_last_session_enabled": SessionRestorePreference.isEnabled,
@@ -489,6 +490,10 @@ extension AppController {
         // yet; read the coordinator's mirror. Unknown until its first check.
         if let tabAutoArchive = UserDefaults.standard.object(forKey: TabArchiveCoordinator.autoArchiveEnabledMirrorKey) as? Bool {
             properties["tab_auto_archive_enabled"] = tabAutoArchive
+        }
+        // Chromium owns this switch; read the mirror. Unknown until the first launch that writes it.
+        if let adaptiveTint = UserDefaults.standard.object(forKey: AdaptiveDarkModePreference.enabledMirrorKey) as? Bool {
+            properties["adaptive_tint_enabled"] = adaptiveTint
         }
         // Chromium owns these switches and is not up yet; read the Mac-side mirror.
         properties.merge(ContentBlockingAnalytics.snapshotProperties()) { current, _ in current }

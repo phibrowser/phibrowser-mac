@@ -168,7 +168,7 @@ final class PictureInPictureActivationHandOff {
 
     @discardableResult
     private func handOffKey(after event: String) -> Bool {
-        guard let target = SpaceSessionControllersManager.shared.activeWindowController?.window,
+        guard let target = BrowserWindowControllersManager.shared.activeWindowController?.window,
               target.isVisible || target.isMiniaturized, target.canBecomeKey,
               isPictureInPicture(PictureInPictureOnlyDesktop.attachedTo(target)) != true else {
             AppLogInfo("[PiPActivation] picture-in-picture took key on \(event); no browser window to hand it to")

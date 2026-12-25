@@ -20,6 +20,12 @@ spelling are honored; updating the pair removes both spellings and stores at
 most one override. Bare ASCII/punycode hosts are lowercased and a trailing dot
 is removed. URLs, wildcard prefixes, ports and paths are rejected.
 
+The reserved entry `"*"` in a profile's array turns collection off for the
+whole profile (`profileCollectionEnabled` / `setProfileCollectionEnabled`). It
+is never a valid host, and per-site writes keep it. Lexington reads it through
+`getProfileInfo().memoryCollectionEnabled`; without an account or a readable
+file the profile reads as off.
+
 A shared concurrent dispatch queue is the in-process read/write lock across
 all store instances. Reads use `sync`; complete read-modify-write operations
 use `sync(flags: .barrier)` and atomic file replacement. No network operation
@@ -99,7 +105,10 @@ collection and removal actions when Phi AI is enabled in a regular window on an
 HTTP(S) page with a supported host. Actions capture the page host and window's
 Chromium profile ID when the menu opens. The collection checkmark reads the
 account's settings store; unavailable settings disable the toggle instead of
-defaulting to enabled. Removal calls the native service without changing the
+defaulting to enabled. Below a separator, a checkbox disables collection for
+the whole profile; while it is checked, the site checkbox keeps its own state but is
+disabled. Settings > Phi & AI > Browser memory > Manage profile memory
+collection opens a sheet with the same switch for every profile. Removal calls the native service without changing the
 collection setting. Failed mutations show an alert. Both address bars reuse the
 same native menu and `SiteMemoryMenuActions` for eligibility, labels, settings
 state, captured account/profile/host, and mutation/error handling. The extension

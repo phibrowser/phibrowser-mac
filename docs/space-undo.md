@@ -24,9 +24,9 @@ for example "Undo Close Tab (Work)".
 | Reorder bookmarks or move them to another folder (sidebar, bookmark bar, Bookmark Manager, Add to Folder) | Moves them back to their old places | Moves them again |
 | Move between sections: tabs (one, several, or a tab group) into pins or bookmarks, a pin into bookmarks, a bookmark into pins, an open bookmark into the tab list | Puts the records and the live tabs back where they were; one gesture is one entry | Moves them again |
 | Pin or unpin a live split (drag, menu); drag a split into bookmarks, or its open split bookmark back into the tab list | Puts the split back as one unit, with the bookmark it was bound to | Moves it again |
-| Move tabs to another Space (tab menu, multi-select menu) | Moves them back to their Space; the window follows | Moves them again |
+| Move tabs, a split or a tab group to another Space (tab menu, split menu, multi-select menu, group menu) | Moves them back to their Space; the window follows. Across profiles the pages reopen by URL each way | Moves them again |
 | Move bookmarks to another Space (sidebar, multi-select, Bookmark Manager) | Puts each one back in its folder and place; the window follows when the move switched it | Moves them again |
-| Delete a Space | Creates a new Space with its name, icon, color, place, theme, URL rules, pinned tabs (Space pinned-tab scope) and bookmarks. Its open tabs are not restored. The entry belongs to the Space the front window shows after the deletion | Deletes the new Space |
+| Delete a Space | Recreates the Space and switches the window to it. Restores its name, icon, color, place, theme, URL rules, pinned tabs (Space pinned-tab scope) and bookmarks. Open tabs stay closed | Asks for confirmation before deleting the recreated Space. Cancel keeps the current Space and the Redo entry. After deletion commits, the next Undo belongs to the Space the window now shows |
 
 Not recorded:
 
@@ -37,8 +37,8 @@ Not recorded:
 - Group menu changes that carry a split, and a whole tab group dragged to
   another window.
 - Collapsing or expanding a tab group.
-- Moves to a Space of another profile, moves of split tabs, and tabs opened in
-  another Space by URL rules.
+- Bookmark moves to a Space of another profile, and tabs opened in another
+  Space by URL rules.
 - Standalone Incognito and Kiosk windows, and agent Spaces. In an Incognito
   Space only tab closes are recorded.
 - Library edits. Library is not a browser window.
@@ -77,7 +77,8 @@ step alone. `BrowserState.recordsSpaceUndo` decides which windows record.
 
 Undo and redo recreate tabs and bookmarks under new ids. `SpaceUndoCenter.ids`
 maps old ids to new ones (`alias` / `resolve`), so older entries still find
-their targets.
+their targets. Every new entry drops the mappings that are older than the
+oldest entry left in any window: no entry can name those ids any more.
 
 ### Windows
 
@@ -98,14 +99,49 @@ Undo passes it back to `restoreTabs` as `entryId`. Chromium then restores that
 entry's navigation history and removes it from Recently Closed. When the entry
 is gone, the page reopens from its URL.
 
+### Pages reopened outside Undo
+
+Reopen Closed Tab (⇧⌘T) and History bring a closed page back under a new tab
+id. Chromium keeps the ids the page had before on the reopened tab, for the
+current run only, and `reopenedTabs(closedTabIds:)` reads them across the
+profile's windows. A tab still counts after it navigates or moves to another
+window or Space of the profile.
+
+- Closes at the top of the stack whose pages are all open again are dropped, and
+  Undo runs the entry before them. They do not go to the redo stack, and the
+  window does not switch to their Space. Older entries follow `ids` to the
+  reopened tabs.
+- When no other entry is left, the Edit menu shows its plain Undo, as with an
+  empty history. The focused view decides whether it is enabled and gets the
+  click or the key; on a web page it stays enabled. The closes stay in the
+  stack: if a reopened tab later closes without being recorded, its close can be
+  undone again.
+- When only some pages are open again, Undo restores the others, next to them
+  and in their tab group. The entry counts as undone even if none of the others
+  can be restored. Redo then has nothing to close: it reports that and drops the
+  entry, and the reopened pages stay open.
+- The Edit menu's title looks past the same entries, without dropping them.
+- Before a recorded close, one query ties the pages of earlier closes, in every
+  window, to the tabs about to close. A split or group closed whole reopens
+  from its URLs, and Chromium cannot tell whose pages those are.
+
+A framework without the query restores every page, as before.
+
 ### Key routing
 
 ⌘Z and ⇧⌘Z reach the page first, so a web app that handles them keeps them.
 A key the page leaves alone comes back to the Edit menu items, which route it
 to `SpaceUndoCenter.performInKeyWindow`. A focused text editor keeps its own
-undo. When the Space has nothing to undo, the key falls through to the
+undo, even when it has nothing to undo. The omnibox, also used by the native
+new tab page, is the exception: once its typing is undone, the key goes to the
+window's history. When the Space has nothing to undo, the key falls through to the
 responder chain's `undo:` / `redo:`. Library edits run inside
 `SpaceUndoCenter.withoutRecording`.
+
+The new tab page's search box is an editor that consumes ⌘Z even with nothing
+to undo, so the key never comes back. Sidecar then sends `sidecar.performUndo`
+with `{ "redo": Bool }`, and Phi runs the window's history if the new tab page
+still has the keyboard. Other inputs on that page keep their own undo.
 
 ## On the data core's integration branch
 
@@ -116,12 +152,35 @@ bookmark and Pin facades and Spaces and their themes through the core
 history maps the old ID to it. Undo of a deleted Space waits until the core holds
 the new Space before it restores the theme, the Pins and the bookmarks. A palette of
 three analogous colours comes back as a palette of two, as the core has no such
-palette.
+palette. The undo of a pinned tab's custom icon sets the Pin's icon through the Pin
+facade, where the core keeps it on this device only (`docs/phi-data-core.md`, "The
+merge of the Mac dev line at `ea473d12`").
 
 ## Known gaps
 
+- ⌘Z in any other web text input does nothing when the input has nothing to
+  undo: Phi cannot tell whether the page has text to undo. This includes
+  Chromium's own new tab page, shown while Phi AI is off.
+- Clicking Edit > Undo while the new tab page's search box has the keyboard only
+  undoes its text; only the shortcut reaches the window's history.
 - A Peek is not reopened with its opener.
-- Reopen Closed Tab (⇧⌘T) followed by ⌘Z can bring the same page back twice.
+- ⌘Z after ⇧⌘T still brings a page back twice when the page moved to another
+  profile, or when its tab group was reopened with other pages or another order.
+- Undoing the close of a whole split or tab group leaves it in Recently Closed,
+  so ⇧⌘T can open it a second time.
+- When one page of a closed split was reopened, Undo restores the others as
+  separate tabs.
+- Closing only tabs Chromium can't open again, such as a popup whose page never
+  loaded and whose opener touched it, leaves an entry ⌘Z tries every time
+  without effect. Older entries can't be reached past it.
+- When a closed page is open again and the rest can't be restored because the
+  window is gone or its tab strip is changing, the entry still counts as undone
+  and Undo gives up on the rest. ⇧⌘T can bring back only those that still have
+  a Recently Closed entry.
+- A gesture that closes tabs in two steps can take one ⌘Z that changes nothing:
+  reopen the pages of one step, undo, redo, then reopen the pages of the other.
+  No page opens twice, and the next ⌘Z runs the entry before it. No gesture in
+  the app closes tabs this way today.
 - Undo removes the Recently Closed entry from memory only. If Chromium already
   saved it to disk, it can show up in Recently Closed again after a relaunch.
 - A tab moved back into the tab list does not rejoin the tab group it left.

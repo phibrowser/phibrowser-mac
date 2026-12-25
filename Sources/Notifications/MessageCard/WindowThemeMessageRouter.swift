@@ -83,7 +83,7 @@ final class WindowThemeMessageRouter {
             return
         }
 
-        guard let browserState = SpaceSessionControllersManager.shared.getBrowserState(for: request.windowId) else {
+        guard let browserState = BrowserWindowControllersManager.shared.getBrowserState(for: request.windowId) else {
             messenger.sendError("Window not found", requestId: context.requestId)
             return
         }
@@ -124,7 +124,7 @@ final class WindowThemeMessageRouter {
 
     private func rebroadcastAllObservedWindows() {
         for windowId in subscriptions.keys {
-            guard let browserState = SpaceSessionControllersManager.shared.getBrowserState(for: windowId) else { continue }
+            guard let browserState = BrowserWindowControllersManager.shared.getBrowserState(for: windowId) else { continue }
             broadcastThemeChanged(for: browserState)
         }
     }

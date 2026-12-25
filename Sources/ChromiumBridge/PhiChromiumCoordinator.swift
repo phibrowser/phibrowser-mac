@@ -218,7 +218,7 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
     /// hosted mode the active controller is the Space on screen, which a tab
     /// in a background Space calling this is not.
     func toggleChatSidebar(_ show: NSNumber?, windowId: Int64) {
-        let manager = SpaceSessionControllersManager.shared
+        let manager = BrowserWindowControllersManager.shared
         let owner = windowId >= 0 ? manager.getBrowserState(for: Int(windowId)) : nil
         guard let state = owner ?? manager.activeWindowController?.browserState else {
             return
@@ -231,7 +231,7 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
     }
 
     func showFeedbackDialog() {
-        SpaceSessionControllersManager.shared.activeWindowController?.showFeedbackWindow()
+        BrowserWindowControllersManager.shared.activeWindowController?.showFeedbackWindow()
     }
 
     func downloadEventOccurred(_ eventType: DownloadEventType, guid: String,
@@ -262,7 +262,7 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
                                   profileId: profileId, isOffTheRecord: isOffTheRecord))
         
         // Downloads are profile-scoped, so every open window needs the update.
-        for controller in SpaceSessionControllersManager.shared.getAllWindows() {
+        for controller in BrowserWindowControllersManager.shared.getAllWindows() {
             guard controller.browserState.profileId == profileId,
                   controller.browserState.isIncognito == isOffTheRecord else { continue }
             controller.browserState.downloadsManager.handleDownloadEvent(
@@ -369,7 +369,7 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
                         completion(.unavailable, nil, false)
                         return
                     }
-                    let controllers = SpaceSessionControllersManager.shared
+                    let controllers = BrowserWindowControllersManager.shared
                     let candidates = [controllers.activeWindowController].compactMap { $0 } + controllers.getAllWindows()
                     presentAuthenticationChooser(candidates: candidates, requestURL: url, defaultSpaceId: defaultSpaceId,
                                                  requestID: requestID, finish: finish)
@@ -382,7 +382,7 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
     }
 
     @MainActor
-    func presentAuthenticationChooser(candidates: [SpaceSessionController], requestURL: URL, defaultSpaceId: String,
+    func presentAuthenticationChooser(candidates: [BrowserWindowController], requestURL: URL, defaultSpaceId: String,
                                       requestID: UUID, finish: @escaping (String?) -> Void) {
         let hosts = candidates.filter(\.isPresentedOrLegacy)
         let source = hosts.first { $0.window?.isVisible == true }
@@ -482,7 +482,7 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
         let manager = SpaceManager.shared
         let spaces = manager.spaces
         let standalone = auth != nil && sourceWindowId == Self.windowlessChooserID
-        let controller = SpaceSessionControllersManager.shared.controller(for: Int(sourceWindowId))
+        let controller = BrowserWindowControllersManager.shared.controller(for: Int(sourceWindowId))
         let sourceWindow = controller?.window
         guard standalone || (sourceWindow != nil && (auth != nil || !spaces.isEmpty)) else {
             if let auth {
@@ -494,7 +494,7 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
             // is gone, so open a Kiosk directly and fall back to the default
             // Space if that fails.
             if defaultSpaceId == SpaceManager.kioskRuleTargetId,
-               SpaceSessionControllersManager.shared
+               BrowserWindowControllersManager.shared
                    .controller(for: Int(sourceWindowId)) == nil {
                 if AppController.shared?.openNewKioskWindow(
                     url: urlString, bringToFront: false) != true {
@@ -839,6 +839,10 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
             || ApplicationState.shared.isGuest
     }
 
+    func isMemoryCollectionEnabled(forProfileId profileId: String) -> Bool {
+        MainActor.assumeIsolated { ProfileMemoryCollection.isEnabled(profileID: profileId) }
+    }
+
     /// Returns the current Phi account identity from the same per-account
     /// profile cache used by the Mac account settings page. The ID-token
     /// identity covers the short window before the init prefetch completes.
@@ -1118,7 +1122,7 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
     private func discardWindow(_ window: NSWindow, windowId: Int64, recordsNothing: Bool) {
         window.alphaValue = 0
         window.ignoresMouseEvents = true
-        SpaceSessionControllersManager.shared.registerUnmanagedWindow(window, windowId: Int(windowId))
+        BrowserWindowControllersManager.shared.registerUnmanagedWindow(window, windowId: Int(windowId))
         DispatchQueue.main.async {
             if !SpaceManager.closeDiscardedWindow(windowId: windowId, recordsNothing: recordsNothing,
                                                   bridge: ChromiumLauncher.sharedInstance().bridge) {
@@ -1131,8 +1135,8 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
         AppLogInfo("🌐 [Chromium] mainBrowserWindowCreated called - windowId: \(windowId), restoredFrom: \(restoredFromWindowId), restoredSpace: \(restoredSpaceId ?? "nil"), type: \(browserType.rawValue)")
         // This callback runs synchronously inside Browser::Create; hosted
         // sessions defer their activation push to Chromium while it is set.
-        SpaceSessionControllersManager.shared.isInsideWindowCreatedCallback = true
-        defer { SpaceSessionControllersManager.shared.isInsideWindowCreatedCallback = false }
+        BrowserWindowControllersManager.shared.isInsideWindowCreatedCallback = true
+        defer { BrowserWindowControllersManager.shared.isInsideWindowCreatedCallback = false }
 
         guard browserType == .normal || browserType == .incognito
                 || browserType == .incognitoSpace || browserType == .shadow
@@ -1142,7 +1146,7 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
             // The framework keeps routing tab and extension events for this
             // window (e.g. the Phi Chat web-app window); let EventBus drop them
             // quietly instead of logging a missing window for each one.
-            SpaceSessionControllersManager.shared.registerUnmanagedWindow(window, windowId: Int(windowId))
+            BrowserWindowControllersManager.shared.registerUnmanagedWindow(window, windowId: Int(windowId))
             return
         }
 
@@ -1320,7 +1324,7 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
 
         let kioskPresentation = KioskWindowPresentationRequest(bridgeContext: presentationContext)
         if canUseBrowser,
-           SpaceSessionControllersManager.shared.findControllerWith(window: window) == nil {
+           BrowserWindowControllersManager.shared.findControllerWith(window: window) == nil {
             // Restored sibling-Space windows must be concealed for the whole
             // restore burst — Chromium's post-construction Show()/re-orders
             // (and the startup activation of the last-used profile's browser)
@@ -1345,11 +1349,11 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
             // Hosted-window mode: a slot-bound window is never shown by
             // Chromium. Its session presents into the slot's shell, and the
             // Chromium NSWindow only carries the Browser's lifecycle.
-            let hosted = SpaceSessionControllersManager.isHostedSession(
+            let hosted = BrowserWindowControllersManager.isHostedSession(
                 browserType: browserType, slot: resolvedSlot)
             switchTiming?.mark("native_session.create.begin")
             let mainWindowController = MainActor.assumeIsolated {
-                SpaceSessionControllersManager.shared.createWindowController(
+                BrowserWindowControllersManager.shared.createWindowController(
                     window: hosted
                         ? resolvedSlot!.prepareShellForChromiumWindow(
                             windowId: Int(windowId), frame: window.frame,
@@ -1388,7 +1392,7 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
                 // and jump later. Adopt the persisted split position now,
                 // ahead of any Show().
                 if isRestoredWindow {
-                    mainWindowController.mainSplitViewController
+                    (mainWindowController as? SpaceSessionWindowController)?.mainSplitViewController
                         .adoptAutosavedSplitPositionNow()
                 }
             } else {
@@ -1397,7 +1401,7 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
             AppLogInfo("🌐 [Chromium] ✅ Window controller created with browser access")
         } else {
             AppLogInfo("🌐 [Chromium] Browser access unavailable, adding dangling window")
-            SpaceSessionControllersManager.shared.addDanglingWindow(
+            BrowserWindowControllersManager.shared.addDanglingWindow(
                 window,
                 windowId: Int(windowId),
                 browserType: browserType,
@@ -1450,10 +1454,11 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
     @objc func windowRequestedFullscreen(_ fullscreen: Bool, forWindowId windowId: Int64,
                                         targetDisplayId: Int64) {
         MainActor.assumeIsolated {
-            guard let controller = SpaceSessionControllersManager.shared.controller(for: Int(windowId)) else {
+            guard let controller = BrowserWindowControllersManager.shared.controller(for: Int(windowId))
+                    as? SpaceSessionWindowController else {
                 // No session follows this Browser (still dangling before
                 // login, or already gone): end Chromium's pending transition.
-                SpaceSessionController.completeHostedFullscreenTransition(windowId: Int(windowId))
+                SpaceSessionWindowController.completeHostedFullscreenTransition(windowId: Int(windowId))
                 return
             }
             controller.requestShellFullscreen(fullscreen, targetDisplayId: targetDisplayId)
@@ -1488,7 +1493,7 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
             return
         }
         MainActor.assumeIsolated {
-            guard let windowController = SpaceSessionControllersManager.shared
+            guard let windowController = BrowserWindowControllersManager.shared
                     .getAllWindows()
                     .first(where: { $0.windowId == Int(windowId) }),
                   let tab = windowController.browserState.resolveTab(Int(tabId)) else {
@@ -1516,7 +1521,7 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
             return
         }
         MainActor.assumeIsolated {
-            guard let windowController = SpaceSessionControllersManager.shared
+            guard let windowController = BrowserWindowControllersManager.shared
                     .getAllWindows()
                     .first(where: { $0.windowId == Int(windowId) }),
                   let tab = windowController.browserState.resolveTab(Int(tabId)) else {
@@ -1569,6 +1574,12 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
         if let groupIdHex {
             tab.groupToken = groupIdHex
         }
+        if let customTitle = tabInfo["customTitle"] as? String, !customTitle.isEmpty {
+            tab.applyStoredTitle(customTitle)
+        }
+        if let customIcon = tabInfo["customIcon"] as? String, !customIcon.isEmpty {
+            tab.customIcon = customIcon
+        }
         tab.restoredAIChatPanel = (tabInfo["aiChatPanelRecord"] as? String)
             .flatMap(AIChatPanelRecord.init(encoded:))
         let creationPayload = (tabInfo["creationContext"] as? [AnyHashable: Any]) ?? tabInfo
@@ -1594,8 +1605,8 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
                     tabId: id, windowId: windowId.intValue)
             }
         }
-        if SpaceSessionControllersManager.shared.hasDanglingWindow(for: windowId.intValue) {
-            SpaceSessionControllersManager.shared.addPendingTabToDanglingWindow(tab, windowId: windowId.intValue)
+        if BrowserWindowControllersManager.shared.hasDanglingWindow(for: windowId.intValue) {
+            BrowserWindowControllersManager.shared.addPendingTabToDanglingWindow(tab, windowId: windowId.intValue)
             AppLogInfo("🪟 [Chromium] Tab added to dangling window pending tabs - windowId: \(windowId), tabGuid: \(id)")
         } else {
             EventBus.shared
@@ -1647,12 +1658,12 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
 
         guard !items.isEmpty else { return }
 
-        if SpaceSessionControllersManager.shared.hasDanglingWindow(for: windowId.intValue) {
+        if BrowserWindowControllersManager.shared.hasDanglingWindow(for: windowId.intValue) {
             // Pre-login dangling window: mirror the per-tab path's dangling
             // semantics (tabs buffered; split/active events were never
             // buffered for dangling windows).
             for item in items {
-                SpaceSessionControllersManager.shared
+                BrowserWindowControllersManager.shared
                     .addPendingTabToDanglingWindow(item.tab, windowId: windowId.intValue)
             }
             AppLogInfo("🪟 [Chromium] Restored snapshot buffered to dangling window - windowId: \(windowId), tabs: \(items.count)")
@@ -1682,7 +1693,7 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
     @MainActor
     private func applyRestoredWindowSnapshot(_ payload: BrowserState.RestoredWindowSnapshot,
                                              windowId: Int64) {
-        guard let browserState = SpaceSessionControllersManager.shared
+        guard let browserState = BrowserWindowControllersManager.shared
             .getBrowserState(for: windowId.intValue) else {
             // Same drop semantics as a queued event whose window closed:
             // the payload (tabs + wrappers) is simply released.
@@ -1713,7 +1724,9 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
                 return .created(splitId: splitId,
                                 tabIds: tabIds,
                                 layout: parseBridgeLayout(layout),
-                                fractions: fractions)
+                                fractions: fractions,
+                                title: event["title"] as? String,
+                                icon: event["icon"] as? String)
             case "visualsChanged":
                 guard let layout = event["layout"] as? String,
                       let fractions = Self.bridgeDoubleList(event["fractions"]) else {
@@ -1722,7 +1735,9 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
                 }
                 return .visualsChanged(splitId: splitId,
                                        layout: parseBridgeLayout(layout),
-                                       fractions: fractions)
+                                       fractions: fractions,
+                                       title: event["title"] as? String,
+                                       icon: event["icon"] as? String)
             case "contentsChanged":
                 guard let tabIds = Self.bridgeIntList(event["tabIds"]), tabIds.count >= 2 else {
                     AppLogError("[Split] restored snapshot: malformed contentsChanged event \(event)")
@@ -1804,8 +1819,8 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
         if Thread.isMainThread {
             MainActor.assumeIsolated {
                 // nil window (already torn down) → nothing to detach.
-                let controller = SpaceSessionControllersManager.shared
-                    .controller(for: windowId.intValue)
+                let controller = BrowserWindowControllersManager.shared
+                    .controller(for: windowId.intValue) as? SpaceSessionWindowController
                 // If the closing tab is hosted by the Peek panel, detach its
                 // native view now, while the WebContents is still alive — the
                 // async EventBus close below runs after Chromium destroyed it.
@@ -1826,7 +1841,7 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
                 AgentUserSpaceDriveRegistry.shared.tabWasRemoved(tabId: tabId.intValue)
                 // Chromium writes a closed tab's recently-closed entry once this
                 // returns, before the EventBus close below runs.
-                SpaceSessionControllersManager.shared.getBrowserState(for: windowId.intValue)?
+                BrowserWindowControllersManager.shared.getBrowserState(for: windowId.intValue)?
                     .splitPaneWillBeRemoved(tabId.intValue)
             }
         }
@@ -1904,6 +1919,16 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
         ) { _ in
             Task { @MainActor in PhiChromiumCoordinator.shared.accountDidChange() }
         }
+        // Another account has its own memory switches: Lexington must not keep
+        // the previous account's answer until its next re-read.
+        NotificationCenter.default.addObserver(
+            forName: .mainAccountChanged, object: nil, queue: .main
+        ) { _ in
+            Task { @MainActor in
+                ProfileMemoryCollection.notifyChanged(
+                    profileIDs: ProfileManager.shared.profiles.map(\.profileId))
+            }
+        }
     }
     
     @MainActor
@@ -1912,7 +1937,7 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
         // key window (picture in picture, Task Manager, a tool panel) would
         // only squeeze it, so the alert then stands on its own instead.
         let keyWindow = NSApp.keyWindow
-        let hostWindow = keyWindow?.windowController is SpaceSessionController
+        let hostWindow = keyWindow?.windowController is BrowserWindowController
             ? keyWindow
             : nil
         return PhiAlert.runQuitAlert(relativeTo: hostWindow)
@@ -1938,7 +1963,7 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
             // framework predates it sending one). Routing a full-strip map to
             // the active window is a guess: it silently drops the correction
             // for whichever window actually moved, so make it visible.
-            targetWindowId = SpaceSessionControllersManager.shared.activeWindowController?.windowId
+            targetWindowId = BrowserWindowControllersManager.shared.activeWindowController?.windowId
             AppLogWarn(
                 "[NativeTab] tabIndices arrived without a windowId; " +
                 "falling back to the active window \(targetWindowId.map(String.init) ?? "nil")"
@@ -1958,7 +1983,7 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
 
     /// Called by Chromium when DevTools has attached (docked) to a tab.
     func devToolsDidAttach(toTab tabId: Int64, windowId: Int64, devToolsView: NSView) {
-        guard let windowController = SpaceSessionControllersManager.shared
+        guard let windowController = BrowserWindowControllersManager.shared
             .getAllWindows()
             .first(where: { $0.windowId == Int(windowId) }) else { return }
         windowController.handleDevToolsDidAttach(tabId: Int(tabId), devToolsView: devToolsView)
@@ -1966,7 +1991,7 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
 
     /// Called by Chromium when DevTools has detached from a tab (closed or undocked).
     func devToolsDidDetach(fromTab tabId: Int64, windowId: Int64) {
-        guard let windowController = SpaceSessionControllersManager.shared
+        guard let windowController = BrowserWindowControllersManager.shared
             .getAllWindows()
             .first(where: { $0.windowId == Int(windowId) }) else { return }
         windowController.handleDevToolsDidDetach(tabId: Int(tabId))
@@ -1974,7 +1999,7 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
 
     /// Called by Chromium when the inspected page bounds change.
     func updateInspectedPageBounds(_ bounds: CGRect, forTabId tabId: Int64, windowId: Int64, hideInspectedContents hide: Bool) {
-        guard let windowController = SpaceSessionControllersManager.shared
+        guard let windowController = BrowserWindowControllersManager.shared
             .getAllWindows()
             .first(where: { $0.windowId == Int(windowId) }) else { return }
         windowController.handleUpdateInspectedPageBounds(tabId: Int(tabId), bounds: bounds, hide: hide)
@@ -2022,7 +2047,7 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
     func windowDidEnterPlaceholderMode(_ windowId: Int64,
                                        placeholderView wrapper: any WebContentWrapper) {
         AppLogInfo("🦖 [Coordinator] enterPlaceholderMode windowId=\(windowId)")
-        guard let windowController = SpaceSessionControllersManager.shared
+        guard let windowController = BrowserWindowControllersManager.shared
                 .getAllWindows()
                 .first(where: { $0.windowId == Int(windowId) }) else {
             AppLogWarn("🦖 [Coordinator] no controller for windowId=\(windowId)")
@@ -2048,7 +2073,7 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
 
     func windowDidExitPlaceholderMode(_ windowId: Int64) {
         AppLogInfo("🦖 [Coordinator] exitPlaceholderMode windowId=\(windowId)")
-        guard let windowController = SpaceSessionControllersManager.shared
+        guard let windowController = BrowserWindowControllersManager.shared
                 .getAllWindows()
                 .first(where: { $0.windowId == Int(windowId) }) else {
             AppLogWarn("🦖 [Coordinator] no controller for windowId=\(windowId)")
@@ -2073,7 +2098,7 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
     func extensionSidePanelChanged(_ windowId: Int64,
                                    info: [String: Any]?,
                                    panelView wrapper: (any WebContentWrapper)?) {
-        guard let windowController = SpaceSessionControllersManager.shared
+        guard let windowController = BrowserWindowControllersManager.shared
                 .getAllWindows()
                 .first(where: { $0.windowId == Int(windowId) }) else {
             // Normal during window teardown: Chromium pushes the close from
@@ -2115,7 +2140,7 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
     // =========================================================================
 
     func contentSurfaceCreated(_ windowId: Int64, hostingView: NSView) {
-        let manager = SpaceSessionControllersManager.shared
+        let manager = BrowserWindowControllersManager.shared
         guard let windowController = manager.getAllWindows()
                 .first(where: { $0.windowId == Int(windowId) }) else {
             // Sent once per Space instance: a window created before browser
@@ -2158,7 +2183,7 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
     private func dispatchGroupAction(_ action: TabGroupEvent.TabGroupAction,
                                       windowId: Int64) {
         let id = windowId.intValue
-        let manager = SpaceSessionControllersManager.shared
+        let manager = BrowserWindowControllersManager.shared
         if manager.hasDanglingWindow(for: id) {
             manager.addPendingGroupActionToDanglingWindow(action, windowId: id)
             return
@@ -2211,12 +2236,33 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
                             windowId: windowId)
     }
 
+    @objc(showBrowserFullscreenExitHint:toastId:message:keycap:)
+    func showBrowserFullscreenExitHint(_ windowId: Int64, toastId: String,
+                                       message: String, keycap: String) -> Bool {
+        guard Thread.isMainThread, !message.isEmpty, let id = UUID(uuidString: toastId),
+              let controller = BrowserWindowControllersManager.shared.controller(for: Int(windowId))
+        else { return false }
+        // A background Space must not present a hint over the current one.
+        guard controller.isPresentedOrLegacy else { return true }
+        return OverlayToastCenter.shared.showBrowserFullscreenExitHint(
+            message: message, keycap: keycap, id: id, windowId: controller.windowId)
+    }
+
+    @objc(showContentFullscreenExitHint:message:keycap:)
+    func showContentFullscreenExitHint(_ windowId: Int64, message: String, keycap: String) -> (() -> Void)? {
+        guard Thread.isMainThread, !message.isEmpty, !keycap.isEmpty,
+              let controller = BrowserWindowControllersManager.shared.controller(for: Int(windowId)),
+              let window = controller.window else { return nil }
+        guard controller.isPresentedOrLegacy else { return {} }
+        return ContentFullscreenHintPanel.present(over: window, message: message, keycap: keycap)
+    }
+
     @objc(showToast:windowId:toastId:message:shareURL:duration:)
     func showToast(_ tabId: Int64, windowId: Int64, toastId: String,
                    message: String, shareURL: String, duration: TimeInterval) -> Bool {
         // The synchronous result lets Chromium fall back when no native host exists.
         guard Thread.isMainThread, !message.isEmpty,
-              let controller = SpaceSessionControllersManager.shared
+              let controller = BrowserWindowControllersManager.shared
                 .controller(for: Int(windowId)) else { return false }
         let id: UUID
         if toastId.isEmpty {
@@ -2228,7 +2274,7 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
         }
         let shareURLs = shareURL.isEmpty ? [] : URL(string: shareURL).map { [$0] } ?? []
         if controller.browserState.peekState.peekTab(withId: Int(tabId)) != nil {
-            return controller.peekPanelControllerIfLoaded?.showToast(
+            return (controller as? SpaceSessionWindowController)?.peekPanelControllerIfLoaded?.showToast(
                 id: id, message: message, shareURLs: shareURLs,
                 duration: duration, tabId: Int(tabId)) ?? false
         }
@@ -2241,7 +2287,7 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
     func dismissToast(_ toastId: String, windowId: Int64) {
         guard Thread.isMainThread, let id = UUID(uuidString: toastId) else { return }
         OverlayToastCenter.shared.dismiss(id: id)
-        SpaceSessionControllersManager.shared.controller(for: Int(windowId))?
+        (BrowserWindowControllersManager.shared.controller(for: Int(windowId)) as? SpaceSessionWindowController)?
             .peekPanelControllerIfLoaded?.dismissToast(id: id)
     }
 
@@ -2249,11 +2295,11 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
     func link(toHighlightCopied tabId: Int64, windowId: Int64, url: String, isShortLink: Bool) {
         guard !url.isEmpty, let copiedURL = URL(string: url) else { return }
         DispatchQueue.main.async {
-            guard let controller = SpaceSessionControllersManager.shared
+            guard let controller = BrowserWindowControllersManager.shared
                 .controller(for: Int(windowId)) else { return }
             // Chromium already wrote the clipboard, including long-link fallback.
             if controller.browserState.peekState.peekTab(withId: Int(tabId)) != nil {
-                controller.peekPanelControllerIfLoaded?
+                (controller as? SpaceSessionWindowController)?.peekPanelControllerIfLoaded?
                     .showHighlightLinkCopyConfirmation(url: copiedURL, tabId: Int(tabId))
             } else {
                 OverlayToastCenter.shared.showHighlightLinkCopyConfirmation(url: copiedURL, in: controller.browserState)
@@ -2268,7 +2314,7 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
     }
 
     func targetURLChanged(_ tabId: Int64, windowId: Int64, url: String) {
-        guard let windowController = SpaceSessionControllersManager.shared
+        guard let windowController = BrowserWindowControllersManager.shared
             .getAllWindows()
             .first(where: { $0.windowId == Int(windowId) }) else {
             return
@@ -2344,6 +2390,8 @@ extension PhiChromiumCoordinator {
                       tabIds: [NSNumber],
                       layout: String,
                       fractions: [NSNumber],
+                      title: String,
+                      icon: String,
                       windowId: Int64) {
         let ids = tabIds.map { $0.intValue }
         let shares = fractions.map { $0.doubleValue }
@@ -2353,18 +2401,24 @@ extension PhiChromiumCoordinator {
             action: .created(splitId: splitId,
                              tabIds: ids,
                              layout: parseBridgeLayout(layout),
-                             fractions: shares)))
+                             fractions: shares,
+                             title: title,
+                             icon: icon)))
     }
 
     func splitVisualsChanged(_ splitId: String,
                              layout: String,
                              fractions: [NSNumber],
+                             title: String,
+                             icon: String,
                              windowId: Int64) {
         EventBus.shared.send(SplitEvent(
             browserId: windowId.intValue,
             action: .visualsChanged(splitId: splitId,
                                     layout: parseBridgeLayout(layout),
-                                    fractions: fractions.map { $0.doubleValue })))
+                                    fractions: fractions.map { $0.doubleValue },
+                                    title: title,
+                                    icon: icon)))
     }
 
     private func parseBridgeLayout(_ raw: String) -> SplitLayout {
@@ -2417,7 +2471,7 @@ extension PhiChromiumCoordinator {
     }
 
     func tabSharingSnapshotDidChange(_ snapshot: [String: Any], windowId: Int64) {
-        guard let state = SpaceSessionControllersManager.shared
+        guard let state = BrowserWindowControllersManager.shared
             .getBrowserState(for: windowId.intValue) else {
             return
         }
@@ -2458,9 +2512,22 @@ extension PhiChromiumCoordinator {
     func opensAutoPeekForLink(fromTabId sourceTabId: Int64,
                               url: String,
                               windowId: Int64) -> Bool {
-        SpaceSessionControllersManager.shared
+        BrowserWindowControllersManager.shared
             .getBrowserState(for: windowId.intValue)?
             .opensAutoPeek(forLinkFrom: sourceTabId.intValue, urlString: url) ?? false
+    }
+
+    // Synchronous query from Chromium as it opens an extension popup no click
+    // asked for: where this window shows the extension's icon.
+    func extensionPopupAnchorRect(forExtensionId extensionId: String,
+                                  windowId: Int64) -> NSValue? {
+        MainActor.assumeIsolated {
+            BrowserWindowControllersManager.shared
+                .getBrowserState(for: windowId.intValue)?
+                .extensionManager.popupAnchors
+                .anchorRect(forExtensionId: extensionId)
+                .map(NSValue.init(rect:))
+        }
     }
 
     // Content blocking of a profile published a new rule generation or

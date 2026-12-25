@@ -152,7 +152,7 @@ enum KioskWindowPresentationGeometry {
 }
 
 /// Native owner for Chromium browsers carrying the Kiosk semantic type.
-final class KioskBrowserWindowController: SpaceSessionController {
+final class KioskBrowserWindowController: BrowserWindowController {
     override var centeredOmniBoxHorizontalInset: CGFloat { 20 }
 
     private static let toolbarIdentifier = NSToolbar.Identifier("KioskBrowserToolbar")
@@ -214,9 +214,13 @@ final class KioskBrowserWindowController: SpaceSessionController {
             profileId: profileId,
             spaceId: SpaceManager.shared.currentDefaultSpaceId,
             account: account,
-            slot: nil,
             browserState: state
         )
+        adoptOwnWindow(content: KioskBrowserContentViewController(state: state)) {
+            window.standardWindowButton(.closeButton)?.isHidden = false
+            window.standardWindowButton(.miniaturizeButton)?.isHidden = false
+            window.standardWindowButton(.zoomButton)?.isHidden = false
+        }
         configureKioskWindow(
             window,
             presentationRequest: presentationRequest
@@ -272,7 +276,7 @@ final class KioskBrowserWindowController: SpaceSessionController {
     }
 
     override func handleTabReadyToDisplay(tabId: Int) {
-        super.handleTabReadyToDisplay(tabId: tabId)
+        (contentViewController as? KioskBrowserContentViewController)?.handleTabReadyToDisplay(tabId: tabId)
         trafficLightPositioner?.apply()
         guard browserState.focusingTab?.guid == tabId else { return }
         captureKioskOpenedIfNeeded()
@@ -323,7 +327,7 @@ final class KioskBrowserWindowController: SpaceSessionController {
                       ApplicationState.shared.canOpenExternalLinksInKiosk,
                       self.window?.styleMask.contains(.fullScreen) != true,
                       let bridge = ChromiumLauncher.sharedInstance().bridge,
-                      SpaceSessionControllersManager.shared
+                      BrowserWindowControllersManager.shared
                         .controller(for: self.windowId) === self else {
                     self?.pendingProfileId = nil
                     return
@@ -364,7 +368,7 @@ final class KioskBrowserWindowController: SpaceSessionController {
         let replacementWindowId = (result["windowId"] as? NSNumber)?.intValue
         guard let replacementWindowId,
               let replacementWindow = result["window"] as? NSWindow,
-              let replacement = SpaceSessionControllersManager.shared
+              let replacement = BrowserWindowControllersManager.shared
                 .controller(for: replacementWindowId) as? KioskBrowserWindowController,
               let reportedProfileId = result["profileId"] as? String,
               let reportedWindowType = result["windowType"] as? NSNumber,
@@ -486,7 +490,7 @@ final class KioskBrowserWindowController: SpaceSessionController {
             abortProfileReplacement()
             return
         }
-        guard SpaceSessionControllersManager.shared
+        guard BrowserWindowControllersManager.shared
             .controller(for: source.windowId) === source,
               browserState.focusingTab != nil,
               let replacementWindow = window,

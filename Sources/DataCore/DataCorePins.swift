@@ -390,9 +390,13 @@ final class DataCorePinSearchSource: @unchecked Sendable {
         /// Two to four panes for a split, in sidebar order; empty otherwise.
         let panes: [(title: String, url: String)]
         let lastSeen: Date?
+        /// The solo Pin's device-local icon (`PinRecord.icon`); nil for a
+        /// split, as the dev line offers none for a pinned split (`af07637b`).
+        var icon: String? = nil
 
         static func == (lhs: Candidate, rhs: Candidate) -> Bool {
             lhs.id == rhs.id && lhs.title == rhs.title && lhs.url == rhs.url && lhs.lastSeen == rhs.lastSeen
+                && lhs.icon == rhs.icon
                 && lhs.panes.map(\.title) == rhs.panes.map(\.title) && lhs.panes.map(\.url) == rhs.panes.map(\.url)
         }
     }
@@ -423,7 +427,8 @@ final class DataCorePinSearchSource: @unchecked Sendable {
         PinList.units(of: rows).compactMap { unit in
             guard let first = unit.first else { return nil }
             guard unit.count >= 2 else {
-                return Candidate(id: first.id, title: first.searchTitle, url: first.url, panes: [], lastSeen: first.lastSeen)
+                return Candidate(id: first.id, title: first.searchTitle, url: first.url, panes: [], lastSeen: first.lastSeen,
+                                 icon: first.icon)
             }
             let panes = unit.map { (title: $0.searchTitle, url: $0.url) }
             return Candidate(id: first.id, title: panes.map(\.title).joined(separator: " | "), url: first.url,

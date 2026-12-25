@@ -459,6 +459,9 @@ typedef NS_ENUM(NSInteger, PhiGhostMaterializeOutcome) {
 - (BOOL)canShowChromiumWindow;
 - (BOOL)canOpenExternalLinksInKiosk;
 - (BOOL)isPhiGuestMode;
+/// Phi Memory collection for the profile with this directory basename, for
+/// the signed-in account. NO whenever the setting cannot be read yet.
+- (BOOL)isMemoryCollectionEnabledForProfileId:(NSString *)profileId;
 - (void)showLoginUI;
 - (NSString *)getAuth0AccessTokenSyncly;
 
@@ -580,17 +583,22 @@ typedef NS_ENUM(NSInteger, PhiGhostMaterializeOutcome) {
 /// Called when a split is created. `tabIds` holds the panes' tab ids in slot
 /// order (two to four; slot 0 is left in a vertical split, top in a
 /// horizontal one) and `fractions` each pane's share of the split axis in the
-/// same order, summing to 1.
+/// same order, summing to 1. `title` is the split's name and `icon` its
+/// IconPicker storage value, each empty when it has none.
 - (void)splitCreated:(NSString *)splitId
               tabIds:(NSArray<NSNumber *> *)tabIds
               layout:(NSString *)layout   // @"vertical" | @"horizontal"
            fractions:(NSArray<NSNumber *> *)fractions
+               title:(NSString *)title
+                icon:(NSString *)icon
             windowId:(int64_t)windowId;
 
-/// Called when a split's layout or pane shares change.
+/// Called when a split's layout, pane shares, name or icon change.
 - (void)splitVisualsChanged:(NSString *)splitId
                      layout:(NSString *)layout
                   fractions:(NSArray<NSNumber *> *)fractions
+                      title:(NSString *)title
+                       icon:(NSString *)icon
                    windowId:(int64_t)windowId;
 
 /// Called when the split's panes change: a reorder (reverseTabsInSplit,
@@ -639,6 +647,17 @@ typedef NS_ENUM(NSInteger, PhiGhostMaterializeOutcome) {
 - (BOOL)opensAutoPeekForLinkFromTabId:(int64_t)sourceTabId
                                   url:(NSString *)url
                              windowId:(int64_t)windowId;
+
+/// Where the client draws the icon of the extension `extensionId` in the window
+/// `windowId`, or the window's Extensions button when that icon is not shown:
+/// an NSRect in Chromium screen coordinates (top-left origin), the same rect a
+/// click there passes to triggerExtensionWithId:rectInScreen:windowId:. nil
+/// when the window shows neither. Chromium asks as it opens an action popup no
+/// click asked for (the extension's keyboard shortcut,
+/// chrome.action.openPopup()). Called synchronously on the UI thread. Callers
+/// must guard with respondsToSelector: (skew).
+- (NSValue * _Nullable)extensionPopupAnchorRectForExtensionId:(NSString *)extensionId
+                                                     windowId:(int64_t)windowId;
 
 /// Right-click "Open in Reading Mode" — Chromium asks Mac to show Reader View
 /// for the tab identified by `tabId`. Reader View is the Mac client's: it
@@ -770,6 +789,20 @@ typedef NS_ENUM(NSInteger, PhiGhostMaterializeOutcome) {
 /// applies to the next one shown. Must not block. Clients omitting this
 /// selector get the behaviour from before the switch existed (NO).
 - (BOOL)isPictureInPictureOnFullscreenDesktopsEnabled;
+
+/// Browser-window fullscreen only. The localized message contains the plain
+/// keycap text. Return YES when shown or opted out, NO for Chromium fallback.
+/// The existing dismissToast:windowId: callback ends this hint on early exit.
+- (BOOL)showBrowserFullscreenExitHint:(int64_t)windowId
+                              toastId:(NSString *)toastId
+                              message:(NSString *)message
+                               keycap:(NSString *)keycap;
+
+/// Page fullscreen only. Chromium owns the timeout and calls the returned
+/// block on hide. Return nil for the Chromium bubble, a no-op for opt-out.
+- (void (^ _Nullable)(void))showContentFullscreenExitHint:(int64_t)windowId
+                                                  message:(NSString *)message
+                                                   keycap:(NSString *)keycap;
 
 /// Presents a native toast synchronously on the browser UI (main) thread.
 /// `message` is already localized and formatted. `tabId` identifies the source
@@ -940,7 +973,7 @@ typedef NS_ENUM(NSInteger, PhiGhostMaterializeOutcome) {
 ///     PRECEDING entry (first entry has none).
 ///   splitEvents — NSArray<NSDictionary*> of this window's split events in
 ///     fire order ("type": created|visualsChanged|contentsChanged|removed,
-///     plus splitId/tabIds/layout/fractions as applicable);
+///     plus splitId/tabIds/layout/fractions/title/icon as applicable);
 ///     apply after the tabs.
 ///   activeTabId — NSNumber (int64), the window's final active tab; absent
 ///     when the window has none. Apply last.
@@ -1382,10 +1415,12 @@ typedef NS_ENUM(NSInteger, PhiGhostMaterializeOutcome) {
 /// Restores pages as unloaded background tabs in one batch, delivered as a
 /// single tabsInsertedSnapshot. `order` is the desired order: each entry is
 /// either @{@"tabId"} for a live anchor tab or @{@"key", @"url", @"title"}
-/// for a page to restore. `groups` entries hold @"keys" plus @"tokenHex" to
+/// for a page to restore, plus an optional @"customTitle" and @"customIcon"
+/// (see updateTabCustomTitle: and updateTabCustomIcon:). `groups` entries hold @"keys" plus @"tokenHex" to
 /// rejoin a live group, or @"title", @"color" and @"collapsed" to create one.
-/// `splits` entries hold @"keys" (two to four, in pane order), @"layout"
-/// and @"fractions". Returns the new tab id for each restored key.
+/// `splits` entries hold @"keys" (two to four, in pane order), @"layout",
+/// @"fractions" and an optional @"title" and @"icon". Returns the new tab id for each
+/// restored key.
 - (NSDictionary<NSString *, NSNumber *> *)
     restoreTabsWithWindowId:(int64_t)windowId
                       order:(NSArray<NSDictionary *> *)order
@@ -1401,6 +1436,15 @@ typedef NS_ENUM(NSInteger, PhiGhostMaterializeOutcome) {
                      groups:(NSArray<NSDictionary *> *)groups
                      splits:(NSArray<NSDictionary *> *)splits
            loadInBackground:(BOOL)loadInBackground;
+
+/// Which of the closed `tabIds` were reopened outside restoreTabs, by Reopen
+/// Closed Tab or History, and are open in any window of `windowId`'s Profile:
+/// the closed id to the id of the tab open now. An id that is itself open maps
+/// to itself; an id with no open tab has no key. Reads only. Callers must guard
+/// with respondsToSelector: (framework/client version skew).
+- (NSDictionary<NSNumber*, NSNumber*>*)
+    reopenedTabsWithWindowId:(int64_t)windowId
+                closedTabIds:(NSArray<NSNumber*>*)tabIds;
 
 /// Keeps the AI Chat panel record of the page tab `tabId` for undo close
 /// (chromium ADR 0017). Chromium never reads it: it writes it into the tab's
@@ -1596,6 +1640,13 @@ typedef NS_ENUM(NSInteger, PhiGhostMaterializeOutcome) {
                    toWindowId:(int64_t)targetWindowId
                    afterTabId:(int64_t)anchorTabId;
 
+/// Cross-window: same as the beforeTabId variant, but lands at strip index
+/// `toIndex` in the target. Works on a target window with no tabs.
+- (void)moveGroupWithWindowId:(int64_t)sourceWindowId
+                     tokenHex:(NSString *)tokenHex
+                   toWindowId:(int64_t)targetWindowId
+                      toIndex:(NSInteger)toIndex;
+
 /// Tear-off: move the group identified by `tokenHex` into a new
 /// Browser window. Group identity, active member, and member order
 /// are preserved. Mirrors upstream `MoveGroupToNewWindow` helper in
@@ -1703,6 +1754,12 @@ typedef NS_ENUM(NSInteger, PhiGhostMaterializeOutcome) {
 // delegate; here NSApp's delegate is the Swift AppController, which forwards.
 - (void)commandDispatchFromMenu:(id)sender;
 - (BOOL)validateUserInterfaceItemFromMenu:(id<NSValidatedUserInterfaceItem>)item;
+
+/// Call whenever NSApp's accessibilityRole is read. Turns on basic web page
+/// accessibility until quit, which Hover Text, Hover Typing and other
+/// non-VoiceOver assistive technology need. Does nothing before Chromium has
+/// created the main menu or while VoiceOver is on. Main thread only.
+- (void)applicationAccessibilityRoleRequested;
 - (NSMenu*)applicationDockMenu:(NSApplication*)sender;
 - (BOOL)application:(NSApplication*)application
     willContinueUserActivityWithType:(NSString*)userActivityType;
@@ -1907,6 +1964,11 @@ typedef NS_ENUM(NSInteger, PhiGhostMaterializeOutcome) {
 - (void)setHostedFullscreen:(BOOL)fullscreen forWindowId:(int64_t)windowId;
 /// Complete an explicit-display request after the native shell has settled.
 - (void)hostedFullscreenTransitionDidCompleteForWindowId:(int64_t)windowId;
+/// Start the browser fullscreen Esc hold after native controls decline Esc.
+/// Call the returned block once on key-up or cancellation, even if the shell
+/// has since switched sessions. Nil leaves the event to AppKit.
+- (void (^ _Nullable)(void))beginHostedFullscreenEscapeForWindowId:(int64_t)windowId
+    NS_SWIFT_NAME(beginHostedFullscreenEscape(windowId:));
 
 /// Run only the presented browser's pre-responder shortcut handlers. The
 /// original event must belong to its shell. Handled includes intentionally
@@ -1988,6 +2050,15 @@ typedef NS_ENUM(NSInteger, PhiGhostMaterializeOutcome) {
 /// until the window is gone.
 /// Callers must guard with respondsToSelector: (version skew).
 - (void)markWindowRecordsNothingOnClose:(int64_t)windowId;
+
+/// Closes the windows of one Window together, or none of them. Every page is
+/// asked through beforeunload, in the order of `windowIds`, before the first
+/// window closes. `completion` runs once on the main thread, possibly before
+/// this returns: YES after every window was told to close, NO when this closed
+/// none, because the user stayed on a page or because a quit has taken over
+/// and closes the windows itself.
+- (void)closeWindowGroup:(NSArray<NSNumber *> *)windowIds
+              completion:(void (^)(BOOL closing))completion;
 
 /// Read-only probe for the window-group close cascade: reports where a
 /// window is in Browser's two-phase close (browser.h). The Mac client polls
@@ -2172,6 +2243,35 @@ typedef NS_ENUM(NSInteger, PhiGhostMaterializeOutcome) {
 /// never diverge. Main thread only.
 - (BOOL)isRestorePreviousSessionEnabled;
 - (void)setRestorePreviousSessionEnabled:(BOOL)enabled;
+
+/// Adaptive Dark Mode darkens pages that have no dark appearance of their own
+/// while they prefer dark, that is while Phi's appearance is dark. A site is a
+/// page's host. The app-level switch, off by default, covers sites without a
+/// choice of their own. Both live in Chromium local state, shared by every
+/// profile, and a change applies to open pages at once. Main thread only.
+- (BOOL)isAdaptiveDarkModeEnabled;
+- (void)setAdaptiveDarkModeEnabled:(BOOL)enabled;
+
+/// The site of `url`, or @"" for a page that is not http(s).
+- (NSString *)adaptiveDarkModeSiteForURL:(NSString *)url;
+
+/// The sites with a choice of their own, mapped to it (NSNumber BOOL).
+- (NSDictionary<NSString *, NSNumber *> *)adaptiveDarkModeSiteChoices;
+
+/// Whether Adaptive Dark Mode is on for `site`: its own choice, else the
+/// app-level switch.
+- (BOOL)isAdaptiveDarkModeEnabledForSite:(NSString *)site;
+- (void)setAdaptiveDarkModeEnabled:(BOOL)enabled forSite:(NSString *)site;
+
+/// Drops `site`'s own choice so the app-level switch covers it again.
+- (void)removeAdaptiveDarkModeSiteChoice:(NSString *)site;
+
+/// History retention: how many days of browsing history every profile keeps
+/// before Chromium deletes it, held in Chromium local state (absent means 90).
+/// 0 keeps history forever. setHistoryRetentionDays: applies to every loaded
+/// profile at once; negative values are ignored. Main thread only.
+- (NSInteger)historyRetentionDays;
+- (void)setHistoryRetentionDays:(NSInteger)days;
 
 /// MV2 support: the app-level setting that lets Manifest V2 extensions
 /// install and run in every profile, held in Chromium local state (an absent
@@ -2361,6 +2461,17 @@ typedef NS_ENUM(NSInteger, PhiGhostMaterializeOutcome) {
 - (BOOL)broadcastMessageToExtensionsWithType:(NSString *)type
                                    payload:(NSString *)payload;
 
+/// Post a message from the native app to one extension in one loaded profile,
+/// over onAppMessage. Unlike the broadcast it reaches no other extension, no
+/// other profile and no CDP observer.
+/// @param profileId The profile directory basename
+/// @return YES if dispatched; NO if the profile is not loaded or the payload
+///         is invalid or too large
+- (BOOL)sendMessageToExtensionWithId:(NSString *)extensionId
+                           profileId:(NSString *)profileId
+                                type:(NSString *)type
+                             payload:(NSString *)payload;
+
 /// Send a response back to an extension's pending request
 /// @param requestId The request ID from the original extension message
 /// @param response The response message
@@ -2413,6 +2524,18 @@ typedef NS_ENUM(NSInteger, PhiGhostMaterializeOutcome) {
 - (void)updateSplitFractions:(NSString *)splitId
                    fractions:(NSArray<NSNumber *> *)fractions
                     windowId:(int64_t)windowId;
+
+/// Name the split; an empty title clears the name. Chromium keeps it with the
+/// session and echoes it through splitVisualsChanged.
+- (void)updateSplitTitle:(NSString *)splitId
+                   title:(NSString *)title
+                windowId:(int64_t)windowId;
+
+/// Set the split's icon, an IconPicker storage value; an empty icon clears
+/// it. Kept and echoed like updateSplitTitle:title:windowId:.
+- (void)updateSplitIcon:(NSString *)splitId
+                   icon:(NSString *)icon
+               windowId:(int64_t)windowId;
 
 /// Reverse the pane order of the split (a pair swaps).
 - (void)reverseTabsInSplit:(NSString *)splitId windowId:(int64_t)windowId;
@@ -3006,7 +3129,7 @@ typedef NS_ENUM(NSInteger, PhiMediaControlAction) {
 /// Sets the element volume and publishes the applied value asynchronously.
 /// Finite values clamp to [0, 1]; unsupported/stale requests return NO.
 - (BOOL)setVolume:(double)volume expectedToken:(NSString*)expectedToken;
-/// Mutes the session's single player without changing tab mute or element volume.
+/// Sets tab mute; the session and element volume are kept.
 /// Unsupported and stale requests return NO.
 - (BOOL)setMuted:(BOOL)muted expectedToken:(NSString*)expectedToken;
 @end
@@ -3041,7 +3164,6 @@ typedef NS_ENUM(NSInteger, PhiMediaControlAction) {
     NSDictionary<NSString*, id>* securityInfo;
 @property(nonatomic, assign, readonly) BOOL isCurrentlyAudible;
 @property(nonatomic, assign, readonly) BOOL isAudioMuted;
-@property(nonatomic, assign, readonly) BOOL isMediaSessionMuted;
 @property(nonatomic, assign, readonly) BOOL isCapturingAudio;
 @property(nonatomic, assign, readonly) BOOL isCapturingVideo;
 @property(nonatomic, assign, readonly) BOOL isCapturingWindow;
@@ -3086,6 +3208,19 @@ typedef NS_ENUM(NSInteger, PhiMediaControlAction) {
 /// until the new document reports, and drops it if no report arrives within 3
 /// seconds.
 @property(nonatomic, strong, readonly, nullable) NSColor* pageColor;
+
+/// Whether the page shows only a light appearance: its root or body paints a
+/// light background, or, with no background of its own, it uses neither a dark
+/// color scheme nor light text. Meaningful while the page is asked to prefer
+/// dark. `completion` runs on the main thread with NO when the page is gone.
+- (void)checkPageLacksDarkAppearanceWithCompletion:
+    (void (^)(BOOL lacksDarkAppearance))completion;
+
+/// Whether Adaptive Dark Mode is darkening the page right now: NO for a page
+/// with a dark appearance of its own, or one that opts out. `completion` runs
+/// on the main thread with NO when the page is gone.
+- (void)checkPageIsDarkenedWithCompletion:
+    (void (^)(BOOL isDarkened))completion;
 
 /// DevTools page target id for this tab, or nil when the contents are gone.
 /// Lets the app open its own CDP session on the tab through the FD-injection
@@ -3183,6 +3318,15 @@ typedef NS_ENUM(NSInteger, PhiMediaControlAction) {
 /// moveSelfToWindow:atIndex:.
 - (void)moveSplitToWindow:(int64_t)targetWindowId atIndex:(NSInteger)insertIndex;
 - (void)updateTabCustomValue:(NSString *)customValue;
+/// The name the user gave this tab, shown in place of the page title. Chromium
+/// keeps it with the session and the tab's recently-closed entry and hands it
+/// back as `customTitle` in the newTabCreatedWithInfo payload. An empty string
+/// clears it.
+- (void)updateTabCustomTitle:(NSString *)title;
+/// The icon the user gave this tab, an IconPicker storage value shown in place
+/// of the favicon. Kept and handed back as `customIcon` like
+/// updateTabCustomTitle:. An empty string clears it.
+- (void)updateTabCustomIcon:(NSString *)icon;
 /// Marks/unmarks this tab as the Mac client's floating Peek surface.
 /// While marked, Chromium suppresses link-open surfaces that assume a
 /// normally hosted pane (split view via context menu or Option-click,

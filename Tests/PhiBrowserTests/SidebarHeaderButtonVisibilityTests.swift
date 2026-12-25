@@ -260,6 +260,44 @@ final class SidebarHeaderButtonVisibilityTests: XCTestCase {
         helper.populate(menu)
 
         XCTAssertNil(topButtonsSubmenu(in: menu), "the tab strip has its own Toolbar Buttons")
+        let buttons = menu.items.compactMap(\.submenu).flatMap(\.items)
+        func button(_ setting: Setting) -> NSMenuItem? {
+            buttons.first { $0.representedObject as? String == setting.rawValue }
+        }
+        XCTAssertEqual(button(.topBarShowsLibrary)?.state, .on)
+        XCTAssertEqual(button(.topBarShowsArchive)?.state, .off)
+        XCTAssertNil(button(.sidebarBottomBarShowsLibrary))
+        XCTAssertNil(button(.sidebarBottomBarShowsArchive))
+    }
+
+    func testEveryTopButtonHasAnIcon() throws {
+        for layoutMode in [LayoutMode.balanced, .performance] {
+            let buttons = try topButtons(in: menu(for: makeState(layoutMode: layoutMode)))
+            XCTAssertFalse(buttons.isEmpty)
+            for button in buttons {
+                XCTAssertNotNil(button.image, button.title)
+            }
+        }
+    }
+
+    func testEveryButtonInTheButtonsSubmenusHasAnIcon() {
+        for isHorizontalLayout in [true, false] {
+            let state = makeState(layoutMode: isHorizontalLayout ? .comfortable : .performance)
+            let helper = TabAreaContextMenuHelper(browserState: state, isHorizontalLayout: isHorizontalLayout, defaults: defaults)
+            helpers.append(helper)
+            let menu = NSMenu()
+            helper.populate(menu)
+
+            let prefix = isHorizontalLayout ? "topBarShows" : "sidebarBottomBarShows"
+            let buttons = menu.items.compactMap(\.submenu).flatMap(\.items).filter {
+                ($0.representedObject as? String)?.hasPrefix(prefix) == true
+            }
+            XCTAssertGreaterThanOrEqual(buttons.count, 4)
+            for button in buttons {
+                XCTAssertNotNil(button.image, button.title)
+                XCTAssertEqual(button.image?.isTemplate, true, button.title)
+            }
+        }
     }
 
     // MARK: - Helpers

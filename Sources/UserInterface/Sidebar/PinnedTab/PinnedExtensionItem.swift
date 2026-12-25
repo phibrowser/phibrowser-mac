@@ -11,6 +11,9 @@ final class PinnedExtensionContextView: HoverableView {
     var handlesControlClick = false
     private var consumesControlClick = false
 
+    // A press beside the icon belongs to the collection view's reorder gesture.
+    override var mouseDownCanMoveWindow: Bool { false }
+
     override func hitTest(_ point: NSPoint) -> NSView? {
         let defaultHitTarget = super.hitTest(point)
         guard handlesControlClick,

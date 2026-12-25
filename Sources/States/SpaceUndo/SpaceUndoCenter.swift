@@ -52,6 +52,17 @@ protocol SpaceUndoCommand: AnyObject {
 
 extension SpaceUndoCommand {
     func landingSpaceId(redo: Bool) -> String? { nil }
+
+    /// The tab closes this command undoes, a gesture's steps included.
+    var tabCloses: [CloseTabsUndoCommand] {
+        if let gesture = self as? CompositeUndoCommand { return gesture.steps.flatMap { $0.tabCloses } }
+        return (self as? CloseTabsUndoCommand).map { [$0] } ?? []
+    }
+
+    var onlyClosesTabs: Bool {
+        if let gesture = self as? CompositeUndoCommand { return gesture.steps.allSatisfy { $0.onlyClosesTabs } }
+        return self is CloseTabsUndoCommand
+    }
 }
 
 /// Steps one gesture recorded together. Undo runs them last to first, redo
@@ -121,6 +132,8 @@ final class WindowUndoHistory {
     struct Entry {
         let command: SpaceUndoCommand
         var spaceId: String
+        /// Counts the entries recorded in every window; see `UndoIdMap.prune`.
+        var serial = 0
     }
 
     static let limit = 50
@@ -129,8 +142,8 @@ final class WindowUndoHistory {
     private(set) var redoStack: [Entry] = []
 
     /// A new gesture: it clears the redo stack.
-    func record(_ command: SpaceUndoCommand, spaceId: String) {
-        pushUndo(Entry(command: command, spaceId: spaceId))
+    func record(_ command: SpaceUndoCommand, spaceId: String, serial: Int = 0) {
+        pushUndo(Entry(command: command, spaceId: spaceId, serial: serial))
         redoStack.removeAll()
     }
 
@@ -170,11 +183,28 @@ final class WindowUndoHistory {
 /// still name the old ones.
 @MainActor
 final class UndoIdMap {
-    private var aliases: [String: String] = [:]
+    private var aliases: [String: (id: String, serial: Int)] = [:]
+    /// The serial of the newest history entry.
+    private(set) var serial = 0
+
+    var count: Int { aliases.count }
 
     func alias(_ oldId: String, to newId: String) {
         guard oldId != newId else { return }
-        aliases[oldId] = newId
+        aliases[oldId] = (newId, serial)
+    }
+
+    func nextSerial() -> Int {
+        serial += 1
+        return serial
+    }
+
+    /// Drops the ids no history entry can name any more: an id is replaced for
+    /// good, so entries recorded later name the new one. The entry right after
+    /// a replacement may be of the same gesture and still name the old one.
+    func prune(oldestEntry: Int?) {
+        guard let oldestEntry else { return aliases.removeAll() }
+        aliases = aliases.filter { $0.value.serial >= oldestEntry - 1 }
     }
 
     func removeAll() {
@@ -185,7 +215,7 @@ final class UndoIdMap {
     func resolve(_ id: String) -> String {
         var current = id
         var seen: Set<String> = [id]
-        while let next = aliases[current], seen.insert(next).inserted { current = next }
+        while let next = aliases[current]?.id, seen.insert(next).inserted { current = next }
         return current
     }
 }
@@ -214,8 +244,20 @@ final class SpaceUndoCenter {
         if gestureDepth > 0 {
             gestureSteps.append((command, window, spaceId))
         } else {
-            window.undoHistory.record(command, spaceId: spaceId)
+            addEntry(command, spaceId: spaceId, to: window)
         }
+    }
+
+    private func addEntry(_ command: SpaceUndoCommand, spaceId: String, to window: SpaceUndoWindow) {
+        window.undoHistory.record(command, spaceId: spaceId, serial: ids.nextSerial())
+        pruneIds()
+    }
+
+    private func pruneIds() {
+        // A running entry and the steps of an open gesture are in no stack.
+        guard !isApplying, gestureDepth == 0 else { return }
+        let entries = allWindows().flatMap { $0.undoHistory.undoStack + $0.undoHistory.redoStack }
+        ids.prune(oldestEntry: entries.map(\.serial).min())
     }
 
     private var recordingPauses = 0
@@ -252,25 +294,73 @@ final class SpaceUndoCenter {
         guard let first = steps.first else { return }
         guard steps.count > 1, let name,
               steps.allSatisfy({ $0.window === first.window && $0.spaceId == first.spaceId }) else {
-            for step in steps { step.window.undoHistory.record(step.command, spaceId: step.spaceId) }
+            for step in steps { addEntry(step.command, spaceId: step.spaceId, to: step.window) }
             return
         }
         let commands = BookmarkPresenceUndoCommand.mergingRemovals(in: steps.map(\.command))
-        first.window.undoHistory.record(CompositeUndoCommand(actionName: name, steps: commands),
-                                        spaceId: first.spaceId)
+        addEntry(CompositeUndoCommand(actionName: name, steps: commands), spaceId: first.spaceId, to: first.window)
     }
 
     /// A deleted Space takes its entries out of every window.
     func removeEntries(spaceId: String) {
         for window in allWindows() { window.undoHistory.removeEntries(spaceId: spaceId) }
+        pruneIds()
+    }
+
+    /// The tabs open now for `closes`' pages, by the id each page closed with.
+    /// Follows `ids` first, then asks Chromium, in one query, which tabs were
+    /// reopened outside Undo.
+    func openTabs(for closes: [CloseTabsUndoCommand], in state: BrowserState) -> [Int: Int] {
+        let current = Dictionary(closes.flatMap { $0.closed.keys }.map { ($0, Int(ids.resolve(String($0))) ?? $0) },
+                                 uniquingKeysWith: { first, _ in first })
+        guard !current.isEmpty else { return [:] }
+        let open = state.reopenedTabs(closedTabIds: Array(Set(current.values)))
+        return current.compactMapValues { open[$0] }
+    }
+
+    /// Called before `closing` close in `state`: ties the pages earlier closes
+    /// took, in any window, to the tabs reopened for them. Once those tabs are
+    /// closed, Undo may open them from their addresses, and Chromium can't tell
+    /// whose pages they are any more.
+    func followReopenedTabs(closing: Set<Int>, in state: BrowserState) {
+        let closes = allWindows().flatMap { $0.undoHistory.undoStack }.flatMap { $0.command.tabCloses }
+        for (closedId, liveId) in openTabs(for: closes, in: state) where closing.contains(liveId) {
+            ids.alias(ids.resolve(String(closedId)), to: String(liveId))
+        }
+    }
+
+    /// The closes at the top of the window's Undo stack whose pages are all
+    /// open again: undoing them would open every page twice. Newest first, each
+    /// with the tabs open now. Changes nothing.
+    private func reopenedCloses(in window: SpaceUndoWindow) -> [(command: SpaceUndoCommand, open: [Int: Int], state: BrowserState)] {
+        let stack = window.undoHistory.undoStack
+        var openByProfile: [String: [Int: Int]] = [:]
+        var reopened: [(command: SpaceUndoCommand, open: [Int: Int], state: BrowserState)] = []
+        for entry in stack.reversed() {
+            guard entry.command.onlyClosesTabs,
+                  let state = window.browserState(forSpace: ids.resolve(entry.spaceId)) else { break }
+            let open = openByProfile[state.profileId]
+                ?? openTabs(for: stack.flatMap { $0.command.tabCloses }, in: state)
+            openByProfile[state.profileId] = open
+            let closes = entry.command.tabCloses
+            guard closes.allSatisfy({ !$0.closed.isEmpty && $0.closed.keys.allSatisfy { open[$0] != nil } }) else { break }
+            reopened.append((entry.command, open, state))
+        }
+        return reopened
+    }
+
+    /// The entry Undo or Redo would run.
+    private func nextEntry(redo: Bool, in window: SpaceUndoWindow) -> WindowUndoHistory.Entry? {
+        redo ? window.undoHistory.top(redo: true)
+            : window.undoHistory.undoStack.dropLast(reopenedCloses(in: window).count).last
     }
 
     func canPerform(redo: Bool, in window: SpaceUndoWindow) -> Bool {
-        !isApplying && window.undoHistory.top(redo: redo) != nil
+        !isApplying && nextEntry(redo: redo, in: window) != nil
     }
 
     func menuTitle(redo: Bool, in window: SpaceUndoWindow) -> String? {
-        guard !isApplying, let entry = window.undoHistory.top(redo: redo) else { return nil }
+        guard !isApplying, let entry = nextEntry(redo: redo, in: window) else { return nil }
         var actionName = entry.command.actionName
         let spaceId = ids.resolve(entry.spaceId)
         if spaceId != window.shownSpaceId, let spaceName = window.spaceName(spaceId) {
@@ -286,7 +376,14 @@ final class SpaceUndoCenter {
     /// Runs the window's top entry, after switching the window to its Space.
     @discardableResult
     func perform(redo: Bool, in window: SpaceUndoWindow) async -> SpaceUndoOutcome? {
-        guard !isApplying, let entry = window.undoHistory.top(redo: redo) else { return nil }
+        guard !isApplying else { return nil }
+        if !redo {
+            for reopened in reopenedCloses(in: window) {
+                for close in reopened.command.tabCloses { close.follow(reopened.open, in: reopened.state) }
+                _ = window.undoHistory.popTop(redo: false)
+            }
+        }
+        guard let entry = window.undoHistory.top(redo: redo) else { return nil }
         let command = entry.command
         // Ask before switching Spaces or suppressing recording in other windows.
         // A gesture made while the sheet is up can replace the pending entry.
@@ -316,7 +413,8 @@ final class SpaceUndoCenter {
         switch outcome {
         case .applied:
             let landed = WindowUndoHistory.Entry(command: command,
-                                                 spaceId: command.landingSpaceId(redo: redo) ?? spaceId)
+                                                 spaceId: command.landingSpaceId(redo: redo) ?? spaceId,
+                                                 serial: entry.serial)
             if redo { window.undoHistory.pushUndo(landed) } else { window.undoHistory.pushRedo(landed) }
         case .failed:
             if redo { window.undoHistory.pushRedo(entry) } else { window.undoHistory.pushUndo(entry) }

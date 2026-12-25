@@ -77,7 +77,8 @@ step alone. `BrowserState.recordsSpaceUndo` decides which windows record.
 
 Undo and redo recreate tabs and bookmarks under new ids. `SpaceUndoCenter.ids`
 maps old ids to new ones (`alias` / `resolve`), so older entries still find
-their targets.
+their targets. Every new entry drops the mappings that are older than the
+oldest entry left in any window: no entry can name those ids any more.
 
 ### Windows
 
@@ -97,6 +98,34 @@ Chromium reports each removal's recently-closed entry (`restoreEntryId`).
 Undo passes it back to `restoreTabs` as `entryId`. Chromium then restores that
 entry's navigation history and removes it from Recently Closed. When the entry
 is gone, the page reopens from its URL.
+
+### Pages reopened outside Undo
+
+Reopen Closed Tab (⇧⌘T) and History bring a closed page back under a new tab
+id. Chromium keeps the ids the page had before on the reopened tab, for the
+current run only, and `reopenedTabs(closedTabIds:)` reads them across the
+profile's windows. A tab still counts after it navigates or moves to another
+window or Space of the profile.
+
+- Closes at the top of the stack whose pages are all open again are dropped, and
+  Undo runs the entry before them. They do not go to the redo stack, and the
+  window does not switch to their Space. Older entries follow `ids` to the
+  reopened tabs.
+- When no other entry is left, the Edit menu shows its plain Undo, as with an
+  empty history. The focused view decides whether it is enabled and gets the
+  click or the key; on a web page it stays enabled. The closes stay in the
+  stack: if a reopened tab later closes without being recorded, its close can be
+  undone again.
+- When only some pages are open again, Undo restores the others, next to them
+  and in their tab group. The entry counts as undone even if none of the others
+  can be restored. Redo then has nothing to close: it reports that and drops the
+  entry, and the reopened pages stay open.
+- The Edit menu's title looks past the same entries, without dropping them.
+- Before a recorded close, one query ties the pages of earlier closes, in every
+  window, to the tabs about to close. A split or group closed whole reopens
+  from its URLs, and Chromium cannot tell whose pages those are.
+
+A framework without the query restores every page, as before.
 
 ### Key routing
 
@@ -122,7 +151,23 @@ still has the keyboard. Other inputs on that page keep their own undo.
 - Clicking Edit > Undo while the new tab page's search box has the keyboard only
   undoes its text; only the shortcut reaches the window's history.
 - A Peek is not reopened with its opener.
-- Reopen Closed Tab (⇧⌘T) followed by ⌘Z can bring the same page back twice.
+- ⌘Z after ⇧⌘T still brings a page back twice when the page moved to another
+  profile, or when its tab group was reopened with other pages or another order.
+- Undoing the close of a whole split or tab group leaves it in Recently Closed,
+  so ⇧⌘T can open it a second time.
+- When one page of a closed split was reopened, Undo restores the others as
+  separate tabs.
+- Closing only tabs Chromium can't open again, such as a popup whose page never
+  loaded and whose opener touched it, leaves an entry ⌘Z tries every time
+  without effect. Older entries can't be reached past it.
+- When a closed page is open again and the rest can't be restored because the
+  window is gone or its tab strip is changing, the entry still counts as undone
+  and Undo gives up on the rest. ⇧⌘T can bring back only those that still have
+  a Recently Closed entry.
+- A gesture that closes tabs in two steps can take one ⌘Z that changes nothing:
+  reopen the pages of one step, undo, redo, then reopen the pages of the other.
+  No page opens twice, and the next ⌘Z runs the entry before it. No gesture in
+  the app closes tabs this way today.
 - Undo removes the Recently Closed entry from memory only. If Chromium already
   saved it to disk, it can show up in Recently Closed again after a relaunch.
 - A tab moved back into the tab list does not rejoin the tab group it left.

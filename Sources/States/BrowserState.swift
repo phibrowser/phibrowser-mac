@@ -6747,6 +6747,16 @@ class BrowserState {
             .mapValues(\.intValue)
     }
 
+    /// The closed tabs among `tabIds` that Reopen Closed Tab or History opened
+    /// again in any window of this profile, with the id each has now. An id
+    /// that is itself open maps to itself.
+    func reopenedTabs(closedTabIds tabIds: [Int]) -> [Int: Int] {
+        guard let bridge = ChromiumLauncher.sharedInstance().bridge,
+              bridge.responds(to: #selector(PhiChromiumBridgeProtocol.reopenedTabs(withWindowId:closedTabIds:))) else { return [:] }
+        let open = bridge.reopenedTabs(withWindowId: Int64(windowId), closedTabIds: tabIds.map { NSNumber(value: $0) })
+        return Dictionary(uniqueKeysWithValues: open.map { ($0.key.intValue, $0.value.intValue) })
+    }
+
     /// Opens `pages` as one Chromium batch where the new-tab preference places
     /// new tabs, and loads them a few at a time. Returns the indices of the
     /// pages that opened.

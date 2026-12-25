@@ -1437,6 +1437,15 @@ typedef NS_ENUM(NSInteger, PhiGhostMaterializeOutcome) {
                      splits:(NSArray<NSDictionary *> *)splits
            loadInBackground:(BOOL)loadInBackground;
 
+/// Which of the closed `tabIds` were reopened outside restoreTabs, by Reopen
+/// Closed Tab or History, and are open in any window of `windowId`'s Profile:
+/// the closed id to the id of the tab open now. An id that is itself open maps
+/// to itself; an id with no open tab has no key. Reads only. Callers must guard
+/// with respondsToSelector: (framework/client version skew).
+- (NSDictionary<NSNumber*, NSNumber*>*)
+    reopenedTabsWithWindowId:(int64_t)windowId
+                closedTabIds:(NSArray<NSNumber*>*)tabIds;
+
 /// Keeps the AI Chat panel record of the page tab `tabId` for undo close
 /// (chromium ADR 0017). Chromium never reads it: it writes it into the tab's
 /// recently-closed entry and hands it back as `aiChatPanelRecord` in the

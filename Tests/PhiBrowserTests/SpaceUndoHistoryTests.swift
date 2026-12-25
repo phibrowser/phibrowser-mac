@@ -230,6 +230,25 @@ final class SpaceUndoHistoryTests: XCTestCase {
         XCTAssertTrue(history.undoStack.first?.command === commands[5])
     }
 
+    func testReplacedIdsLeaveWithTheEntriesThatNameThem() {
+        for id in 0..<(WindowUndoHistory.limit * 3) {
+            center.record(FakeUndoCommand("\(id)"), in: a1)
+            center.ids.alias("old-\(id)", to: "new-\(id)")
+        }
+        // The entries left, plus the one step of slack `prune` keeps.
+        XCTAssertLessThanOrEqual(center.ids.count, WindowUndoHistory.limit + 2)
+        XCTAssertEqual(center.ids.resolve("old-0"), "old-0")
+        let newest = WindowUndoHistory.limit * 3 - 1
+        XCTAssertEqual(center.ids.resolve("old-\(newest)"), "new-\(newest)")
+    }
+
+    func testAnotherWindowsOlderEntryKeepsReplacedIds() {
+        center.record(FakeUndoCommand("A"), in: a2)
+        center.ids.alias("old", to: "new")
+        for id in 0..<(WindowUndoHistory.limit * 2) { center.record(FakeUndoCommand("\(id)"), in: a1) }
+        XCTAssertEqual(center.ids.resolve("old"), "new")
+    }
+
     func testMenuTitleNamesTheTopAction() {
         center.record(FakeUndoCommand("Close Tab"), in: a1)
         XCTAssertEqual(center.menuTitle(redo: false, in: first), "Undo Close Tab")

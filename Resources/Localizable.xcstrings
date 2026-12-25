@@ -154641,6 +154641,42 @@
         }
       }
     },
+    "tinker.bookmarks.alwaysUseBar" : {
+      "comment" : "Tinker panel - Switch that shows bookmarks in a bar below the address bar instead of in the sidebar, in the Balanced layout",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Always use bookmark bar"
+          }
+        }
+      }
+    },
+    "tinker.bookmarks.otherLayoutsNote" : {
+      "comment" : "Tinker panel - Tooltip of the dimmed Always use bookmark bar switch while a layout other than Balanced is in use",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Only for the Balanced layout."
+          }
+        }
+      }
+    },
+    "tinker.bookmarks.sectionTitle" : {
+      "comment" : "Tinker panel - Title of the section that chooses where bookmarks are shown",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Bookmarks"
+          }
+        }
+      }
+    },
     "tinker.footer.note" : {
       "comment" : "Tinker panel - Note at the bottom: values set in the panel win over the matching settings, and not every combination is designed to look good",
       "extractionState" : "extracted_with_value",

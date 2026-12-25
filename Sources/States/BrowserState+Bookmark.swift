@@ -264,7 +264,7 @@ extension BrowserState {
 
         localStore.bookmarkStore.submit(.markSeen(id: bookmark.guid, at: Date()))
         if bookmark.secondaryUrl?.isEmpty == false {
-            if layoutMode.isTraditional {
+            if layoutMode.showsBookmarksInBar {
                 detachBookmarkTabsForComfortableLayout(bookmarkGuids: [bookmark.guid])
                 openURLsAsSplit(bookmark.splitPaneURLs,
                                 layout: bookmark.layout ?? .vertical)
@@ -291,7 +291,7 @@ extension BrowserState {
             return
         }
 
-        if layoutMode.isTraditional {
+        if layoutMode.showsBookmarksInBar {
             detachBookmarkTabsForComfortableLayout(bookmarkGuids: [realBookmark.guid])
             createTab(URLProcessor.processUserInput(url), customGuid: nil, focusAfterCreate: true,
                       fromPinOrBookmark: true)
@@ -697,8 +697,8 @@ extension BrowserState {
 
     /// Binds a split a session restore is bringing back to the bookmark it
     /// was bound to: when the previous run ended, or, for a window closed and
-    /// reopened without a quit, when that window closed. A split restored in
-    /// the comfortable layout, whose bookmark is gone, or whose bookmark
+    /// reopened without a quit, when that window closed. A split restored while
+    /// bookmarks are in the bar, whose bookmark is gone, or whose bookmark
     /// already holds another split in this window, stays a normal split;
     /// `handleSplitCreated` then drops its saved binding.
     func bindRestoredSplitToItsBookmark(splitId: String) {
@@ -709,7 +709,7 @@ extension BrowserState {
         guard let bookmarkGuid = savedSplitBookmarkBindings[splitId] ?? fromPreviousRun else { return }
         let isBookmarkGone = bookmarkManager.didApplyFirstStoreDelivery
             && bookmarkManager.bookmark(withGuid: bookmarkGuid) == nil
-        guard !layoutMode.isTraditional, !isBookmarkGone,
+        guard !layoutMode.showsBookmarksInBar, !isBookmarkGone,
               splitBookmarkBindings[bookmarkGuid] == nil else { return }
         if !bookmarkManager.didApplyFirstStoreDelivery {
             // The bookmarks are not loaded yet: bind now so the panes never

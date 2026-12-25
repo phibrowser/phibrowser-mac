@@ -3695,15 +3695,15 @@ class WebContentViewController: NSViewController {
         }
 
         let layoutMode = PhiPreferences.GeneralSettings.loadLayoutMode()
-        let traditionalLayout = layoutMode.isTraditional
-        let alwaysShowBookmarkBar = PhiPreferences.GeneralSettings.alwaysShowBookmarkBar.loadValue()
+        let layoutHasBookmarkBar = layoutMode.showsBookmarksInBar
+        let alwaysShowBookmarkBar = layoutMode.alwaysShowsBookmarkBar
         let showBookmarkBarOnNewTabPage = PhiPreferences.GeneralSettings.showBookmarkBarOnNewTabPage.loadValue()
         let isNewTabPage = associatedTab?.isNTP == true
         let isNativeNtpContext = associatedTab?.usesNativeNTP == true &&
             (associatedTab?.isNTP == true || associatedTab?.url?.isEmpty != false)
 
         let shouldShowBookmarkBar: Bool = {
-            guard traditionalLayout else { return false }
+            guard layoutHasBookmarkBar else { return false }
             if bookmarkCount == 0 {
                 return showBookmarkBarOnNewTabPage && isNativeNtpContext
             }
@@ -3716,7 +3716,7 @@ class WebContentViewController: NSViewController {
         // When preferences make it impossible to show, deactivate to avoid rendering
         // overhead. Preference changes trigger updateHeaderVisibility via
         // UserDefaults.didChangeNotification, so re-activation happens automatically.
-        let bookmarkBarSupported = traditionalLayout && (alwaysShowBookmarkBar || showBookmarkBarOnNewTabPage)
+        let bookmarkBarSupported = layoutHasBookmarkBar && (alwaysShowBookmarkBar || showBookmarkBarOnNewTabPage)
         attachedBookmarkBar?.setActive(bookmarkBarSupported)
 
         bookmarkBarSlotView.isHidden = !shouldShowBookmarkBar

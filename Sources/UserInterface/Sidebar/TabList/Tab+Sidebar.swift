@@ -382,8 +382,7 @@ extension Tab: ContextMenuRepresentable {
         // "Add Split to Bookmark" above already covers split pairs, pinned
         // and non-pinned alike.
         if !isSplitCell && !isIncognitoWindow {
-            let isLegacy = contextMenuState?.layoutMode == .comfortable
-            let title = isLegacy ? NSLocalizedString("sidebar.tabContextMenu.addToBookmarkBar", value: "Add to Bookmark Bar", comment: "Tab context menu - Add current tab to root bookmark bar") :
+            let title = contextMenuState?.layoutMode.showsBookmarksInBar == true ? NSLocalizedString("sidebar.tabContextMenu.addToBookmarkBar", value: "Add to Bookmark Bar", comment: "Tab context menu - Add current tab to root bookmark bar") :
                                    NSLocalizedString("sidebar.tabContextMenu.addToBookmarks", value: "Add to Bookmark", comment: "Tab context menu - Add current tab to root bookmark bar in sidebar")
             let addToRootItem = NSMenuItem(title: title, action: #selector(addTabToRootBookmarks), keyEquivalent: "")
             addToRootItem.target = self
@@ -895,10 +894,9 @@ extension Tab: ContextMenuRepresentable {
     /// doesn't allow them in groups). Also skipped for
     /// bookmark-backed tabs, but only in sidebar layouts: there the
     /// tab's identity is the bookmark itself and group affiliation
-    /// would conflict with the bookmark binding. In the Comfortable
-    /// horizontal-strip layout these tabs are surfaced as regular
-    /// tabs in the strip, so the group menu is available like any
-    /// other tab.
+    /// would conflict with the bookmark binding. While bookmarks are in
+    /// the bookmark bar these tabs are surfaced as regular tabs, so the
+    /// group menu is available like any other tab.
     @MainActor
     private func appendTabGroupMenuItems(into items: inout [NSMenuItem]) {
         if isPinned {
@@ -906,8 +904,7 @@ extension Tab: ContextMenuRepresentable {
         }
         let browserState = BrowserWindowControllersManager.shared
             .getBrowserState(for: windowId)
-        let inHorizontalStrip = PhiPreferences.GeneralSettings.loadLayoutMode().isTraditional
-        if !inHorizontalStrip, isBookmarkBackedTab(state: browserState) {
+        if !PhiPreferences.GeneralSettings.loadLayoutMode().showsBookmarksInBar, isBookmarkBackedTab(state: browserState) {
             return
         }
         if groupToken == nil {

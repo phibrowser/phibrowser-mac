@@ -12,11 +12,21 @@ import XCTest
 final class BrowserStateBookmarkLayoutTests: XCTestCase {
     private var tempDirectories: [URL] = []
     private var originalLayoutRawValue: String?
+    /// The hosted tests share the app's own preferences.
+    private static let clearedKeys = [
+        Tinker.Key.balancedBookmarkBar.rawValue, Tinker.Key.balancedAlwaysShowBookmarkBar.rawValue,
+        "SidebarCollapsedBookmarkRootSpaceIds",
+    ]
+    private var originalValues: [String: Any] = [:]
 
     override func setUpWithError() throws {
         try super.setUpWithError()
         originalLayoutRawValue = UserDefaults.standard.string(forKey: PhiPreferences.GeneralSettings.layoutModeKey)
         PhiPreferences.GeneralSettings.saveLayoutMode(.performance)
+        for key in Self.clearedKeys {
+            originalValues[key] = UserDefaults.standard.object(forKey: key)
+            UserDefaults.standard.removeObject(forKey: key)
+        }
     }
 
     override func tearDownWithError() throws {
@@ -26,6 +36,9 @@ final class BrowserStateBookmarkLayoutTests: XCTestCase {
                                       forKey: PhiPreferences.GeneralSettings.layoutModeKey)
         } else {
             UserDefaults.standard.removeObject(forKey: PhiPreferences.GeneralSettings.layoutModeKey)
+        }
+        for key in Self.clearedKeys {
+            UserDefaults.standard.set(originalValues[key], forKey: key)
         }
         NotificationCenter.default.post(name: UserDefaults.didChangeNotification,
                                         object: UserDefaults.standard)
@@ -337,6 +350,107 @@ final class BrowserStateBookmarkLayoutTests: XCTestCase {
         XCTAssertFalse(bookmark.isActive)
         XCTAssertEqual(bookmark.chromiumTabGuid, -1)
         XCTAssertEqual(state.normalTabs.map(\.guid), [101])
+    }
+
+    func testBalancedBookmarkBarTurnsAnOpenBookmarkIntoAnOrdinaryTab() throws {
+        switchLayout(to: .balanced)
+        let state = try makeState()
+        let bookmark = try createBookmark(in: state, guid: "bookmark-bar", url: "https://bookmark.example")
+        let tab = Tab(guid: 101, url: bookmark.url, isActive: true, index: 0,
+                      webContentView: BookmarkLayoutTestWebContentWrapper(urlString: bookmark.url),
+                      customGuid: bookmark.guid)
+        state.tabs = [tab]
+        state.handleBookmarkTabOpened(tab)
+        state.updateNormalTabs()
+        XCTAssertTrue(state.normalTabs.isEmpty)
+        XCTAssertTrue(state.addressBarNavigationOpensNewTab(for: tab))
+
+        Tinker.set(true, for: .balancedBookmarkBar)
+        XCTAssertTrue(waitUntil { state.normalTabs.map(\.guid) == [101] })
+        XCTAssertNil(tab.guidInLocalDB)
+        XCTAssertFalse(bookmark.isOpened)
+        XCTAssertFalse(state.addressBarNavigationOpensNewTab(for: tab))
+        XCTAssertTrue(state.ordinaryTabCloseCandidates.contains { $0 === tab })
+
+        // A tab dropped on the bar keeps its row.
+        state.moveNormalTab(tabId: tab.guid, toBookmark: nil, index: nil)
+        XCTAssertTrue(waitUntil { state.bookmarkManager.getAllBookmarks().count == 2 })
+        XCTAssertEqual(state.normalTabs.map(\.guid), [101])
+        XCTAssertFalse(state.addressBarNavigationOpensNewTab(for: tab))
+    }
+
+    func testBookmarkBarOnlyReplacesTheSidebarListInBalanced() {
+        Tinker.set(true, for: .balancedBookmarkBar)
+        XCTAssertEqual(LayoutMode.allCases.filter(\.showsBookmarksInBar), [.balanced, .comfortable])
+        Tinker.set(nil, for: .balancedBookmarkBar)
+        XCTAssertEqual(LayoutMode.allCases.filter(\.showsBookmarksInBar), [.comfortable])
+    }
+
+    func testViewMenuControlsBalancedsBookmarkBarOnItsOwn() throws {
+        let comfortableKey = PhiPreferences.GeneralSettings.alwaysShowBookmarkBar.rawValue
+        let originalComfortable = UserDefaults.standard.object(forKey: comfortableKey)
+        defer { UserDefaults.standard.set(originalComfortable, forKey: comfortableKey) }
+        UserDefaults.standard.set(false, forKey: comfortableKey)
+        let app = try XCTUnwrap(AppController.shared)
+        let always = NSMenuItem(title: "", action: #selector(AppController.toggleBookmarkBar(_:)), keyEquivalent: "")
+        let onNewTab = NSMenuItem(title: "", action: #selector(AppController.toggleBookmarkBarOnNewTab(_:)), keyEquivalent: "")
+
+        switchLayout(to: .balanced)
+        XCTAssertFalse(app.validateUserInterfaceItem(always))
+        XCTAssertTrue(always.isHidden)
+
+        Tinker.set(true, for: .balancedBookmarkBar)
+        XCTAssertTrue(app.validateUserInterfaceItem(always))
+        XCTAssertFalse(always.isHidden)
+        XCTAssertEqual(always.state, .on)
+        XCTAssertFalse(app.validateUserInterfaceItem(onNewTab), "Always Show already covers new tabs")
+
+        app.toggleBookmarkBar(nil)
+        XCTAssertTrue(app.validateUserInterfaceItem(always))
+        XCTAssertEqual(always.state, .off)
+        XCTAssertTrue(app.validateUserInterfaceItem(onNewTab))
+        XCTAssertFalse(onNewTab.isHidden)
+
+        app.toggleBookmarkBar(nil)
+        XCTAssertFalse(PhiPreferences.GeneralSettings.alwaysShowBookmarkBar.loadValue())
+
+        app.toggleBookmarkBar(nil)
+        Tinker.set(nil, for: .balancedBookmarkBar)
+        Tinker.set(true, for: .balancedBookmarkBar)
+        XCTAssertTrue(LayoutMode.balanced.alwaysShowsBookmarkBar, "Turning the bar on again starts with it shown")
+    }
+
+    func testSidebarDropsItsBookmarksWhileTheBarShowsThem() throws {
+        switchLayout(to: .balanced)
+        let state = try makeState()
+        _ = try createBookmark(in: state, guid: "sidebar-row", url: "https://bookmark.example")
+        let controller = SidebarTabListViewController(state: state)
+        controller.loadViewIfNeeded()
+        controller.view.frame = NSRect(x: 0, y: 0, width: 320, height: 400)
+        controller.setActive(true)
+        defer { controller.setActive(false) }
+        controller.view.layoutSubtreeIfNeeded()
+        let outline = try XCTUnwrap(controller.view.subviews.compactMap {
+            ($0 as? NSScrollView)?.documentView as? SideBarOutlineView
+        }.first)
+        func listsBookmarks() -> Bool {
+            (0..<outline.numberOfRows).contains {
+                outline.item(atRow: $0) is Bookmark || outline.item(atRow: $0) is SpaceRootSidebarItem
+            }
+        }
+        XCTAssertTrue(waitUntil { listsBookmarks() })
+
+        Tinker.set(true, for: .balancedBookmarkBar)
+        XCTAssertTrue(waitUntil { !listsBookmarks() })
+        XCTAssertTrue(state.visibleBookmarkTabs.isEmpty)
+
+        Tinker.set(nil, for: .balancedBookmarkBar)
+        XCTAssertTrue(waitUntil { listsBookmarks() })
+
+        Tinker.set(true, for: .balancedBookmarkBar)
+        XCTAssertTrue(waitUntil { !listsBookmarks() })
+        switchLayout(to: .performance)
+        XCTAssertTrue(waitUntil { listsBookmarks() })
     }
 
     func testSwitchingToComfortableDetachesSplitBookmarkBindingWithoutRemovingSplit() throws {

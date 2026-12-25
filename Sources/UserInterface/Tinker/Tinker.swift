@@ -19,6 +19,8 @@ enum Tinker {
         case omniboxTextSize = "tinkerOmniboxTextSize"
         case pinnedTabColumns = "tinkerPinnedTabColumns"
         case compactPinnedTabs = "tinkerCompactPinnedTabs"
+        case balancedBookmarkBar = "tinkerBalancedBookmarkBar"
+        case balancedAlwaysShowBookmarkBar = "tinkerBalancedAlwaysShowBookmarkBar"
         case hiddenBalancedHeaderItems = "tinkerHiddenBalancedHeaderItems"
         case balancedHeaderOrder = "tinkerBalancedHeaderOrder"
         case hiddenComfortableHeaderItems = "tinkerHiddenComfortableHeaderItems"
@@ -38,6 +40,9 @@ enum Tinker {
             defaults.set(value, forKey: key.rawValue)
         } else {
             defaults.removeObject(forKey: key.rawValue)
+            if key == .balancedBookmarkBar {
+                defaults.removeObject(forKey: Key.balancedAlwaysShowBookmarkBar.rawValue)
+            }
         }
         if textSizeKeys.contains(key) {
             NotificationCenter.default.post(name: InterfaceTextSize.didChangeNotification, object: nil)
@@ -87,6 +92,10 @@ enum Tinker {
             columns: integer(.pinnedTabColumns, in: pinnedTabColumnsRange, from: defaults),
             isCompact: defaults.bool(forKey: Key.compactPinnedTabs.rawValue)
         )
+    }
+
+    static func balancedBookmarkBar(from defaults: UserDefaults = .standard) -> Bool {
+        defaults.bool(forKey: Key.balancedBookmarkBar.rawValue)
     }
 
     /// The layouts whose page header Tinker arranges, each on its own.
@@ -168,6 +177,30 @@ enum Tinker {
 
     private static func integer(_ key: Key, in range: ClosedRange<Int>, from defaults: UserDefaults) -> Int? {
         (defaults.object(forKey: key.rawValue) as? Int).map { min(max($0, range.lowerBound), range.upperBound) }
+    }
+}
+
+extension LayoutMode {
+    /// Whether bookmarks belong to the bookmark bar instead of the sidebar.
+    /// An opened bookmark is then an ordinary tab, not a state of its row.
+    var showsBookmarksInBar: Bool {
+        isTraditional || (self == .balanced && Tinker.balancedBookmarkBar())
+    }
+
+    /// The View menu's Always Show Bookmark Bar. Balanced keeps its own, on
+    /// at first: sharing Comfortable's could leave bookmarks out of sight as
+    /// soon as they leave the sidebar.
+    var alwaysShowsBookmarkBar: Bool {
+        guard self == .balanced else { return PhiPreferences.GeneralSettings.alwaysShowBookmarkBar.loadValue() }
+        return UserDefaults.standard.object(forKey: Tinker.Key.balancedAlwaysShowBookmarkBar.rawValue) as? Bool ?? true
+    }
+
+    func setAlwaysShowsBookmarkBar(_ shows: Bool) {
+        if self == .balanced {
+            Tinker.set(shows ? nil : false, for: .balancedAlwaysShowBookmarkBar)
+        } else {
+            UserDefaults.standard.set(shows, forKey: PhiPreferences.GeneralSettings.alwaysShowBookmarkBar.rawValue)
+        }
     }
 }
 

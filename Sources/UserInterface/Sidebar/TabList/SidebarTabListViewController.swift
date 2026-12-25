@@ -388,7 +388,7 @@ class SidebarTabListViewController: NSViewController {
     private static let backgroundRevealScrollDuration: TimeInterval = 0.4
 
     /// Flag to control whether bookmarks are shown in the sidebar
-    private var showBookmarks: Bool = true
+    private var showBookmarks = !PhiPreferences.GeneralSettings.loadLayoutMode().showsBookmarksInBar
     // Floating sidebars keep the controls visible; docked sidebars supply hover state.
     private var areCleanupButtonsVisible = true
     
@@ -628,6 +628,15 @@ class SidebarTabListViewController: NSViewController {
             }
             .store(in: &cancellables)
 
+        NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                guard let self, self.loadShowBookmarks() else { return }
+                self.refreshAllItems()
+                self.updateVisibleBookmarkTabs()
+            }
+            .store(in: &cancellables)
+
         NotificationCenter.default.publisher(for: InterfaceTextSize.didChangeNotification)
             .sink { [weak self] _ in self?.noteAllRowHeightsChanged() }
             .store(in: &cancellables)
@@ -641,6 +650,14 @@ class SidebarTabListViewController: NSViewController {
             .sink { [weak self] _ in self?.updateSeparatorButtonVisibility() }
             .store(in: &cancellables)
 
+    }
+
+    /// Returns whether bookmarks moved between the sidebar and the bookmark bar.
+    private func loadShowBookmarks() -> Bool {
+        let shows = !PhiPreferences.GeneralSettings.loadLayoutMode().showsBookmarksInBar
+        guard shows != showBookmarks else { return false }
+        showBookmarks = shows
+        return true
     }
 
     func setActive(_ active: Bool) {
@@ -657,6 +674,7 @@ class SidebarTabListViewController: NSViewController {
             return
         }
         isActive = true
+        _ = loadShowBookmarks()
         setupBindings()
         // Before the bookmark section: activating it can report an
         // already-applied store delivery, which opens the restore gate and
@@ -2276,7 +2294,7 @@ extension SidebarTabListViewController: NSOutlineViewDataSource {
 
                 AppLogDebug("[validateDrop] -> Root level drop, index: \(resolvedIndex), bookmarkSectionEnd: \(bookmarkSectionEnd)")
 
-                if resolvedIndex <= bookmarkSectionEnd {
+                if isRowInBookmarkSection(resolvedIndex) {
                     AppLogDebug("[validateDrop] -> In bookmark section, returning .move")
                     return .move
                 } else {
@@ -3147,7 +3165,7 @@ extension SidebarTabListViewController: NSOutlineViewDataSource {
                 let bookmarkSectionEnd = bookmarkSectionEnd()
                 AppLogDebug("[acceptDrop] -> Root level, index: \(resolvedIndex), bookmarkSectionEnd: \(bookmarkSectionEnd)")
                 
-                if resolvedIndex <= bookmarkSectionEnd {
+                if isRowInBookmarkSection(resolvedIndex) {
                     AppLogDebug("[acceptDrop] -> In bookmark section, calling handleDrop with nil parent")
                     dropResult = bookmarkSectionController.handleDrop(of: draggedBookmark, to: nil, at: resolvedIndex)
                 } else {
@@ -4734,8 +4752,10 @@ extension SidebarTabListViewController: TabSectionDelegate {
         return bookmark
     }
 
+    /// Nil while the sidebar lists no bookmarks: the tab then has its own row.
     private func backingBookmark(of tab: Tab) -> Bookmark? {
-        browserState.bookmarkGuidBacking(tab).flatMap { browserState.bookmarkManager.bookmark(withGuid: $0) }
+        guard showBookmarks else { return nil }
+        return browserState.bookmarkGuidBacking(tab).flatMap { browserState.bookmarkManager.bookmark(withGuid: $0) }
     }
 }
 

@@ -169,7 +169,11 @@ final class TabAreaContextMenuHelper: NSObject {
 
     @MainActor @objc private func newFolder() {
         guard let state = browserState else { return }
-        if isHorizontalLayout {
+        Self.newFolder(in: state)
+    }
+
+    @MainActor static func newFolder(in state: BrowserState) {
+        if state.layoutMode.showsBookmarksInBar {
             EditPinnedTabPresenter.presentModal(
                 mode: .newFolder,
                 from: state.windowController?.window
@@ -178,13 +182,9 @@ final class TabAreaContextMenuHelper: NSObject {
                 state.bookmarkManager.addFolder(title: folderName)
             }
         } else {
-            Self.newSidebarFolder(in: state)
+            let untitledName = NSLocalizedString("common.bookmarkFolder.defaultName", value: "Untitled", comment: "Default name for new bookmark folder in root")
+            state.bookmarkManager.addFolderWithEditing(title: untitledName, to: nil)
         }
-    }
-
-    @MainActor static func newSidebarFolder(in state: BrowserState) {
-        let untitledName = NSLocalizedString("common.bookmarkFolder.defaultName", value: "Untitled", comment: "Default name for new bookmark folder in root")
-        state.bookmarkManager.addFolderWithEditing(title: untitledName, to: nil)
     }
 
     @objc private func bookmarkAllTabs() {

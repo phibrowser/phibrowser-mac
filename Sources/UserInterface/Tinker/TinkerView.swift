@@ -25,6 +25,7 @@ struct TinkerView: View {
     @AppStorage(Tinker.Key.omniboxTextSize.rawValue) private var omniboxTextSize: Int?
     @AppStorage(Tinker.Key.pinnedTabColumns.rawValue) private var pinnedTabColumns: Int?
     @AppStorage(Tinker.Key.compactPinnedTabs.rawValue) private var compactPinnedTabs = false
+    @AppStorage(Tinker.Key.balancedBookmarkBar.rawValue) private var balancedBookmarkBar = false
     @State private var headers = Self.loadHeaders()
     @State private var headerLayout = Self.headerLayout(for: PhiPreferences.GeneralSettings.loadLayoutMode())
 
@@ -119,6 +120,16 @@ struct TinkerView: View {
                 )
             }
 
+            section(NSLocalizedString("tinker.bookmarks.sectionTitle", value: "Bookmarks", comment: "Tinker panel - Title of the section that chooses where bookmarks are shown")) {
+                switchRow(
+                    NSLocalizedString("tinker.bookmarks.alwaysUseBar", value: "Always use bookmark bar", comment: "Tinker panel - Switch that shows bookmarks in a bar below the address bar instead of in the sidebar, in the Balanced layout"),
+                    key: .balancedBookmarkBar, isOn: balancedBookmarkBar,
+                    unavailableNote: layoutModeRawValue == LayoutMode.balanced.rawValue
+                        ? nil
+                        : NSLocalizedString("tinker.bookmarks.otherLayoutsNote", value: "Only for the Balanced layout.", comment: "Tinker panel - Tooltip of the dimmed Always use bookmark bar switch while a layout other than Balanced is in use")
+                )
+            }
+
             section(
                 NSLocalizedString("tinker.header.sectionTitle", value: "Header buttons", comment: "Tinker panel - Title of the section that chooses which buttons the page header shows, and in what order; tabs beside it switch between the layouts"),
                 accessory: HStack(spacing: 8) {
@@ -201,7 +212,7 @@ struct TinkerView: View {
     private var hasChanges: Bool {
         pageMargin != nil || fullScreenWithoutMargin || pageCornerRadius != nil
             || sidebarTextSize != nil || addressBarTextSize != nil || omniboxTextSize != nil
-            || pinnedTabColumns != nil || compactPinnedTabs
+            || pinnedTabColumns != nil || compactPinnedTabs || balancedBookmarkBar
             || headers.contains { $0.value != .standard(in: $0.key) }
     }
 

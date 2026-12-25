@@ -265,11 +265,13 @@ Since 2026-12-25 the staged copy does not inherit the quarantine of the ZIP
 (`ditto --noqtn`). A browser that arrived through a web download hands its
 quarantine to the embedded ZIP, and a companion that inherited it ran
 translocated from a new path at each launch. On the Mac where this was
-traced, macOS then asked for Local Network access at every launch and the
-first launch waited about 2.5 s for Gatekeeper. Without the quarantine,
-Gatekeeper no longer assesses the companion on its own at its first launch.
-What vouches for it is the browser's signature, which seals the ZIP and
-which Gatekeeper does assess, and the digest and signature checks above. An
+traced, macOS then asked for Local Network access at every launch.
+
+The change neither shortens the first launch of a new build nor takes
+Gatekeeper out of it. Measured on that Mac with the first build that has the
+change, Gatekeeper assessed the unquarantined companion at its first launch
+as it had assessed the quarantined one (an online ticket lookup, no prompt),
+and in both cases about 2.5 s passed before any of Athena's code ran. An
 installation made before this change keeps its quarantine until a newer
 Athena replaces it.
 

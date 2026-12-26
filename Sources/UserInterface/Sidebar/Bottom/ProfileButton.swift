@@ -64,6 +64,10 @@ struct ProfileButton: NSViewRepresentable {
                     .sink { [weak self] _ in self?.updateAvatar() }
                     .store(in: &cancellables)
             }
+            SpaceManager.shared.$spaces
+                .receive(on: DispatchQueue.main)
+                .sink { [weak self] _ in self?.updateAvatar() }
+                .store(in: &cancellables)
             updateAvatar()
         }
 
@@ -81,9 +85,40 @@ struct ProfileButton: NSViewRepresentable {
                let avatar = NSImage(data: data) {
                 image = avatar
                 layer?.borderWidth = 1
+            } else if let initialImage = Self.spaceInitialImage() {
+                // Signed out: the person silhouette says nothing about which
+                // Profile this window is in, so show the active Space's
+                // initial in its color.
+                image = initialImage
+                layer?.borderWidth = 0
             } else {
                 image = NSImage(systemSymbolName: "person.crop.circle.fill", accessibilityDescription: nil)
                 layer?.borderWidth = 0
+            }
+        }
+
+        /// A filled circle with the active Space's first letter, or nil when
+        /// no Space is active yet.
+        private static func spaceInitialImage() -> NSImage? {
+            let manager = SpaceManager.shared
+            guard let space = manager.spaces.first(where: { $0.spaceId == manager.activeSpaceId }),
+                  let letter = space.name.trimmingCharacters(in: .whitespaces).first else { return nil }
+            let hex = space.colorHex.trimmingCharacters(in: CharacterSet(charactersIn: "#"))
+            let fill = UInt32(hex, radix: 16).map { NSColor(hex: Int($0)) } ?? NSColor.systemGray
+            let size = NSSize(width: 48, height: 48)
+            return NSImage(size: size, flipped: false) { rect in
+                fill.setFill()
+                NSBezierPath(ovalIn: rect).fill()
+                let text = String(letter).uppercased() as NSString
+                let attributes: [NSAttributedString.Key: Any] = [
+                    .font: NSFont.systemFont(ofSize: 24, weight: .semibold),
+                    .foregroundColor: NSColor.white,
+                ]
+                let textSize = text.size(withAttributes: attributes)
+                text.draw(at: NSPoint(x: (rect.width - textSize.width) / 2,
+                                      y: (rect.height - textSize.height) / 2),
+                          withAttributes: attributes)
+                return true
             }
         }
 

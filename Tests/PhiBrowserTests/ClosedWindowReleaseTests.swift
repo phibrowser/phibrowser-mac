@@ -19,10 +19,15 @@ final class ClosedWindowReleaseTests: XCTestCase {
     private var directory: URL!
     private var accountDirectory: URL!
     private var previousLayout: Any?
+    private var previousArrangeTipShown: Any?
+    /// The sidebar bottom bar watches its window only until this tip has shown.
+    private let arrangeTipShownKey = "oneTimePopoverShown.sidebarBottomBarArrange"
     private let manager = SpaceManager(observeAccountChanges: false)
 
     override func setUp() async throws {
         previousLayout = UserDefaults.standard.object(forKey: PhiPreferences.GeneralSettings.layoutModeKey)
+        previousArrangeTipShown = UserDefaults.standard.object(forKey: arrangeTipShownKey)
+        UserDefaults.standard.removeObject(forKey: arrangeTipShownKey)
         directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let account = Account(userID: "closed-window-release-test-\(UUID().uuidString)")
@@ -46,6 +51,7 @@ final class ClosedWindowReleaseTests: XCTestCase {
             try FileManager.default.removeItem(at: url)
         }
         UserDefaults.standard.set(previousLayout, forKey: PhiPreferences.GeneralSettings.layoutModeKey)
+        UserDefaults.standard.set(previousArrangeTipShown, forKey: arrangeTipShownKey)
         try await super.tearDown()
     }
 
@@ -98,6 +104,8 @@ final class ClosedWindowReleaseTests: XCTestCase {
             XCTAssertNotNil(slot)
             XCTAssertNotNil(spaceInstance)
             XCTAssertNotNil(state)
+            XCTAssertFalse(PhiPreferences.OneTimePopover.sidebarBottomBarArrange.hasShown,
+                           "The bottom bar must still be watching the window it closes with")
             close(shellWindow, chromiumWindows: &chromiumWindows)
         }
 

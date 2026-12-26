@@ -1115,6 +1115,15 @@ final class SpaceManager: ObservableObject {
     }
     private var pendingProfileChangeReopens: [String: PendingProfileChangeReopen] = [:]
 
+    /// Tabs of the live window a materialized ghost replaced during a profile
+    /// change. Chromium closes that window without a Recently Closed entry,
+    /// so the change has to reopen them.
+    private struct DisplacedTabs {
+        /// Slot whose window for the Space is the materialized one.
+        let slot: SpaceWindowSlot
+        let urls: [String]
+    }
+
     init(observeAccountChanges: Bool = true) {
         NotificationCenter.default.addObserver(self, selector: #selector(handleStoreWillClose),
                                                name: LocalStore.willCloseNotification, object: nil)
@@ -7363,9 +7372,15 @@ final class SpaceManager: ObservableObject {
     /// from `spaces`) and reopens the captured tabs. The user never leaves
     /// the Space. Tagged rows and URL rules stay with the Space.
     func changeProfile(spaceId: String, toProfileId newProfileId: String, expectedStoreIdentifier: UUID? = nil) {
+        changeProfile(spaceId: spaceId, toProfileId: newProfileId,
+                      expectedStoreIdentifier: expectedStoreIdentifier, displaced: nil)
+    }
+
+    private func changeProfile(spaceId: String, toProfileId newProfileId: String,
+                               expectedStoreIdentifier: UUID?, displaced: DisplacedTabs?) {
         guard acceptsStoreAction(from: expectedStoreIdentifier) else { return }
         guard let respawnSlot = prepareProfileChange(spaceId: spaceId, toProfileId: newProfileId,
-                                                     showAlerts: true) else { return }
+                                                     showAlerts: true, displaced: displaced) else { return }
         boundAccount?.localStorage.changeSpaceProfile(
             spaceId: spaceId,
             toProfileId: newProfileId
@@ -7410,17 +7425,32 @@ final class SpaceManager: ObservableObject {
     /// the respawn slot, which is legitimately nil when the Space was not
     /// active in any slot.
     ///
-    /// `showAlerts` is the ONE difference between the two callers. The
-    /// import-lock guard raises a user-facing synchronous `runPhiAlert` —
+    /// `showAlerts` tells the two callers apart: the local change (true)
+    /// continues once a parked window is rebuilt, the remote one waits for its
+    /// next round. It also decides how a refusal is reported. The import-lock
+    /// guard raises a user-facing synchronous `runPhiAlert` —
     /// correct for a rebind the user just asked for, wrong for one that arrived
     /// over the wire: it would pop a modal for an action the user never took,
     /// and the alert blocks the main thread INSIDE the engine's `@MainActor`
     /// hop until it is dismissed, stalling the shared round queue and settings
     /// sync with it. The remote path refuses silently instead and the entity is
     /// retried next round, exactly like §9.2's import-lock tombstone path.
+    ///
+    /// `displaced` carries the tabs an earlier materialization of this change
+    /// replaced. They join the captured tabs; when a guard refuses the change
+    /// or the next parked window cannot be rebuilt, they reopen in the
+    /// materialized window instead. After an account switch nothing reopens.
     private func prepareProfileChange(spaceId: String,
                                       toProfileId newProfileId: String,
-                                      showAlerts: Bool) -> SpaceWindowSlot?? {
+                                      showAlerts: Bool,
+                                      displaced: DisplacedTabs? = nil) -> SpaceWindowSlot?? {
+        var unclaimed = displaced
+        let reopenUnclaimed = {
+            guard let tabs = unclaimed else { return }
+            unclaimed = nil
+            self.reopenDisplacedTabs(tabs, spaceId: spaceId)
+        }
+        defer { reopenUnclaimed() }
         guard spaceId != LocalStore.defaultSpaceId else {
             AppLogWarn("[SpaceManager] refusing to change the default space's profile")
             return nil
@@ -7447,6 +7477,8 @@ final class SpaceManager: ObservableObject {
         guard !ImportTargetLock.shared.isImporting(into: spaceId) else {
             AppLogWarn("[SpaceManager] refusing to change profile of space \(spaceId): import in progress")
             if showAlerts {
+                // Before the alert: it blocks until the user dismisses it.
+                reopenUnclaimed()
                 let configuration = PhiAlertAppKitConfiguration(
                     title: NSLocalizedString("spaces.importProgress.changeProfileBlocked.title", value: "Can’t change this Space’s profile yet",
                         comment: "Title shown when changing a Space's profile is blocked by an in-progress import"
@@ -7487,8 +7519,8 @@ final class SpaceManager: ObservableObject {
         // parked window under a profile its Space no longer names.
         if let ghostWindowId = parkedGhostWindowId(forSpaceId: spaceId) {
             // The third fallback is the expected one here, not a defensive
-            // tail: a ghost Space has no live window by definition, so a user
-            // who re-profiles one from a windowless app reaches it every time.
+            // tail: a ghost Space often has no live window, so a user who
+            // re-profiles one from a windowless app reaches it every time.
             // What it mints is therefore paired per `reclaimMintedSlot`.
             let hostSlot = keySlot ?? slots.first
             let slot = hostSlot ?? createSlot(initialSpaceId: spaceId)
@@ -7496,16 +7528,29 @@ final class SpaceManager: ObservableObject {
             // Resolve the actual store even when the initial command was unscoped.
             // Profile loading can finish after a different account has bound.
             let originatingStoreIdentifier = storeIdentifier
-            slot.materializeParkedGhost(windowId: ghostWindowId, spaceId: spaceId) { [weak self] ok in
+            let carried = unclaimed
+            unclaimed = nil
+            var urls = carried?.urls ?? []
+            slot.materializeParkedGhost(windowId: ghostWindowId, spaceId: spaceId, onDisplaced: {
+                urls += Self.reopenableURLs(of: $0)
+            }) { [weak self] ok in
                 guard let self, let originatingStoreIdentifier,
                       self.acceptsStoreAction(from: originatingStoreIdentifier) else { return }
                 guard ok else {
+                    if let carried {
+                        self.reopenDisplacedTabs(carried, spaceId: spaceId)
+                    }
                     self.reclaimMintedSlot(slot, mintedForThisAttempt: hostSlot == nil)
                     return
                 }
+                let displaced = DisplacedTabs(slot: slot, urls: urls)
                 if showAlerts {
                     self.changeProfile(spaceId: spaceId, toProfileId: newProfileId,
-                                       expectedStoreIdentifier: originatingStoreIdentifier)
+                                       expectedStoreIdentifier: originatingStoreIdentifier,
+                                       displaced: displaced)
+                } else {
+                    // The sync round retries later, if at all.
+                    self.reopenDisplacedTabs(displaced, spaceId: spaceId)
                 }
             }
             return nil
@@ -7517,8 +7562,10 @@ final class SpaceManager: ObservableObject {
         // Capture before closing anything. Pinned tabs are excluded because
         // they are restored from their configured Space/Profile/App scope;
         // new-tab pages are excluded as well. keySlot first so the focused
-        // window's tabs lead the reopened order.
-        var reopenURLs: [String] = []
+        // window's tabs lead the reopened order, after any tabs a
+        // materialized ghost displaced.
+        var reopenURLs = unclaimed?.urls ?? []
+        unclaimed = nil
         var respawnSlot: SpaceWindowSlot?
         var orderedSlots: [SpaceWindowSlot] = []
         if let keySlot { orderedSlots.append(keySlot) }
@@ -7528,10 +7575,7 @@ final class SpaceManager: ObservableObject {
                 respawnSlot = slot
             }
             guard let controller = slot.windowController(for: spaceId) else { continue }
-            let urls = controller.browserState.normalTabs
-                .compactMap(\.url)
-                .filter { !$0.isEmpty && !$0.isNTP }
-            reopenURLs.append(contentsOf: urls)
+            reopenURLs.append(contentsOf: Self.reopenableURLs(of: controller))
         }
         AppLogInfo("[SpaceManager] changeProfile: captured \(reopenURLs.count) tab(s); respawn slot \(respawnSlot == nil ? "NOT found" : "found")")
         if !reopenURLs.isEmpty || respawnSlot != nil {
@@ -7542,6 +7586,34 @@ final class SpaceManager: ObservableObject {
             )
         }
         return .some(respawnSlot)
+    }
+
+    /// The tabs a profile change reopens for `controller`'s window.
+    private static func reopenableURLs(of controller: SpaceSessionWindowController) -> [String] {
+        controller.browserState.normalTabs
+            .compactMap(\.url)
+            .filter { !$0.isEmpty && !$0.isNTP }
+    }
+
+    /// Reopens displaced tabs in the materialized window, for a profile change
+    /// that is not going on now. Strict creation: a window that is gone must
+    /// not send them to a new window on another profile.
+    private func reopenDisplacedTabs(_ displaced: DisplacedTabs, spaceId: String) {
+        guard !displaced.urls.isEmpty else { return }
+        guard let controller = displaced.slot.windowController(for: spaceId),
+              let bridge = ChromiumLauncher.sharedInstance().bridge,
+              bridge.responds(to: #selector(PhiChromiumBridgeProtocol
+                  .createNewTabStrictly(withUrl:windowId:focusAfterCreate:))) else {
+            AppLogWarn("[SpaceManager] changeProfile: no window of \(spaceId) to reopen \(displaced.urls.count) displaced tab(s) in")
+            return
+        }
+        var reopened = 0
+        for (index, url) in displaced.urls.enumerated()
+        where bridge.createNewTabStrictly(withUrl: url, windowId: Int64(controller.windowId),
+                                          focusAfterCreate: index == 0) {
+            reopened += 1
+        }
+        AppLogInfo("[SpaceManager] changeProfile: reopened \(reopened) of \(displaced.urls.count) displaced tab(s) of \(spaceId) in window \(controller.windowId)")
     }
 
     /// Everything `changeProfile` does AFTER the store write.
@@ -10427,8 +10499,13 @@ final class SpaceWindowSlot: ObservableObject {
     /// profile load may be asynchronous); on failure nothing is on screen,
     /// nothing is said to the user beyond the log line, and the records are
     /// exactly as retryable as the failure was.
+    ///
+    /// `onDisplaced` runs just before a successful `completion` when the
+    /// rebuilt window replaced a live one of the same Space here. That window
+    /// closes on the next turn, so its tabs are still readable.
     func materializeParkedGhost(windowId: Int, spaceId: String,
                                 reservedWindowId: Int = 0,
+                                onDisplaced: ((SpaceSessionWindowController) -> Void)? = nil,
                                 completion: @escaping (Bool) -> Void) {
         let timing = hostedSpawnTimings[spaceId]
         guard let manager else {
@@ -10501,6 +10578,7 @@ final class SpaceWindowSlot: ObservableObject {
                     return
                 }
                 let consumed = manager.consumeParkedGhost(windowId: windowId)
+                let live = self.windowsBySpaceId[spaceId]
                 // The intent claim: the coordinator's first-priority pending-spawn
                 // lookup resolves the arriving window to THIS slot and Space via
                 // `currentSpawn`, and `registerWindow` applies the inherited
@@ -10574,6 +10652,9 @@ final class SpaceWindowSlot: ObservableObject {
                     }
                 }
                 AppLogInfo("[SpaceWindowSlot] materialize(\(spaceId)): window \(windowId) rebuilt live")
+                if let live, self.windowsBySpaceId[spaceId] !== live {
+                    onDisplaced?(live)
+                }
                 completion(true)
             }
         }

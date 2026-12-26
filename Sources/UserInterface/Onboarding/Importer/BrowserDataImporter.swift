@@ -93,6 +93,8 @@ struct BrowserImportAnalytics {
                 return "cookies"
             case ImportDataType.extensions.rawValue:
                 return "extensions"
+            case ImportDataType.passwords.rawValue:
+                return "passwords"
             default:
                 return nil
             }

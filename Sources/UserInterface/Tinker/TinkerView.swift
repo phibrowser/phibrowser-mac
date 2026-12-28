@@ -338,23 +338,26 @@ struct TinkerView: View {
         unavailableNote: String? = nil,
         @ViewBuilder control: (String) -> some View
     ) -> some View {
-        HStack(spacing: 8) {
+        let dimming = unavailableNote == nil ? 1 : 0.4
+        return HStack(spacing: 8) {
+            Text(title)
+                .font(.system(size: 13))
+                .themedForeground(.textPrimary)
+                .lineLimit(1)
+                .accessibilityHidden(true)
+                .opacity(dimming)
+            Spacer(minLength: 8)
+            // Before the control, which then stays at the card's edge.
+            resetButton(isChanged: isChanged) { Tinker.set(nil, for: key) }
             HStack(spacing: 8) {
-                Text(title)
-                    .font(.system(size: 13))
-                    .themedForeground(.textPrimary)
-                    .lineLimit(1)
-                    .accessibilityHidden(true)
-                Spacer(minLength: 8)
                 control(title)
             }
             .disabled(unavailableNote != nil)
             .compositingGroup()
-            .opacity(unavailableNote == nil ? 1 : 0.4)
-            .contentShape(Rectangle())
-            .help(unavailableNote ?? "")
-            resetButton(isChanged: isChanged) { Tinker.set(nil, for: key) }
+            .opacity(dimming)
         }
+        .contentShape(Rectangle())
+        .help(unavailableNote ?? "")
         .frame(height: 38)
     }
 
@@ -416,7 +419,7 @@ struct TinkerView: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help(title)
+        .help(isChanged ? title : "")
         .accessibilityLabel(title)
         .opacity(isChanged ? 1 : 0)
         .animation(.easeOut(duration: 0.12), value: isChanged)

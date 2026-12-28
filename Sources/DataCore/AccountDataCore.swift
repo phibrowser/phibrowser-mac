@@ -188,6 +188,31 @@ final class AccountDataCore: @unchecked Sendable {
     @MainActor private var madeSharedDevice: DataCoreSharedDevice?
     /// Feed the item from the sync status and the sync report.
     private var sharedDeviceFollow: [DataCoreSyncStatusObservation] = []
+    /// The key-service works of this account's mount, one at a time.
+    @MainActor let keyServiceWorks = DataCoreKeyServiceWorks()
+    /// Another device's request to start sync over: the "Was that you?" alert
+    /// and the banner of Settings → Sync (docs/phi-data-core.md, "Starting
+    /// sync over"). Nil for a store that never syncs, and in a process that
+    /// hosts XCTest, which must show no alert.
+    @MainActor var startOverRequests: DataCoreStartOverCenter? {
+        if let madeStartOverRequests { return madeStartOverRequests }
+        guard DataCoreStartOverCenter.isOffered(owner, buildSupportsAuthentication: PhiBuildCapabilities.supportsAuthentication,
+                                                offersStartOver: DataCoreSyncBackend.offersStartOver),
+              !DataCoreTestIsolation.isHostingTests else { return nil }
+        let accountID = accountID
+        let made = DataCoreStartOverCenter(
+            source: self, works: keyServiceWorks,
+            presenter: DataCoreStartOverAlertPresenter(openAccountPage: {
+                NSWorkspace.shared.open(DataCoreStartOverText.accountPageURL)
+            }),
+            isCurrentAccount: { AccountController.shared.account?.userID == accountID },
+            note: { AppLogInfo("[DataCoreSync] start over: \($0)") })
+        madeStartOverRequests = made
+        return made
+    }
+    @MainActor private var madeStartOverRequests: DataCoreStartOverCenter?
+    /// Feed it from the sync status and the ends of the rounds.
+    private var startOverFollow: [DataCoreSyncStatusObservation] = []
     /// Asks for the passphrases again when the unlock reaches `ready`.
     private var keysOnReady: DataCoreSyncStatusObservation?
     /// What the current mount's store holds (step M8): read again after each
@@ -280,6 +305,18 @@ final class AccountDataCore: @unchecked Sendable {
                 DispatchQueue.main.async { MainActor.assumeIsolated { self?.sharedDevice?.take(report) } }
             },
         ]
+        startOverFollow = [
+            syncStatus.observe { [weak self] state in
+                DispatchQueue.main.async { MainActor.assumeIsolated { self?.startOverRequests?.take(state) } }
+            },
+            // While the stream is down no notice comes: the ends of the
+            // core's own polls ask instead.
+            syncReport.observe { [weak self] report in
+                guard let self, let report, !report.roundRunning,
+                      let effects = self.lock.withLock({ self.effects }), !effects.streamIsOpen else { return }
+                self.checkStartOverRequests(.fallback)
+            },
+        ]
         launchMirror = syncStatus.observe { state in
             if let paired = DataCoreLaunchAnalytics.paired(state) { DataCoreLaunchAnalytics.record(paired: paired) }
         }
@@ -305,8 +342,14 @@ final class AccountDataCore: @unchecked Sendable {
             NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification,
                                                               object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.requestSync(.foreground, reason: "wake") }
+                self?.checkStartOverRequests(.wake)
             },
         ]
+    }
+
+    /// Reads another device's request to start sync over, on the main actor.
+    private func checkStartOverRequests(_ trigger: DataCoreStartOverCenter.Trigger) {
+        Task { @MainActor [weak self] in await self?.startOverRequests?.check(trigger) }
     }
 
     /// The observers of `init`'s sync triggers.
@@ -329,8 +372,8 @@ final class AccountDataCore: @unchecked Sendable {
 
     /// The core's notices about requests to start sync over (ABI 1.62), on
     /// the main thread; they name nothing and can come when nothing changed.
-    /// The Sync pane and its setup read again on each, beside their 3-second
-    /// reads.
+    /// The setup's waiting page reads its own request again on each, beside
+    /// its 3-second reads; `startOverRequests` reads those of other devices.
     let startOverNotices = PassthroughSubject<Void, Never>()
 
     /// Asking to start sync over (ABI 1.64) in the setup of the current mount:
@@ -396,22 +439,24 @@ final class AccountDataCore: @unchecked Sendable {
     }
 
     /// The requests of other devices that wait for an approval (ABI 1.60);
-    /// nil without a mount that may sync.
+    /// nil without a mount that may sync. Like the two decisions below it
+    /// takes the mount that stands and never opens one: the core's notice and
+    /// the user's answer can come while the mount closes.
     func listJoinRequests() async -> Phi_Host_V1_JoinRequests? {
-        guard syncAllowed, let session = try? await session() else { return nil }
+        guard syncAllowed, let session = readModel?.session else { return nil }
         return try? await session.listJoinRequests()
     }
 
     /// Approves a request after the user compared `code` (ABI 1.60); the
     /// account key never leaves the core. nil when the work did not run.
     func approveJoinRequest(_ id: String, code: String) async -> Phi_Host_V1_JoinRequestDecisionOutcome? {
-        guard syncAllowed, let session = try? await session() else { return nil }
+        guard syncAllowed, let session = readModel?.session else { return nil }
         return try? await session.approveJoinRequest(id, verificationCode: code)
     }
 
     /// Denies a request (ABI 1.60). nil when the work did not run.
     func denyJoinRequest(_ id: String) async -> Phi_Host_V1_JoinRequestDecisionOutcome? {
-        guard syncAllowed, let session = try? await session() else { return nil }
+        guard syncAllowed, let session = readModel?.session else { return nil }
         return try? await session.denyJoinRequest(id)
     }
 
@@ -786,9 +831,10 @@ final class AccountDataCore: @unchecked Sendable {
                 }
                 // A request to start sync over was made or ended, or the
                 // stream connected anew (ABI 1.62; only where the mount
-                // offers starting over): the Sync pane reads again.
+                // offers starting over): the pending request is read again.
                 session.onStartOverNotice { [weak self] in
                     DispatchQueue.main.async { self?.startOverNotices.send() }
+                    self?.checkStartOverRequests(.notice)
                 }
                 AppLogInfo("[PhiDataCore] mounted account \(accountID) at revision \(session.mounted.revision)")
                 // A runtime that ends without the app's close (it was
@@ -1290,7 +1336,7 @@ final class AccountDataCore: @unchecked Sendable {
     }
 }
 
-extension AccountDataCore: DataCoreDevicePaneSource {}
+extension AccountDataCore: DataCoreDevicePaneSource, DataCoreStartOverSource {}
 
 /// The device key of an account in the Keychain (`DeviceKeyStore`), with the
 /// replacement of ABI 1.43: the candidate and the replaced key are items of

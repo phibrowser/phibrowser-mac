@@ -336,11 +336,10 @@ Their exact applicability must be reviewed against the tested build.
   [replace confirmation](../Sources/Sync/Keys/UI/ReplaceLocalConfirmView.swift),
   [local data reset](../Sources/Sync/Phi/PhiLocalDataReset.swift),
   [self-removal contract](../Sources/Sync/Keys/UI/SelfRevokeStrings.swift).
-- [Start-over request pages](../Sources/Sync/Keys/UI/ResetRequestViews.swift),
-  [request journal](../Sources/Sync/Keys/SyncResetRequestJournal.swift),
-  [answering a request](../Sources/Sync/Keys/SyncResetApprovalCenter.swift),
-  [“Was that you?” alert](../Sources/Sync/Keys/UI/SyncResetApprovalAlert.swift),
-  [approval and denial rules](../Sources/Sync/Keys/DeviceApprovalService.swift).
+- [Start-over request pages](../Sources/UserInterface/Preferences/Devices/DataCoreSetupView.swift),
+  [answering a request](../Sources/DataCore/DataCoreStartOverCenter.swift),
+  [“Was that you?” alert](../Sources/DataCore/DataCoreStartOverAlert.swift),
+  [the rules](phi-data-core.md) ("Starting sync over").
 - [Registered settings](../Sources/Sync/Phi/SyncableSettings.swift),
   [Space merge](../Sources/Sync/Phi/SyncableSpaces.swift),
   [owned items](../Sources/Sync/Phi/SyncableOwnedItems.swift),

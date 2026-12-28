@@ -734,6 +734,11 @@ only. A Mac set up for sync answers the request as the next section describes.
 
 ### Answering a request to start over on a Mac that is set up for sync
 
+> The app answers through the data core now. The "Was that you?" alert, the code step and the
+> banner keep the texts, buttons and rules described here; when the request is read, what closes
+> the alert and which code does it are in [Phi data core integration](phi-data-core.md),
+> "Starting sync over".
+
 PHI-2002, the enrolled side (design §3.5 and §3.7). When another Mac has asked to
 start over, a Mac that holds the account key is asked "Was that you?" and can let
 that Mac join instead, decline, or leave the question open. Nothing here deletes or

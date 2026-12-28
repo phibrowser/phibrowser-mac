@@ -769,45 +769,47 @@ final class StartOverAnsweringTests: XCTestCase {
                                                      startOverRequests: true).startOverRequests)
     }
 
+    /// The pane keeps no such request itself: every answer of its list goes
+    /// to the center that the alert reads too, and none of a read whose
+    /// account is no longer bound.
     @MainActor
-    func testThePaneKeepsTheRequestApartAndDropsItWhenItCannotAnswer() async {
+    func testThePaneHandsTheRequestOnAndKeepsItApart() async {
         var request = Phi_Host_V1_StartOverRequest()
         request.joinRequestID = "join-9"
-        request.name = "Old Mac"
-        request.platform = "macOS"
-        request.verificationCode = "K7QP-3M2A"
-        request.createdMs = 1_796_000_000_000
-        request.executeAfterMs = 1_796_172_800_000
-        request.approvable = true
         let source = StartOverListing()
         source.startOver = request
         let work = DataCoreDevicePaneWork()
+        var handed: [Phi_Host_V1_JoinRequests] = []
+        work.listed = { handed.append($0) }
         await work.refreshRequests(source, mayApprove: true)
-        XCTAssertEqual(work.startOver, request)
+        XCTAssertEqual(handed.map(\.startOver), [request])
         XCTAssertTrue(work.requests.isEmpty)
-        // An unanswered read keeps it; a list without it drops it.
-        source.outcome = .unavailable
-        await work.refreshRequests(source, mayApprove: true)
-        XCTAssertEqual(work.startOver, request)
-        source.outcome = .listed
-        source.startOver = nil
-        await work.refreshRequests(source, mayApprove: true)
-        XCTAssertNil(work.startOver)
-        // Not while this Mac's sync is not ready, not signed in, or after
-        // another account was bound.
-        source.startOver = request
-        await work.refreshRequests(source, mayApprove: true)
         await work.refreshRequests(source, mayApprove: false)
-        XCTAssertNil(work.startOver)
-        await work.refreshRequests(source, mayApprove: true)
-        source.outcome = .notSignedIn
-        await work.refreshRequests(source, mayApprove: true)
-        XCTAssertNil(work.startOver)
-        source.outcome = .listed
-        await work.refreshRequests(source, mayApprove: true)
-        XCTAssertNotNil(work.startOver)
+        XCTAssertEqual(handed.count, 1)
+        let read = Task { @MainActor in await work.refreshRequests(source, mayApprove: true) }
+        await Task.yield()
         work.reset()
-        XCTAssertNil(work.startOver)
+        await read.value
+        XCTAssertEqual(handed.count, 1)
+    }
+
+    /// The center and the pane send through the same works of the mount.
+    @MainActor
+    func testThePaneRunsItsWorksAfterThoseOfTheMount() async {
+        let works = DataCoreKeyServiceWorks()
+        let work = DataCoreDevicePaneWork()
+        work.works = works
+        var order: [String] = []
+        let first = Task { @MainActor in
+            await works.run {
+                try? await Task.sleep(for: .milliseconds(30))
+                order.append("center")
+            }
+        }
+        await Task.yield()
+        await work.run { order.append("pane") }
+        await first.value
+        XCTAssertEqual(order, ["center", "pane"])
     }
 
     func testEachAnswerHasItsMessage() {

@@ -136,6 +136,8 @@ final class DataCoreStreams: @unchecked Sendable {
         let stream: Phi_Host_V1_EffectToken
         var connection: DataCoreStreamConnection?
         var cancelled = false
+        /// The service answered 200 and the body has not ended.
+        var isOpen = false
         init(stream: Phi_Host_V1_EffectToken) {
             self.stream = stream
         }
@@ -151,6 +153,11 @@ final class DataCoreStreams: @unchecked Sendable {
         self.answers = answers
         self.endpoint = endpoint
         self.transport = transport
+    }
+
+    /// Whether the service keeps the stream open now.
+    var isOpen: Bool {
+        lock.withLock { current.map { $0.isOpen && !$0.cancelled } ?? false }
     }
 
     /// The request that opens the stream: a GET of the core's path and query
@@ -226,6 +233,7 @@ final class DataCoreStreams: @unchecked Sendable {
                     return
                 }
                 open = status == 200
+                lock.withLock { run.isOpen = open }
                 if !open {
                     // Only a 200 has a body that the core reads.
                     cancel(run)

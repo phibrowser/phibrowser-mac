@@ -572,13 +572,34 @@ enum DataCoreDeviceListing: Equatable {
     case unavailable
 }
 
+/// The key-service works of an account's mount that the Sync pane and
+/// `DataCoreStartOverCenter` send, one after the other. The core runs one such
+/// work of a mount at a time and answers another that arrives meanwhile with
+/// `busy`, doing nothing.
+@MainActor
+final class DataCoreKeyServiceWorks {
+    private var tail: Task<Void, Never>?
+
+    nonisolated init() {}
+
+    /// Runs `work` after every work that `run` was given before it has ended.
+    func run<T: Sendable>(_ work: @escaping @MainActor () async -> T) async -> T {
+        let previous = tail
+        let task = Task { @MainActor () -> T in
+            await previous?.value
+            return await work()
+        }
+        tail = Task { @MainActor in _ = await task.value }
+        return await task.value
+    }
+}
+
 /// The Sync pane's work with the key service (docs/phi-data-core.md, "Device
 /// management (step A7b)"): the device list, the requests that wait for an
 /// approval, and, through `run`, the decisions and the cleanups.
 ///
-/// The core runs one such work of a mount at a time and answers another that
-/// arrives meanwhile with `busy`, doing nothing. So the pane's own works run
-/// one after the other here and never meet each other. Before (device run of
+/// The pane's works run one after the other (`DataCoreKeyServiceWorks`) and
+/// never meet each other. Before (device run of
 /// 2026-12-07) the list read when the pane opened met the first request poll,
 /// was answered `busy`, the card showed only "Setup is still busy…" and no
 /// later read was made while the pane stayed open. A list read that still
@@ -592,32 +613,24 @@ final class DataCoreDevicePaneWork {
     private(set) var requests: [Phi_Host_V1_PendingJoinRequest] = [] {
         willSet { willChange() }
     }
-    /// Another device's request to start sync over (core ABI 1.61), listed
-    /// apart from `requests`; only where the mount offers starting over
-    /// (`OpenRequest.start_over_requests`), and only while this Mac can
-    /// answer it (its sync is ready).
-    private(set) var startOver: Phi_Host_V1_StartOverRequest? {
-        willSet { willChange() }
-    }
     /// A list read that the core answered `busy`: the next poll reads again.
     private(set) var devicesOwed = false
     /// Called before `devices` or `requests` change (the pane's
     /// `objectWillChange`).
     var willChange: () -> Void = {}
-    private var tail: Task<Void, Never>?
+    /// Takes each answer of the request list: another device's request to
+    /// start sync over (core ABI 1.61) comes with it, apart from `requests`,
+    /// and `DataCoreStartOverCenter` keeps it.
+    var listed: (Phi_Host_V1_JoinRequests) -> Void = { _ in }
+    /// The works of the bound account's mount.
+    var works = DataCoreKeyServiceWorks()
     private var generation = 0
 
     init() {}
 
-    /// Runs `work` after every work that `run` was given before it has ended.
+    /// Runs `work` after every work that was given before it has ended.
     func run<T: Sendable>(_ work: @escaping @MainActor () async -> T) async -> T {
-        let previous = tail
-        let task = Task { @MainActor () -> T in
-            await previous?.value
-            return await work()
-        }
-        tail = Task { @MainActor in _ = await task.value }
-        return await task.value
+        await works.run(work)
     }
 
     /// Another account (or none) is bound: what was read is dropped, and the
@@ -627,7 +640,6 @@ final class DataCoreDevicePaneWork {
         devicesOwed = false
         if devices != .loading { devices = .loading }
         if !requests.isEmpty { requests = [] }
-        if startOver != nil { startOver = nil }
     }
 
     /// Reads the account's devices. A list already shown stays while the read
@@ -661,26 +673,22 @@ final class DataCoreDevicePaneWork {
         }
     }
 
-    /// Reads the waiting requests and a request to start sync over; none
-    /// while this Mac cannot approve (`mayApprove` false: its sync is not
-    /// ready).
+    /// Reads the waiting requests; none while this Mac cannot approve
+    /// (`mayApprove` false: its sync is not ready).
     func refreshRequests(_ source: DataCoreDevicePaneSource?, mayApprove: Bool) async {
         guard mayApprove, let source else {
             if !requests.isEmpty { requests = [] }
-            if startOver != nil { startOver = nil }
             return
         }
         let generation = generation
         let answer = await run { await source.listJoinRequests() }
         guard generation == self.generation, let answer else { return }
+        listed(answer)
         switch answer.outcome {
         case .listed:
             if requests != answer.requests { requests = answer.requests }
-            let pending = answer.hasStartOver ? answer.startOver : nil
-            if startOver != pending { startOver = pending }
         case .notSignedIn:
             if !requests.isEmpty { requests = [] }
-            if startOver != nil { startOver = nil }
         // Unanswered or busy: the rows stay until the next read.
         case .unavailable, .busy, .unspecified, .UNRECOGNIZED(_): break
         }
@@ -694,7 +702,7 @@ final class DataCoreDevicePaneWork {
     }
 }
 
-/// What the Sync pane tells the user after answering another device's
+/// What the user is told after answering another device's
 /// request to start sync over (core ABI 1.61; the development line's
 /// `SyncResetAnswerOutcome` at `3d5863f2`). The approval is the request's
 /// join request approved with the code that the user compared; the decline is
@@ -706,7 +714,7 @@ enum DataCoreStartOverAnswer: Equatable, Sendable {
     /// user is warned so.
     case declined
     /// The answer did not go through, or the request no longer waits; the
-    /// pane says why with the outcome's text (`DataCoreJoinRequestText`).
+    /// alert says why with the outcome's text (`DataCoreJoinRequestText`).
     case failed(Phi_Host_V1_JoinRequestDecisionOutcome?)
 
     /// The answer of an approval or a decline. A request that no longer

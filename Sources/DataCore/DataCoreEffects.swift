@@ -180,6 +180,9 @@ final class DataCoreEffects: @unchecked Sendable {
         streams.close(stream)
     }
 
+    /// Whether the invalidation stream is open now.
+    var streamIsOpen: Bool { streams.isOpen }
+
     /// The session closes: its stream ends with it.
     func closeStreams() {
         streams.closeAll()

@@ -99,6 +99,7 @@ final class StreamTests: XCTestCase {
         XCTAssertEqual(answers.completions.first?.streamOpened.head.status, 503)
         XCTAssertEqual(answers.completions.first?.streamOpened.head.retryAfter, ["120"])
         XCTAssertTrue(answers.bytes.isEmpty)
+        XCTAssertFalse(effects.streamIsOpen)
         effects.closeStreams()
     }
 
@@ -128,14 +129,19 @@ final class StreamTests: XCTestCase {
                                chunks: [Data(": heartbeat\n\n".utf8)], finish: false))
         let answers = FakeAnswers()
         let effects = effects(answers)
+        XCTAssertFalse(effects.streamIsOpen)
         effects.handle(openEffect())
+        // Asked for, and not answered yet.
+        XCTAssertFalse(effects.streamIsOpen)
         await eventually { answers.bytes.count == 1 }
+        XCTAssertTrue(effects.streamIsOpen)
         XCTAssertEqual(FakeHost.stopCount, 0)
         // Another stream's close changes nothing.
         effects.streamClosed(token(serial: 99))
         try? await Task.sleep(for: .milliseconds(100))
         XCTAssertEqual(FakeHost.stopCount, 0)
         effects.streamClosed(token())
+        XCTAssertFalse(effects.streamIsOpen)
         await eventually { FakeHost.stopCount == 1 }
         effects.closeStreams()
     }

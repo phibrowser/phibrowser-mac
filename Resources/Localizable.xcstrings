@@ -146047,6 +146047,360 @@
         }
       }
     },
+    "sync.resetApproval.prompt.approve" : {
+      "comment" : "Alert button: the request to start sync over was the user's own; approves the requesting Mac so it joins sync and nothing is deleted",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ja, den anderen Mac beitreten lassen"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Yes, let that Mac join"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sí, permitir que ese Mac se una"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Oui, autoriser cet autre Mac à rejoindre le compte"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "はい、そのMacを参加させる"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "예, 그 Mac의 참여 허용"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ja, voeg die Mac toe"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "是，让那台 Mac 加入"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "是，讓那部 Mac 加入"
+          }
+        }
+      }
+    },
+    "sync.resetApproval.prompt.decline" : {
+      "comment" : "Alert button: the user did not ask to start sync over; declines the request",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nein, das war ich nicht"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No, it wasn’t me"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No, no fui yo"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Non, ce n'était pas moi"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "いいえ、自分ではありません"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "아니요, 내가 요청하지 않았어요"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nee, dat was ik niet"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "否，不是我"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "否，不是我"
+          }
+        }
+      }
+    },
+    "sync.resetApproval.prompt.message" : {
+      "comment" : "Alert text on a Mac set up for sync when another Mac asked to start sync over; %1$@ is the requesting Mac's name, %2$@ its platform such as macOS, %3$@ the date and time it asked, %4$@ the date and time from which that Mac can delete the account's sync data",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "„%1$@“ (%2$@) hat am %3$@ angefragt, die für diesen Account gespeicherten Synchronisierungsdaten zu löschen und die Synchronisierung neu zu beginnen. Der andere Mac kann sie ab %4$@ löschen.\n\nWähle nur dann „Ja“, wenn du das auf dem anderen Mac angefragt hast: Der andere Mac erhält dann Zugriff auf deine synchronisierten Daten, und es wird nichts gelöscht. Wenn du den anderen Mac nicht kennst, wähle „Nein“."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%1$@” (%2$@) asked on %3$@ to delete the sync data stored for this account and start sync over. That Mac can delete it from %4$@.\n\nChoose Yes only if you asked for this on that Mac: that Mac then gets access to your synced data, and nothing is deleted. If you don’t recognize this Mac, choose No."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%1$@” (%2$@) solicitó el %3$@ eliminar los datos de sincronización almacenados para esta cuenta y empezar la sincronización de cero. Ese Mac podrá eliminarlos a partir del %4$@.\n\nElige Sí solo si lo solicitaste tú en ese Mac: ese Mac obtendrá entonces acceso a tus datos sincronizados y no se eliminará nada. Si no reconoces ese Mac, elige No."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "« %1$@ » (%2$@) a demandé le %3$@ à supprimer les données de synchronisation stockées pour ce compte et à recommencer la synchronisation à zéro. Cet autre Mac pourra les supprimer à partir du %4$@.\n\nChoisissez Oui uniquement si vous avez fait cette demande sur cet autre Mac : il aura alors accès à vos données synchronisées, et rien ne sera supprimé. Si vous ne reconnaissez pas cet autre Mac, choisissez Non."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%1$@」（%2$@）が%3$@に、このアカウント用に保存されている同期データを削除して同期を始め直すことをリクエストしました。そのMacは%4$@以降にデータを削除できます。\n\nそのMacでご自身がリクエストした場合にのみ「はい」を選択してください。その場合、そのMacは同期済みのデータにアクセスできるようになり、何も削除されません。そのMacに心当たりがない場合は、「いいえ」を選択してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%1$@” (%2$@)에서 %3$@에 이 계정에 저장된 동기화 데이터를 삭제하고 동기화를 새로 시작하겠다고 요청했어요. 그 Mac은 %4$@부터 데이터를 삭제할 수 있어요.\n\n그 Mac에서 직접 요청한 경우에만 “예”를 선택하세요. 그러면 그 Mac이 동기화된 데이터에 접근할 수 있게 되고, 아무것도 삭제되지 않아요. 모르는 Mac이라면 “아니요”를 선택하세요."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%1$@” (%2$@) heeft op %3$@ gevraagd om de synchronisatiegegevens die voor dit account zijn opgeslagen te verwijderen en synchronisatie opnieuw te beginnen. Die Mac kan ze vanaf %4$@ verwijderen.\n\nKies Ja alleen als je dit zelf op die Mac hebt gevraagd: die Mac krijgt dan toegang tot je gesynchroniseerde gegevens en er wordt niets verwijderd. Als je die Mac niet herkent, kies je Nee."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%1$@」（%2$@）于 %3$@ 请求删除为此账户存储的同步数据并从头开始同步。那台 Mac 从 %4$@ 起可以删除这些数据。\n\n仅当这是你在那台 Mac 上提出的请求时，才选取「是」：届时那台 Mac 将可以访问你的已同步数据，并且不会删除任何内容。如果你不认识那台 Mac，请选取「否」。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%1$@」（%2$@）於 %3$@ 請求刪除為此帳號儲存的同步資料，並從頭開始同步。那部 Mac 可從 %4$@ 起刪除這些資料。\n\n只有在你曾在那部 Mac 上提出此請求時，才選擇「是」：那部 Mac 隨後將可存取你的同步資料，且不會刪除任何資料。如果你不認得那部 Mac，請選擇「否」。"
+          }
+        }
+      }
+    },
+    "sync.resetApproval.prompt.messageAfterDate" : {
+      "comment" : "Alert text on a Mac set up for sync when another Mac's request to start sync over is past its date and can no longer be approved; %@ is the requesting Mac's name",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "„%@“ hat angefragt, die Synchronisierung neu zu beginnen, und die Frist, den anderen Mac von diesem Mac aus beitreten zu lassen, ist abgelaufen. Wenn du das nicht warst, lehne jetzt ab, um deine synchronisierten Daten zu behalten. Wenn du es warst und deine Daten behalten möchtest, zieh die Anfrage auf dem anderen Mac zurück, richte die Synchronisierung dort erneut ein und genehmige den anderen Mac dann in Einstellungen → Synchronisierung auf diesem Mac."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@” asked to start sync over, and the time to let it join from this Mac has passed. If that was not you, decline now to keep your synced data. If it was you and you want to keep your data, cancel the request on that Mac, then set up sync there again and approve it in Settings → Sync on this Mac."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@” solicitó empezar la sincronización de cero, y ya pasó el plazo para permitir que se una desde este Mac. Si no fuiste tú, rechaza la solicitud ahora para conservar tus datos sincronizados. Si fuiste tú y quieres conservar tus datos, cancela la solicitud en ese Mac, luego vuelve a configurar allí la sincronización y apruébalo en Configuración → Sincronización en este Mac."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "« %@ » a demandé à recommencer la synchronisation à zéro, et le délai pour l'autoriser à rejoindre le compte depuis ce Mac est écoulé. Si ce n'était pas vous, refusez maintenant pour conserver vos données synchronisées. Si c'était vous et que vous voulez conserver vos données, annulez la demande sur cet autre Mac, puis configurez-y à nouveau la synchronisation et approuvez-le dans Réglages → Synchronisation sur ce Mac."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%@」が同期の始め直しをリクエストし、このMacから参加させることができる期限が過ぎました。ご自身によるリクエストでない場合は、同期済みのデータを保持するために今すぐ拒否してください。ご自身によるリクエストで、データを保持したい場合は、そのMacでリクエストをキャンセルしてから、そのMacでもう一度同期を設定し、このMacの設定 → 同期で承認してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@”에서 동기화 새로 시작을 요청했고, 이 Mac에서 참여를 허용할 수 있는 기간이 지났어요. 본인이 요청한 것이 아니라면 지금 거부해서 동기화된 데이터를 지키세요. 본인이 요청했고 데이터를 유지하고 싶다면 그 Mac에서 요청을 취소한 다음, 그 Mac에서 동기화를 다시 설정하고 이 Mac의 설정 → 동기화에서 승인하세요."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@” heeft gevraagd om synchronisatie opnieuw te beginnen, en de tijd om die Mac vanaf deze Mac toe te voegen is verstreken. Als jij dat niet was, weiger dan nu om je gesynchroniseerde gegevens te behouden. Als jij het wel was en je je gegevens wilt behouden, annuleer dan het verzoek op die Mac, stel daar synchronisatie opnieuw in en keur die Mac goed in Instellingen → Synchronisatie op deze Mac."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%@」请求了从头开始同步，而从这台 Mac 让它加入的期限已过。如果那不是你本人的操作，请立即拒绝，以保留你的已同步数据。如果是你本人的操作，并且你想保留数据，请在那台 Mac 上取消该请求，然后在那里重新设置同步，并在这台 Mac 的设置 → 同步中批准它。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%@」已請求從頭開始同步，而可從這部 Mac 讓它加入的期限已過。如果那不是你本人，請立即拒絕，以保留你的同步資料。如果是你本人，而且你想保留資料，請在那部 Mac 上取消請求，然後在那部 Mac 上重新設定同步，並在這部 Mac 的「設定 → 同步」中核准。"
+          }
+        }
+      }
+    },
+    "sync.resetApproval.prompt.notNow" : {
+      "comment" : "Alert button that closes the start over alert without answering; the request stays in Settings → Sync",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jetzt nicht"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Not Now"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ahora no"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pas maintenant"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "今はしない"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "나중에"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Niet nu"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "以后"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "稍後再說"
+          }
+        }
+      }
+    },
+    "sync.resetApproval.prompt.title" : {
+      "comment" : "Alert title on a Mac set up for sync when another Mac has asked to delete the account's sync data and start sync over",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Warst du das?"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Was that you?"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "¿Fuiste tú?"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Était-ce vous ?"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ご自身によるリクエストですか？"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "본인이 요청한 것이 맞나요?"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Was jij dat?"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这是你本人的操作吗？"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "是你本人嗎？"
+          }
+        }
+      }
+    },
     "sync.resetRequest.back" : {
       "comment" : "Sync setup - button on the start over pages that returns to the choice of how this Mac joins the account",
       "extractionState" : "extracted_with_value",

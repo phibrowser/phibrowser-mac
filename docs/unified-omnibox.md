@@ -292,14 +292,23 @@ results stale, and it is not synced.
 
 The Mac Omnibox offers Phi commands
 ([BrowserState+OmniboxCommand.swift](../Sources/States/BrowserState+OmniboxCommand.swift)):
-Manage extensions, the split commands (add, vertical, left, top, remove) and the
-appearance and layout switches. Each has a localized title and English keywords,
+Manage extensions, the split commands (add, vertical, left, top, remove), the
+appearance and layout switches, and actions from Settings > Shortcuts such as
+Copy URL, Reopen closed tab and History, which run the shortcut's own action
+(`OmniboxCommand.shortcut`). Each has a localized title and English keywords,
 so it matches in any language. Only commands that can run in the current state
 are sent.
 
 A command is never the default and never inline. Selecting it closes the
 Omnibox; Phi validates it again and runs it on a later main-actor turn. The NTP
 offers the same commands; they act on the NTP tab.
+
+**Command mode.** Tab in an empty Mac Omnibox lists only commands.
+`OmniBoxViewModel` matches them locally by title word and keyword prefix
+(`BrowserState.omniboxCommands(matching:)`), so nothing is sent to Chromium. The
+first row is selected, Enter runs it, and Backspace on an empty query returns to
+normal search. It is unavailable while the Omnibox picks a page for a split pane
+or a new Kiosk, and in the native new tab page.
 
 ## Selection and execution
 

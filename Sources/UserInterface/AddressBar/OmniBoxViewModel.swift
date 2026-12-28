@@ -38,6 +38,8 @@ class OmniBoxViewModel: ObservableObject {
     @Published private(set) var canUseTemporaryText = false
     @Published private(set) var keywordSearchHint: OmniBoxKeywordSearchEngine?
     @Published private(set) var selectedSearchEngine: OmniBoxKeywordSearchEngine?
+    /// Lists only Phi commands, matched locally instead of by Chromium.
+    @Published private(set) var isCommandMode = false
     private var suggestionsQuery: String?
     private var keywordSearchDestination: (query: String, url: String)?
     
@@ -73,6 +75,12 @@ class OmniBoxViewModel: ObservableObject {
     /// Picking the pane of `BrowserState.pendingSplitPreview`.
     var isChoosingSplitPane: Bool {
         browserState.pendingSplitPreview?.isCommitted == false
+    }
+
+    /// Whether Tab in an empty input enters command mode.
+    var offersCommandMode: Bool {
+        enableUnifiedOmnibox && !isCommandMode && selectedSearchEngine == nil
+            && submissionURLHandler == nil && !isChoosingSplitPane
     }
 
     /// The submission target: the focused tab itself, or a fresh tab.
@@ -353,7 +361,7 @@ class OmniBoxViewModel: ObservableObject {
     }
 
     private func applyIncomingSuggestions(_ results: [[String: Any]], for query: String) {
-        guard selectedSearchEngine == nil,
+        guard selectedSearchEngine == nil, !isCommandMode,
               query == state.inputText.trimmingCharacters(in: .whitespacesAndNewlines),
               searchCoordinator.shouldAcceptResponse(forQuery: query) else {
             logOpenTrace(stage: "response-ignored", details: "query=\(query) reason=stale")
@@ -391,6 +399,7 @@ class OmniBoxViewModel: ObservableObject {
         guard let tab else {
             return
         }
+        leaveCommandMode()
         currentTab = tab
         targetsPresentedPeek = browserState.peekState.peekTab(withId: tab.guid) != nil
         // Opening the omnibox via the address bar (sidebar or webcontent) always represents
@@ -426,6 +435,7 @@ class OmniBoxViewModel: ObservableObject {
     }
 
     func updateStatusForGroupOverview() {
+        leaveCommandMode()
         currentTab = nil
         targetsPresentedPeek = false
         opennedFromCurrentTab = false
@@ -497,6 +507,10 @@ class OmniBoxViewModel: ObservableObject {
                 return
             }
             openURL(url, commandKeyPressed: commandKeyPressed)
+            return
+        }
+        if isCommandMode {
+            if let command = state.selectedSuggestion?.command { runCommand(command) }
             return
         }
         if deferV2EnterIfNeeded(for: state.selectedSuggestion, commandKeyPressed: commandKeyPressed) {
@@ -583,7 +597,47 @@ class OmniBoxViewModel: ObservableObject {
         return true
     }
     
+    /// Unavailable while a submission is a page pick rather than an action.
+    @discardableResult
+    func enterCommandMode() -> Bool {
+        guard offersCommandMode, state.inputText.isEmpty else { return false }
+        isCommandMode = true
+        showCommands(matching: "")
+        return true
+    }
+
+    @discardableResult
+    func exitCommandModeIfEmpty() -> Bool {
+        guard isCommandMode, state.inputText.isEmpty else { return false }
+        leaveCommandMode()
+        return true
+    }
+
+    private func leaveCommandMode() {
+        guard isCommandMode else { return }
+        isCommandMode = false
+        state.clearSuggestions()
+    }
+
+    private func showCommands(matching query: String) {
+        canUseTemporaryText = false
+        state.suggestions = browserState.omniboxCommands(matching: query).map(OmniBoxSuggestion.init(command:))
+        state.selectedIndex = state.suggestions.isEmpty ? -1 : 0
+    }
+
+    private func runCommand(_ command: OmniboxCommand) {
+        guard browserState.scheduleOmniboxCommand(command.rawValue) else {
+            NSSound.beep()
+            return
+        }
+        finishNavigationAction()
+    }
+
     private func handleNavigationAction(for suggeston: OmniBoxSuggestion, commandKeyPressed: Bool = false) {
+        if let command = suggeston.command {
+            runCommand(command)
+            return
+        }
         if let engine = suggeston.keywordSearchEngine, suggeston.url.isEmpty {
             let input = state.inputText.trimmingCharacters(in: .whitespacesAndNewlines)
             guard canUseKeywordSearchSuggestion(suggeston, for: input) else { return }
@@ -819,6 +873,7 @@ class OmniBoxViewModel: ObservableObject {
             guard self.presentationEpoch == epoch else { return }
             self.keywordSearchDestination = nil
             self.selectedSearchEngine = nil
+            self.isCommandMode = false
             self.keywordSearchHint = nil
             self.state.reset()
         }
@@ -841,6 +896,7 @@ class OmniBoxViewModel: ObservableObject {
         openTraceSession = nil
         keywordSearchDestination = nil
         selectedSearchEngine = nil
+        isCommandMode = false
         keywordSearchHint = nil
         state.reset()
     }
@@ -873,6 +929,10 @@ class OmniBoxViewModel: ObservableObject {
             state.clearSuggestions()
             return
         }
+        if isCommandMode {
+            showCommands(matching: text)
+            return
+        }
         updateKeywordSearchHint(selectedIndex: state.selectedIndex, inputText: text)
         let trimmedText = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmedText.count < configuration.minInputLength {
@@ -897,7 +957,7 @@ class OmniBoxViewModel: ObservableObject {
     }
     
     private func performSearch(for query: String, source: OmniBoxSearchRequestSource) {
-        guard selectedSearchEngine == nil else { return }
+        guard selectedSearchEngine == nil, !isCommandMode else { return }
         let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmedQuery.count >= configuration.minInputLength else {
             state.clearSuggestions()

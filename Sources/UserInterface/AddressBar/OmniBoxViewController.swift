@@ -284,14 +284,14 @@ class OmniBoxViewController: NSViewController {
     }
     
     private func setupBindings() {
-        viewModel.$selectedSearchEngine.combineLatest(
+        viewModel.$selectedSearchEngine.combineLatest(viewModel.$isCommandMode).combineLatest(
             viewModel.$keywordSearchHint,
             viewModel.state.$selectedIndex.combineLatest(viewModel.state.$suggestions),
             viewModel.$isSearchEngineSpaceShortcutEnabled
         )
             .receive(on: DispatchQueue.main)
-            .sink { [weak self] engine, hint, _, _ in
-                self?.updateKeywordSearchUI(engine: engine, hint: hint)
+            .sink { [weak self] scope, hint, _, _ in
+                self?.updateKeywordSearchUI(engine: scope.0, isCommandMode: scope.1, hint: hint)
             }
             .store(in: &cancellables)
         viewModel.state.$inputText
@@ -356,8 +356,7 @@ class OmniBoxViewController: NSViewController {
         viewModel.beginV2Presentation()
         viewModel.refreshSearchEngineSpaceShortcut()
         suggestionView.switchToTabAddsSplit = viewModel.isChoosingSplitPane
-        textField.updateSearchPlaceholder(engineName: viewModel.selectedSearchEngine?.name,
-                                          isChoosingSplitPane: viewModel.isChoosingSplitPane)
+        updatePlaceholder()
     }
 
     func handleKeywordSearchSpaceKeyDown(_ event: NSEvent) -> Bool {
@@ -381,6 +380,7 @@ class OmniBoxViewController: NSViewController {
     /// that promises it is hidden meanwhile.
     func setSubmissionURLHandler(_ handler: ((String) -> Void)?) {
         viewModel.submissionURLHandler = handler
+        updatePlaceholder()
         suggestionView.showsSwitchToTabHint = showsSwitchToTabHint && handler == nil
     }
 
@@ -435,17 +435,26 @@ class OmniBoxViewController: NSViewController {
     
     // MARK: - Private Methods
 
-    private func updateKeywordSearchUI(engine: OmniBoxKeywordSearchEngine?, hint: OmniBoxKeywordSearchEngine?) {
-        textField.updateSearchPlaceholder(engineName: engine?.name,
-                                          isChoosingSplitPane: viewModel.isChoosingSplitPane)
+    private func updatePlaceholder() {
+        textField.updateSearchPlaceholder(engineName: viewModel.selectedSearchEngine?.name,
+                                          isChoosingSplitPane: viewModel.isChoosingSplitPane,
+                                          isCommandMode: viewModel.isCommandMode,
+                                          offersCommandMode: viewModel.offersCommandMode)
+    }
+
+    private func updateKeywordSearchUI(engine: OmniBoxKeywordSearchEngine?, isCommandMode: Bool,
+                                       hint: OmniBoxKeywordSearchEngine?) {
+        updatePlaceholder()
         if engine != nil {
             iconImageView.image = NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: nil)
         }
-        searchEngineLabel.stringValue = engine?.name ?? ""
+        searchEngineLabel.stringValue = isCommandMode
+            ? NSLocalizedString("addressBar.commandMode.badge", value: "Commands", comment: "Address bar - Badge before the input in command mode, which lists only Phi commands")
+            : engine?.name ?? ""
         let accent = engine?.accentColor ?? .themeColor
         searchEngineBadge.phiLayer?.setBackgroundColor(accent)
         searchEngineBadge.phiLayer?.shadowColor = accent.cgColorMapperOptional
-        searchEngineBadge.isHidden = engine == nil
+        searchEngineBadge.isHidden = engine == nil && !isCommandMode
         keywordHintLabel.stringValue = hint.map {
             if viewModel.canAcceptKeywordSearchWithSpace {
                 return String(format: NSLocalizedString("addressBar.keywordSearch.tabOrSpaceHint", value: "Tab or Space to search %@", comment: "Address bar - Hint shown when Tab or Space can select the highlighted search engine; %@ is the engine name"), $0.name)
@@ -454,7 +463,7 @@ class OmniBoxViewController: NSViewController {
         } ?? ""
         keywordHintLabel.isHidden = hint == nil || engine != nil
         textField.snp.remakeConstraints { make in
-            make.leading.equalTo(engine == nil ? iconImageView.snp.trailing : searchEngineBadge.snp.trailing).offset(8)
+            make.leading.equalTo(searchEngineBadge.isHidden ? iconImageView.snp.trailing : searchEngineBadge.snp.trailing).offset(8)
             if !keywordHintLabel.isHidden {
                 make.trailing.equalTo(keywordHintLabel.snp.leading).offset(-8)
             } else {
@@ -535,6 +544,8 @@ class OmniBoxViewController: NSViewController {
 
 extension OmniBoxViewController: OmniBoxTextFieldDelegate {
     func omniBoxTextFieldDidReceiveTabEvent(_ textField: OmniBoxTextField) -> Bool {
+        // Another Tab in command mode must not move focus out of the field.
+        if viewModel.isCommandMode || viewModel.enterCommandMode() { return true }
         guard viewModel.acceptKeywordSearch() else { return false }
         textField.updateDisplayText(viewModel.state.inputText)
         textField.selectToEnd()
@@ -542,6 +553,7 @@ extension OmniBoxViewController: OmniBoxTextFieldDelegate {
     }
 
     func omniBoxTextFieldDidReceiveEmptyBackspaceEvent(_ textField: OmniBoxTextField) -> Bool {
+        if viewModel.exitCommandModeIfEmpty() { return true }
         guard viewModel.exitKeywordSearchIfEmpty() else { return false }
         textField.updateDisplayText(viewModel.state.inputText)
         textField.selectToEnd()

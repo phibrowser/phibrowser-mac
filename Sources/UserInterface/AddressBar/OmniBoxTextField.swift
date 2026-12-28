@@ -209,10 +209,14 @@ class OmniBoxTextField: NSView {
         self.stringValue = text
     }
 
-    func updateSearchPlaceholder(engineName: String?, isChoosingSplitPane: Bool = false) {
+    func updateSearchPlaceholder(engineName: String?, isChoosingSplitPane: Bool, isCommandMode: Bool, offersCommandMode: Bool) {
         let placeholder: String
-        if isChoosingSplitPane {
+        if isCommandMode {
+            placeholder = NSLocalizedString("addressBar.commandMode.queryPlaceholder", value: "Search commands…", comment: "Address bar - Empty query placeholder in command mode, which lists only Phi commands")
+        } else if isChoosingSplitPane {
             placeholder = NSLocalizedString("addressBar.input.createSplitPlaceholder", value: "Search or enter URL to create split", comment: "Address bar - Placeholder while choosing the page for a new split pane")
+        } else if offersCommandMode {
+            placeholder = NSLocalizedString("addressBar.input.commandModePlaceholder", value: "Search or enter URL, or Tab to command mode", comment: "Address bar - Text field placeholder where pressing Tab in the empty field enters command mode, which lists only Phi commands")
         } else if engineName == nil {
             placeholder = NSLocalizedString("addressBar.input.placeholder", value: "Search or enter URL", comment: "Address bar - Text field placeholder prompting the user to search or enter a URL")
         } else {

@@ -155002,7 +155002,7 @@
       }
     },
     "tinker.header.sectionTitle" : {
-      "comment" : "Tinker panel - Title of the section that chooses which buttons the page header shows, and in what order; tabs beside it switch between the layouts",
+      "comment" : "Tinker panel - Title of the section that chooses which buttons the page header shows, and in what order; tabs at the top of its card switch between the layouts",
       "extractionState" : "extracted_with_value",
       "localizations" : {
         "en" : {

@@ -213,14 +213,13 @@ struct TinkerView: View {
             }
 
             section(
-                NSLocalizedString("tinker.header.sectionTitle", value: "Header buttons", comment: "Tinker panel - Title of the section that chooses which buttons the page header shows, and in what order; tabs beside it switch between the layouts"),
-                accessory: HStack(spacing: 8) {
-                    headerLayoutPicker
-                    resetButton(isChanged: header != .standard(in: headerLayout)) {
-                        setHeader(.standard(in: headerLayout))
-                    }
+                NSLocalizedString("tinker.header.sectionTitle", value: "Header buttons", comment: "Tinker panel - Title of the section that chooses which buttons the page header shows, and in what order; tabs at the top of its card switch between the layouts"),
+                accessory: resetButton(isChanged: header != .standard(in: headerLayout)) {
+                    setHeader(.standard(in: headerLayout))
                 }
             ) {
+                headerLayoutPicker
+                    .padding(.top, 12)
                 TinkerHeaderEditor(layout: headerLayout, arrangement: header, onChange: setHeader)
             }
 

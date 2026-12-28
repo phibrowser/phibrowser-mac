@@ -8651,7 +8651,9 @@ final class SpaceManager: ObservableObject {
     }
 
     private func refreshAccountBindingForBrowserAccess() {
-        guard let account = AccountController.shared.localDataAccount else {
+        guard let account = AccountController.shared.localDataAccount,
+              account !== AccountController.defaultAccount
+                || MainActor.assumeIsolated({ DataCoreGuestSignIn.guestMayOpen }) else {
             unbind()
             return
         }

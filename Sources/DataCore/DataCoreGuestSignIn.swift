@@ -43,6 +43,21 @@ enum DataCoreGuestSignIn {
         try journals.guestAccess(guestDirectory: guestDirectory)
     }
 
+    /// Whether a bind may open the guest's store. The first bind of a launch
+    /// comes before the launch looked at an interrupted sign-in
+    /// (`LoginController.prepareGuestMigrationRecoveryBeforeChromiumLaunch`),
+    /// and the store may not change before that is settled.
+    static var guestMayOpen: Bool {
+        guard !launchDecided, PhiBuildCapabilities.supportsAuthentication else { return true }
+        if records.holdsGuest { return false }
+        guard let access = try? guestAccess() else { return false }
+        if case .requiresTargetRecovery = access { return false }
+        return true
+    }
+    /// Set once the launch decided about an interrupted sign-in; the browser
+    /// access state holds the guest from then on.
+    static var launchDecided = false
+
     /// Guest Mode begins again: the transfer that has to be settled first
     /// (`settleBeforeGuest`), if any.
     static func guestReturns() -> DataCoreGuestTransferRecord? {
@@ -71,13 +86,13 @@ enum DataCoreGuestSignIn {
         do {
             try records.remember(accountID: account.userID)
         } catch {
-            return take(.later("\(error)"))
+            return take(.later(error.guestTransferReason))
         }
         let session: AccountSession
         do {
             session = try await mount(accountID: account.userID, directory: account.dataCore.accountDirectory)
         } catch {
-            return take(.later("\(error)"))
+            return take(.later(error.guestTransferReason))
         }
         let step = await move(into: session, of: account)
         _ = try? await session.close()
@@ -92,7 +107,7 @@ enum DataCoreGuestSignIn {
                 _ = try await rows.write(to: session)
             }
         } catch {
-            return .later("\(error)")
+            return .later(error.guestTransferReason)
         }
         return await transfer(to: account).move(into: session, folderTitle: folderTitle)
     }

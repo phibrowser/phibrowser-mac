@@ -2930,7 +2930,8 @@ directory.
 8. The core is asked to finish, only when step 5 answered with the mappings, because the finish
    discards them for good. Without them the windows follow nothing yet, and the transfer goes on as an
    owed one. On `retired` the guest's screenshots move to the account
-   (`Media`), and the guest's directory is moved aside and deleted; the record goes.
+   (`Media`; one that is there already with the same content is not moved again), and the guest's
+   directory is moved aside and deleted; the record goes.
 9. The windows are unblocked.
 
 **Why the account's store is mounted twice.** The transfer needs the account's first rows; the
@@ -2967,7 +2968,7 @@ and goes on.
 | The windows | Their pages show as ordinary ones and keep the guest's IDs ("Rebinding") |
 | The same account's next mount | The transfer runs, with the same condition on the Profiles. A window that names a row of the guest is rebuilt as at the sign-in; the others stay |
 | Guest Mode again, the core never asked (`owed`) | The record is dropped. The guest sees and changes its data, and the guest's next sign-in decides where it goes |
-| Guest Mode again, the core was asked (`sent`) | Settled first, behind the recovery fence. A launch whose stored credentials are that account's completes that sign-in. Otherwise the account's store is mounted for the status alone: without a transfer the guest opens as it is; with one the transfer is finished and Guest Mode starts empty |
+| Guest Mode again, the core was asked (`sent`) | Settled first, behind the recovery fence. A launch whose stored credentials are that account's completes that sign-in. Otherwise the account's store is mounted for the status alone: without a transfer the guest opens as it is; with one the transfer is finished and Guest Mode starts empty. The launch's first bind comes before that fence, so it leaves the guest's store closed by itself (`DataCoreGuestSignIn.guestMayOpen`) |
 | The same, and the transfer cannot be settled (the account's store cannot be opened, a work fails) | The record becomes `reopened` before the guest opens as it is. A guest that the core retired is cleared all the same, since its store never opens again; when its screenshots cannot be moved, Guest Mode stays closed and the login gate shows |
 | A `reopened` record at a later mount of that account | The status is read for the log and the record goes. Nothing moves, ends or is deleted: the guest has been the user's own again since |
 | A new sign-in from Guest Mode to that account | A new transfer ID. The core answers `already_transferred` for a guest that did not change, which is finished as usual, and `source_changed_after_transfer` for one that did, whose data stays in Guest Mode |

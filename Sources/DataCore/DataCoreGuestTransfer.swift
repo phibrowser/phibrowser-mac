@@ -54,6 +54,10 @@ struct DataCoreGuestTransferRecords: Sendable {
         return try? JSONDecoder().decode(DataCoreGuestTransferRecord.self, from: data)
     }
 
+    /// Whether a transfer has to be settled before Guest Mode opens the
+    /// guest's store. Changes nothing.
+    var holdsGuest: Bool { read()?.phase == .sent }
+
     func write(_ record: DataCoreGuestTransferRecord) throws {
         try FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(),
                                                 withIntermediateDirectories: true)
@@ -87,6 +91,17 @@ struct DataCoreGuestTransferRecords: Sendable {
             try? remove()
             return nil
         }
+    }
+}
+
+extension Error {
+    /// The error for the log. A generated message prints as its type name
+    /// alone in a release build, so the core's code is named here.
+    var guestTransferReason: String {
+        if case .failed(let failure)? = self as? AccountSessionError {
+            return "the core failed: \(failure.code)"
+        }
+        return "\(self)"
     }
 }
 
@@ -222,7 +237,7 @@ enum DataCoreGuestAnswer: Equatable {
         if case .failed(let failure)? = error as? AccountSessionError, failure.code == .guestTransferRejected {
             return .keep(.rejected)
         }
-        return .later("\(error)")
+        return .later(error.guestTransferReason)
     }
 }
 
@@ -298,7 +313,7 @@ struct DataCoreGuestTransfer {
         case .notMoved:
             // The earlier version recorded this account as the target of the
             // guest at the ordinary place.
-            do { try records.remember(accountID: accountID) } catch { return .later("\(error)") }
+            do { try records.remember(accountID: accountID) } catch { return .later(error.guestTransferReason) }
         }
         guard var record = records.read(), record.accountID == accountID else { return .nothingOwed }
         do {
@@ -362,7 +377,7 @@ struct DataCoreGuestTransfer {
                 }
             }
         } catch {
-            return .later("\(error)")
+            return .later(error.guestTransferReason)
         }
     }
 
@@ -423,7 +438,7 @@ struct DataCoreGuestTransfer {
                 return .later("finish: \(finished.refusal)")
             }
         } catch {
-            return .later("\(error)")
+            return .later(error.guestTransferReason)
         }
     }
 
@@ -447,7 +462,7 @@ struct DataCoreGuestTransfer {
                 guard case .later = end else { return true }
             }
         } catch {
-            note("[GuestTransfer] not settled: \(error)")
+            note("[GuestTransfer] not settled: \(error.guestTransferReason)")
         }
         if await guestIsRetired() {
             // Its store never opens again, so its directory is due whatever
@@ -457,7 +472,7 @@ struct DataCoreGuestTransfer {
                 try await removeGuest(record)
                 return true
             } catch {
-                note("[GuestTransfer] the retired guest's directory stays: \(error)")
+                note("[GuestTransfer] the retired guest's directory stays: \(error.guestTransferReason)")
                 return false
             }
         }
@@ -466,7 +481,7 @@ struct DataCoreGuestTransfer {
                                                           phase: .reopened))
             return true
         } catch {
-            note("[GuestTransfer] the record could not be written: \(error)")
+            note("[GuestTransfer] the record could not be written: \(error.guestTransferReason)")
             return (try? records.remove()) != nil
         }
     }
@@ -509,7 +524,7 @@ struct DataCoreGuestTransfer {
             if outcome == .activated { return nil }
             return outcome.isHopeless ? keep(.importRefused) : .later("import: \(outcome.tag)")
         } catch {
-            return .later("\(error)")
+            return .later(error.guestTransferReason)
         }
     }
 

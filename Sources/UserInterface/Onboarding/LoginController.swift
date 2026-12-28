@@ -240,6 +240,7 @@ class LoginController {
     /// directory and blur the transaction boundary.
     @MainActor
     func prepareGuestMigrationRecoveryBeforeChromiumLaunch() {
+        defer { DataCoreGuestSignIn.launchDecided = true }
         guard ApplicationState.shared.isGuest else { return }
 
         do {

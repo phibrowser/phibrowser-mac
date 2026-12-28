@@ -72,6 +72,23 @@ final class ScreenshotMediaStoreTests: XCTestCase {
         XCTAssertTrue(ScreenshotMediaStore.store(for: next).items.isEmpty)
     }
 
+    /// A data folder that was put back from a copy can hold an item at both places.
+    func testAnItemThatIsThereAlreadyDoesNotStopTheMove() throws {
+        let source = ScreenshotMediaStore(root: root.appendingPathComponent("source"))
+        let target = root.appendingPathComponent("target")
+        let same = try XCTUnwrap(source.add(pngData: Data("same".utf8), sourceURL: nil, title: "Same", captureKind: .area))
+        let other = try XCTUnwrap(source.add(pngData: Data("other".utf8), sourceURL: nil, title: "Other", captureKind: .area))
+        try FileManager.default.createDirectory(at: target, withIntermediateDirectories: true)
+        try FileManager.default.copyItem(at: source.folderURL(for: same), to: target.appendingPathComponent(same.uuidString))
+
+        try ScreenshotMediaStore.moveItems(from: source.root, to: target)
+
+        let moved = ScreenshotMediaStore(root: target)
+        XCTAssertEqual(try Data(contentsOf: moved.originalURL(for: same)), Data("same".utf8))
+        XCTAssertEqual(try Data(contentsOf: moved.originalURL(for: other)), Data("other".utf8))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: source.folderURL(for: same).path))
+    }
+
     func testSearchMatchesTitleAndURLAndLimitsPreviewSteps() throws {
         let store = ScreenshotMediaStore(root: root)
         let data = try png(image(width: 10, height: 10))

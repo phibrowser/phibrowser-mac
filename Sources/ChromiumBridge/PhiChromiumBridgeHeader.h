@@ -1497,7 +1497,7 @@ typedef NS_ENUM(NSInteger, PhiGhostMaterializeOutcome) {
 
 /// Push the Space list shown in the web-content right-click "Open Link In
 /// Space" submenu. Replaces the whole list atomically; send on every change to
-/// the Space set, a Space's name, or which window a Space is open in.
+/// the Space set, a Space's name or Profile, or which window a Space is open in.
 ///
 /// `spaces` is an array of dictionaries; keys per entry:
 ///   @"spaceId"  (NSString *)               — the Space's wire identity.
@@ -1506,6 +1506,12 @@ typedef NS_ENUM(NSInteger, PhiGhostMaterializeOutcome) {
 ///                                            open window, or 0 if none. Used to
 ///                                            exclude the current Space from the
 ///                                            submenu in the right-clicked window.
+///   @"profileId" (NSString *)              — the Profile the Space is bound to.
+///                                            Read when a closed tab goes back
+///                                            to a Space with no open window:
+///                                            unless this is the tab's Profile,
+///                                            or without the key, it goes to the
+///                                            current window instead.
 - (void)setOpenLinkSpaceMenu:(NSArray<NSDictionary<NSString *, id> *> *)spaces;
 
 /// Push the companion apps' page actions shown in the web-content right-click

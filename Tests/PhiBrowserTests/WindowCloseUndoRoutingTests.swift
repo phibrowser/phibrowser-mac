@@ -198,9 +198,9 @@ final class WindowCloseUndoRoutingTests: XCTestCase {
         XCTAssertTrue(manager.slotForTabRestoredWindow(spaceId: second, windowCloseId: "close-1") === slot)
         let sibling = arrive(in: slot, spaceId: second)
 
-        // Chromium shows every window it restores; the sibling's show is not
-        // the user switching to it.
-        slot.presentRequestedSession(sibling, activate: true)
+        // Chromium shows every window it restores, one marked concealed only
+        // without activating it; that show is not the user switching to it.
+        slot.presentRequestedSession(sibling, activate: false)
 
         XCTAssertTrue(slot.visibleController === front)
         XCTAssertTrue(slot.windowController(for: second) === sibling)
@@ -217,7 +217,8 @@ final class WindowCloseUndoRoutingTests: XCTestCase {
         XCTAssertEqual(target, otherProfileSpace)
         XCTAssertTrue(manager.slotForTabRestoredWindow(spaceId: target, windowCloseId: "close-1") === slot)
         let sibling = arrive(in: slot, spaceId: target, profileId: otherProfile)
-        slot.presentRequestedSession(sibling, activate: true)
+        // Chromium shows a window marked concealed without activating it.
+        slot.presentRequestedSession(sibling, activate: false)
 
         XCTAssertEqual(manager.slots.count, 1)
         XCTAssertTrue(slot.visibleController === front)

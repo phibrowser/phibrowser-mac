@@ -97,10 +97,11 @@ final class AccountDataCore: @unchecked Sendable {
     /// data becomes the read model.
     private var liveMount: Int?
     private var closing: Task<Void, Never>?
-    /// A refusal that cannot change while the app runs.
-    private var refusal: Unavailable?
-    /// The import of the account's legacy data, while it runs (M6-6).
-    private var importing: Task<Void, Never>?
+    /// The import of the account's legacy data (M6-6): whether one runs,
+    /// and its task, kept after a close stopped it so that the next import or
+    /// mount waits for its end.
+    private var importTurn = DataCoreImportTurn()
+    private var importTask: Task<Void, Never>?
     /// The account's legacy-format shell (`Account.localStorage`), the
     /// host's device-local store of the tab archive, once it exists.
     private weak var legacyShell: LocalStore?
@@ -584,8 +585,8 @@ final class AccountDataCore: @unchecked Sendable {
         if let opening, let handoff {
             return (opening, .mounting(handoff))
         }
-        if let refusal {
-            return (Task<AccountSession, Error> { throw refusal }, .refused)
+        if importTurn.runs {
+            return (Task<AccountSession, Error> { throw Unavailable.legacyData }, .refused)
         }
         // A removal of the account's directory that the core asked for and
         // the app recorded is finished before the account is mounted again:
@@ -613,7 +614,6 @@ final class AccountDataCore: @unchecked Sendable {
         } catch {
             AppLogError("[PhiDataCore] account \(accountID) does not use the core: \(error)")
             if let stable = error as? Unavailable, stable == .legacyData {
-                refusal = stable
                 startImport(owner: owner, attempt: attempt)
             } else {
                 storeProblem.set(.refused, attempt: attempt)
@@ -626,6 +626,7 @@ final class AccountDataCore: @unchecked Sendable {
         syncStatus.begin(mount: number)
         syncReport.begin(mount: number)
         let previousClose = closing
+        let previousImport = importTask
         let accountID = accountID
         let handover = DataCoreMountHandoff<DataCoreFirstData> { [weak self] first in
             self?.install(first, mount: number)
@@ -639,8 +640,10 @@ final class AccountDataCore: @unchecked Sendable {
             // The phases of a mount, logged once it has delivered its first
             // data: what the bounded wait at a launch is spent on.
             let taskStarted = DispatchTime.now()
-            // The account lock is free only after the previous mount has ended.
+            // The account lock is free only after the previous mount, and an
+            // import that a close stopped, have ended.
             await previousClose?.value
+            await previousImport?.value
             let previousClosed = DispatchTime.now()
             do {
                 // The effect handler is in place before the session takes its
@@ -1007,8 +1010,8 @@ final class AccountDataCore: @unchecked Sendable {
             if self.storeSheet?.alert === alert { self.storeSheet = nil }
             // `.abort`: the alert closed by itself (`storeProblemChanged`).
             // "Try Again" while the import runs or after the store opened
-            // starts nothing new: `start` returns the refusal of the running
-            // import or the mount that runs.
+            // starts nothing new: `start` refuses while an import runs, or
+            // returns the mount that runs.
             guard response == .alertFirstButtonReturn else { return }
             self.lock.withLock { self.storeAlertShown = false }
             self.open()
@@ -1022,8 +1025,8 @@ final class AccountDataCore: @unchecked Sendable {
         defer { lock.unlock() }
         // A superseded bind stops the import at its next step; its session
         // closes and the journal resumes at the next bind.
-        importing?.cancel()
-        importing = nil
+        importTask?.cancel()
+        importTurn.stop()
         let mount = opening
         opening = nil
         handoff = nil
@@ -1152,28 +1155,29 @@ final class AccountDataCore: @unchecked Sendable {
     }
 
     /// Runs the import of the account's legacy data off the main thread
-    /// (`DataCoreMigrationDriver`); caller holds `lock`. An activation lifts
-    /// the refusal and mounts; any other outcome keeps the account unavailable
-    /// with the outcome's problem and the legacy files untouched.
+    /// (`DataCoreMigrationDriver`); caller holds `lock`. An activation mounts;
+    /// any other outcome keeps the account unavailable with the outcome's
+    /// problem and the legacy files untouched, until someone opens it again
+    /// ("Try Again", the next bind), which runs the import again.
     private func startImport(owner: DataCoreMountOwner, attempt: Int) {
-        guard importing == nil else { return }
+        guard let number = importTurn.begin() else { return }
         storeProblem.set(.importing, attempt: attempt)
         let directory = accountDirectory
         let build = DataCoreMigrationDriver.buildIdentity
-        importing = Task.detached(priority: .utility) { [weak self] in
+        let previousImport = importTask
+        let previousClose = closing
+        importTask = Task.detached(priority: .utility) { [weak self] in
+            // The account lock is free only after they have ended.
+            await previousClose?.value
+            await previousImport?.value
             let outcome = DataCoreMigrationDriver(
                 accountDirectory: directory, backend: owner.backend, storageID: owner.storageID,
                 appBuild: build, note: { AppLogInfo($0) }).run()
-            guard let self else { return }
-            let activated: Bool = self.lock.withLock {
-                self.importing = nil
-                guard outcome == .activated, !Task.isCancelled else { return false }
-                self.refusal = nil
-                return true
-            }
-            if activated {
+            // An import that a close stopped changes nothing of the account.
+            guard let self, self.lock.withLock({ self.importTurn.end(number) }) else { return }
+            if outcome == .activated {
                 self.open()
-            } else if !Task.isCancelled, let problem = outcome.problem {
+            } else if let problem = outcome.problem {
                 self.storeProblem.set(problem, attempt: attempt)
             }
         }

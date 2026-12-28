@@ -607,8 +607,9 @@ minutes after the import had activated and the store had mounted): a store that 
 another problem, ends the sheet (`AccountDataCore.storeProblemChanged`, the rule
 `DataCoreStoreAlertChange`). After the note of an import the import's outcome is told anew, so a
 refused or failed import is still shown; after a failure the alert stays once a run. "Try Again"
-on the note of a running import, or after the store opened, starts nothing: `start` returns the
-running import's refusal or the running mount. Hostless witnesses of the rule:
+on the note of a running import, or after the store opened, starts nothing: `start` refuses while
+an import runs, or returns the running mount. After a refused or failed import it runs the import
+again. Hostless witnesses of the rule:
 `SyncReportTests.testTheStoreAlertClosesWhenItsProblemNoLongerHolds` and
 `testAnImportThatActivatesEndsItsNoteInTheFeed`; the sheet's code itself has no hostless test. The run also showed that the device list, asked for while the store was
 not in use, stayed at "Couldn't load sync information": since then the pane reads the list again
@@ -1294,10 +1295,18 @@ are marked as such.
 **When.** `AccountDataCore.start` finds legacy data (`localDB`, `LocalStore.sqlite` or `sync`)
 and no claim (`DataCoreAdmission.Refusal.legacyData`). Instead of the refusal that stood until
 now, it sets the account's problem to `importing` and runs `DataCoreMigrationDriver` in a
-detached task off the main thread. An activation lifts the refusal and opens the mount as any
-other; every other outcome leaves the account unavailable with its problem. A superseded bind
-(`close`: sign-out, another account) cancels the task; it stops at its next step, closes its
-session, and the journal resumes at the next bind.
+detached task off the main thread. An activation opens the mount as any other; every other
+outcome leaves the account unavailable with its problem. A superseded bind (`close`: sign-out,
+another account) cancels the task; it stops at its next step, closes its session, and the journal
+resumes at the next bind.
+
+One import of an account runs at a time (`DataCoreImportTurn`, `ImportTurnTests`): while it runs,
+every open is refused and starts nothing. Once it ended without an activation, the next open
+("Try Again" in the alert or the Sync pane, the next bind) runs it again. An import that a close
+stopped changes nothing of the account any more, and the next import or mount waits for its end,
+because it holds the account's lock until then. Until 2026-12-27 the first refusal stood until the
+app was launched again: after a failed import "Try Again" did nothing, and an account that was
+signed out during its import and signed in again in the same run stayed on "Importing…".
 
 **The driver.** It opens the core's migration session on `core/store` (`OpenRequest.migration`)
 and acts on the journal's status, one step at a time: no attempt (or an abandoned one) → begin
@@ -1417,9 +1426,9 @@ so any two builds of different app or core code differ, where the bundle version
 test build carries 999999). The core's revision is not available at run time (`CoreInfo` carries
 the crate version and the ABI), so it is not part of the identity. Only an outcome that the source
 determines is hopeless: refused (`needsRepair`), waiting (`waitsForSyncImport`) and unreadable
-(`unreadableSource`) are not repeated at the next bind while the build and the source digest are
-the same; a failure (a session that did not open, an I/O error, a failed step) is tried again at
-the next bind (the coordinator's rulings). When the build or the source changed, the driver aborts
+(`unreadableSource`) are not repeated by the next run while the build and the source digest are
+the same: the run answers the same outcome from the marker. A failure (a session that did not open,
+an I/O error, a failed step) is tried again by the next run (the coordinator's rulings). When the build or the source changed, the driver aborts
 the attempt and begins again, so a later build never activates a target that an older core built.
 
 **Outcomes** (the Sync pane's line and the window's notice, `DataCoreStoreProblem`):
@@ -1429,7 +1438,7 @@ the attempt and begins again, so a later build never activates a target that an 
 | Running | `importing` | "Importing this account’s data from an earlier version of Phi…" |
 | Refused build (classes and counts in the log) | `importNeedsRepair` | "…needs a repair that this version can’t make yet. Your data is unchanged." |
 | `TARGET_NOT_MOUNTABLE` (since M6-4 no longer every synced account; below) | `importWaitsForSync` | "…can be imported by a later version. Your data is unchanged." |
-| Verification failed, invalid export, unreadable copy, any failed step (tried again at the next bind, except the unreadable copy) | `importFailed` | "…couldn’t be imported. Your data is unchanged." |
+| Verification failed, invalid export, unreadable copy, any failed step (tried again by "Try Again" and at the next bind, except the unreadable copy) | `importFailed` | "…couldn’t be imported. Your data is unchanged." |
 
 After the import, a round that cannot send an item of this Mac for want of its local state
 (core ABI 1.57, `SYNC_PROBLEM_LOCAL_STATE_MISSING`) shows in the Sync pane's problem line as

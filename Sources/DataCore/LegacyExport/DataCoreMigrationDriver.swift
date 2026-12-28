@@ -656,3 +656,33 @@ final class DataCoreMigrationDriver {
 
     private func hex(_ data: Data) -> String { data.map { String(format: "%02x", $0) }.joined() }
 }
+
+/// Which import of an account's legacy data may act on the account's state:
+/// at most one runs, and one that a close stopped changes nothing any more,
+/// also when it ends after a later one began. The owner's lock guards it.
+struct DataCoreImportTurn {
+    private(set) var runs = false
+    private var number = 0
+
+    /// The number of a new import, or nil while one runs.
+    mutating func begin() -> Int? {
+        guard !runs else { return nil }
+        runs = true
+        number += 1
+        return number
+    }
+
+    /// A close stops the import that runs.
+    mutating func stop() {
+        runs = false
+        number += 1
+    }
+
+    /// The import `ended`: whether it is still the one that runs. After it a
+    /// new one may begin.
+    mutating func end(_ ended: Int) -> Bool {
+        guard runs, ended == number else { return false }
+        runs = false
+        return true
+    }
+}

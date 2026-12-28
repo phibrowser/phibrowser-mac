@@ -66,19 +66,22 @@ enum DataCoreFolderSwap {
 /// (docs/phi-data-core.md, "Native Profiles"). The stores bind a Profile by
 /// its native ID, and the core's records name the physical Profile behind it,
 /// so a folder of the core goes back only to the Profiles that it was made
-/// with.
+/// with. `Default` is the one exception (`takenDefault`).
 enum DataCoreRestoreProfiles {
     typealias Profile = DataCoreBackupManifest.Profile
 
     /// Why a core archive cannot go back to the Profiles of this device.
     enum Mismatch: Equatable, Sendable {
-        /// The archive's `Default` is another physical Profile: another Mac,
-        /// or an earlier installation. Nothing else is worth saying then.
+        /// The archive's `Default` is another physical Profile, and the
+        /// archive does not say as what the core knows it. Nothing else is
+        /// worth saying then.
         case otherInstallation
-        /// Deleted here since the backup.
-        case deleted(name: String)
-        /// A user's Profile that was made here since the backup.
-        case created(name: String)
+        /// A user's Profile that is not here.
+        case missing(name: String)
+        /// Its ID belongs to another physical Profile here.
+        case replaced(name: String, native: String)
+        /// A user's Profile of this device that the archive does not have.
+        case added(name: String)
         /// It was the user's at the backup and is the agents' now, or the
         /// other way round.
         case converted(name: String)
@@ -87,35 +90,78 @@ enum DataCoreRestoreProfiles {
     /// What keeps a core archive with the Profiles `backup` from this device
     /// with the Profiles `native`; empty when nothing does.
     ///
-    /// Not a hindrance: another name; an agents' Profile made here since,
-    /// which the store takes in as one of this device only; an agents'
-    /// Profile that is gone here, which the store marks absent.
+    /// Not a hindrance: another name; an agents' Profile that only this
+    /// device has, which the store takes in as one of this device only; an
+    /// agents' Profile that is not here, which the store marks absent.
     static func mismatches(backup: [Profile], native: [Profile]) -> [Mismatch] {
-        let here = Dictionary(native.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let before = Dictionary(backup.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        func samePlace(_ one: Profile, _ other: Profile) -> Bool {
-            one.birthNanoseconds != nil && one.birthNanoseconds == other.birthNanoseconds
-        }
+        let here = byID(native), before = byID(backup)
         guard let one = before[LocalStore.defaultProfileId], let other = here[LocalStore.defaultProfileId],
-              samePlace(one, other) else { return [.otherInstallation] }
+              isSame(one, other) || known(one) != nil else { return [.otherInstallation] }
 
         var found: [Mismatch] = []
-        for profile in backup {
+        for profile in backup where profile.id != LocalStore.defaultProfileId {
             guard let now = here[profile.id] else {
-                if !profile.agentOnly { found.append(.deleted(name: shown(profile))) }
+                if !profile.agentOnly { found.append(.missing(name: shown(profile))) }
                 continue
             }
-            if !samePlace(profile, now) {
-                found.append(.deleted(name: shown(profile)))
+            if !isSame(profile, now) {
+                found.append(.replaced(name: shown(profile), native: shown(now)))
             } else if profile.agentOnly != now.agentOnly {
                 found.append(.converted(name: shown(now)))
             }
         }
-        for profile in native where !profile.agentOnly {
-            if let then = before[profile.id], samePlace(then, profile) { continue }
-            found.append(.created(name: shown(profile)))
+        for profile in native where !profile.agentOnly && before[profile.id] == nil {
+            found.append(.added(name: shown(profile)))
         }
         return found
+    }
+
+    /// `Default` where the archive's is another physical Profile than this
+    /// device's. The restored stores then use this device's, which becomes
+    /// the Profile that the core knows (`DataCoreRestoredProfiles`), after
+    /// the user agreed. `Default` stands for the account's default Profile on
+    /// every device, so this binds no browsing data to the key of another
+    /// account Profile, as it could under any other ID.
+    static func takenDefault(backup: [Profile], native: [Profile]) -> Taken? {
+        guard let one = byID(backup)[LocalStore.defaultProfileId], known(one) != nil,
+              let other = byID(native)[LocalStore.defaultProfileId], !isSame(one, other) else { return nil }
+        return Taken(expected: one, native: other)
+    }
+
+    /// The number that Chromium must have given here before the restored
+    /// stores mount, or nil. A store can keep the row of a Profile that is
+    /// gone. Where the archive comes from its number is never given again, but
+    /// another installation counts from the start, and the core cannot take a
+    /// new Profile in under the ID of such a row.
+    static func numberToPass(backup: [Profile], highest: Int?, native: [Profile]) -> Int? {
+        guard takenDefault(backup: backup, native: native) != nil,
+              let wanted = (backup.compactMap { number($0.id) } + [highest].compactMap { $0 }).max(),
+              native.compactMap({ number($0.id) }).max() ?? 0 < wanted else { return nil }
+        return wanted
+    }
+
+    /// The number of an ID that Chromium gave ("Profile 3").
+    static func number(_ id: String) -> Int? {
+        let prefix = "Profile "
+        guard id.hasPrefix(prefix), let number = Int(id.dropFirst(prefix.count)), number > 0 else { return nil }
+        return number
+    }
+
+    /// One physical Profile: made at the same moment, or known to the core as
+    /// the same one, which is so after an earlier import of the archive.
+    private static func isSame(_ one: Profile, _ other: Profile) -> Bool {
+        (one.birthNanoseconds != nil && one.birthNanoseconds == other.birthNanoseconds)
+            || (known(one) != nil && known(one) == known(other))
+    }
+
+    /// The incarnation as an archive can carry it: anything else than 32
+    /// bytes is none.
+    static func known(_ profile: Profile) -> Data? {
+        profile.incarnation.flatMap { $0.count == 32 ? $0 : nil }
+    }
+
+    private static func byID(_ profiles: [Profile]) -> [String: Profile] {
+        Dictionary(profiles.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
     }
 
     private static func shown(_ profile: Profile) -> String {
@@ -132,7 +178,7 @@ enum DataCoreRestoreProfiles {
     /// Profiles with other names here. Such an archive knows no directories,
     /// and a name that it does not know proves nothing.
     static func taken(expected: [Profile], native: [Profile]) -> [Taken] {
-        let here = Dictionary(native.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let here = byID(native)
         return expected.compactMap { profile in
             guard let found = here[profile.id] else { return nil }
             let name = profile.name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -140,5 +186,147 @@ enum DataCoreRestoreProfiles {
                 found.name.trimmingCharacters(in: .whitespacesAndNewlines)) == .orderedSame
             return same ? nil : Taken(expected: profile, native: found)
         }
+    }
+}
+
+/// What a restored core folder still asks of the native Profiles: `Default`
+/// is the physical Profile that the archive's stores know, and every Profile
+/// has the name that it had at the backup, because the core refuses to rename
+/// a Profile whose native name is not its stored one.
+///
+/// It is a file in the restored folder, so it comes into force with the
+/// exchange of the folders and not before; the folder and the native Profiles
+/// cannot change in one step. `finish` does the work and removes the file:
+/// right after the exchange and, when the app ended before that, at the next
+/// launch before any store mounts.
+struct DataCoreRestoredProfiles: Codable, Equatable, Sendable {
+    static let fileName = "phi-restored-profiles.json"
+
+    struct Name: Codable, Equatable, Sendable {
+        var id: String
+        var name: String
+    }
+
+    /// The incarnation of `Default` in the archive (`DataCoreProfileContents`).
+    var defaultIncarnation: Data?
+    var names: [Name]
+
+    init(_ backup: [DataCoreBackupManifest.Profile]) {
+        defaultIncarnation = backup.first { $0.id == LocalStore.defaultProfileId }
+            .flatMap(DataCoreRestoreProfiles.known)
+        names = backup.map { Name(id: $0.id, name: $0.name) }
+    }
+
+    /// Writes it into the unpacked folder, over whatever the archive had.
+    func write(into folder: URL) throws {
+        try JSONEncoder().encode(self).write(to: folder.appendingPathComponent(Self.fileName), options: .atomic)
+    }
+
+    /// The incarnation of this device's `Default`, minted when the record has
+    /// none yet. It throws when the record cannot be used.
+    static func defaultIncarnation(record: DataCoreProfileRecord, bridge: DataCoreProfileBridge) async throws -> Data {
+        guard let identity = await bridge.identity(of: LocalStore.defaultProfileId) else {
+            throw CocoaError(.fileReadUnknown)
+        }
+        return try await record.update {
+            $0.resolve(LocalStore.defaultProfileId, identity: identity, mint: DataCoreProfiles.randomIncarnation).incarnation
+        }
+    }
+
+    /// Keeps the ID of a Profile that was made only to be deleted, as one
+    /// that is gone: a later backup's `highestProfileNumber` comes from the
+    /// record.
+    static func remember(_ id: String, record: DataCoreProfileRecord, bridge: DataCoreProfileBridge) async throws {
+        guard let identity = await bridge.identity(of: id) else { return }
+        try await record.update {
+            _ = $0.resolve(id, identity: identity, mint: DataCoreProfiles.randomIncarnation)
+            _ = $0.markGone(id)
+        }
+    }
+
+    /// Does what the file in `folder` asks and removes it; nothing without a
+    /// file. When it throws, no store of the folder may mount: the core would
+    /// be given another physical `Default` than it knows. The file stays, and
+    /// a later call begins again. A name that cannot be given is left: that
+    /// Profile cannot be renamed until it has its stored name.
+    static func finish(in folder: URL, record: DataCoreProfileRecord, bridge: DataCoreProfileBridge,
+                       listWait: Duration = .seconds(10), note: @Sendable (String) -> Void) async throws {
+        let file = folder.appendingPathComponent(fileName)
+        guard FileManager.default.fileExists(atPath: file.path) else { return }
+        let asked = try JSONDecoder().decode(Self.self, from: Data(contentsOf: file))
+        if let incarnation = asked.defaultIncarnation {
+            guard let identity = await bridge.identity(of: LocalStore.defaultProfileId) else {
+                throw CocoaError(.fileReadUnknown)
+            }
+            do {
+                try await record.update {
+                    $0.adopt(LocalStore.defaultProfileId, identity: identity, incarnation: incarnation)
+                }
+            } catch DataCoreProfileRecordError.unreadable {
+                // Then the core is given no identity at all, as at any launch
+                // with such a record: no reason to keep the stores closed.
+                note("the record of native Profiles cannot be read; Default keeps no identity")
+            }
+        }
+        let left = await giveNames(asked.names, bridge: bridge, listWait: listWait)
+        // Before a mount: afterwards a later rename may have changed a name.
+        try FileManager.default.removeItem(at: file)
+        note("the native Profiles follow the imported backup; names not given: \(left)")
+    }
+
+    /// Gives the names in an order in which none is taken; a Profile that
+    /// holds another's name in a circle first gets a free one. Answers how
+    /// many could not be given.
+    private static func giveNames(_ names: [Name], bridge: DataCoreProfileBridge, listWait: Duration) async -> Int {
+        let deadline = ContinuousClock.now.advanced(by: listWait)
+        var list = await bridge.profiles()
+        while list == nil, ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(50))
+            list = await bridge.profiles()
+        }
+        var given: Set<String> = [], movedAside: Set<String> = []
+        while let native = list {
+            let open = names.filter { wanted in
+                !given.contains(wanted.id) && native.contains { $0.id == wanted.id && $0.name != wanted.name }
+            }
+            if open.isEmpty { return 0 }
+            let before = given.count
+            for wanted in open {
+                if await bridge.rename(wanted.id, to: wanted.name) { given.insert(wanted.id) }
+            }
+            if given.count == before {
+                guard let holder = open.first(where: { profile in
+                    !movedAside.contains(profile.id) && open.contains { other in
+                        other.id != profile.id && native.contains {
+                            $0.id == profile.id && DataCoreProfileNames.same($0.name, other.name)
+                        }
+                    }
+                }), let current = native.first(where: { $0.id == holder.id }) else { return open.count }
+                movedAside.insert(holder.id)
+                let free = DataCoreProfileNames.unique(basedOn: current.name) {
+                    DataCoreProfileNames.taken($0, in: native, excluding: nil)
+                }
+                guard await bridge.rename(holder.id, to: free) else { return open.count }
+            }
+            list = await bridge.profiles()
+        }
+        return names.count
+    }
+}
+
+/// Runs one piece of work at a time: a caller that comes while it runs waits
+/// for its end.
+actor DataCoreSharedWork {
+    private let work: @Sendable () async throws -> Void
+    private var running: Task<Void, Error>?
+
+    init(_ work: @escaping @Sendable () async throws -> Void) { self.work = work }
+
+    func run() async throws {
+        if let running { return try await running.value }
+        let task = Task { [work] in try await work() }
+        running = task
+        defer { running = nil }
+        try await task.value
     }
 }

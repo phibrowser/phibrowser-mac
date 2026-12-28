@@ -36,6 +36,9 @@ final class FakeProfiles: DataCoreProfileBridge, @unchecked Sendable {
     var createFails = false
     /// The list cannot be read once the next creation made its Profile.
     var unreadableAfterCreate = false
+    /// A rename to a name that another Profile has is refused, as
+    /// `ProfileManager.renameProfile` does.
+    var refusesTakenNames = false
     /// A deletion leaves the Profile's directory, as Chromium removes it
     /// later (and never, when the mark in `Local State` was lost).
     var deleteKeepsDirectory = false
@@ -190,6 +193,7 @@ final class FakeProfiles: DataCoreProfileBridge, @unchecked Sendable {
         await checkpoint(.before("rename"))
         let found = lock.withLock { () -> Bool in
             guard let index = listed.firstIndex(where: { $0.id == basename }) else { return false }
+            if refusesTakenNames, DataCoreProfileNames.taken(name, in: listed, excluding: basename) { return false }
             listed[index] = DataCoreNativeProfile(id: basename, name: name)
             return true
         }

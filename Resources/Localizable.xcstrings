@@ -23403,6 +23403,18 @@
         }
       }
     },
+    "app.userDataImport.profiles.addedMessage" : {
+      "comment" : "User data import - One line per Profile of this Mac that the backup does not have. The placeholder is the Profile name",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "The Profile “%@” is on this Mac but not in the backup."
+          }
+        }
+      }
+    },
     "app.userDataImport.profiles.continueButton" : {
       "comment" : "User data import - Alert button that imports the backup although some Profiles do not match",
       "extractionState" : "extracted_with_value",
@@ -23427,32 +23439,20 @@
         }
       }
     },
-    "app.userDataImport.profiles.createdMessage" : {
-      "comment" : "User data import - One line per Profile of this Mac that the backup does not have. The placeholder is the Profile name",
+    "app.userDataImport.profiles.missingMessage" : {
+      "comment" : "User data import - One line per Profile of the backup that this Mac does not have. The placeholder is the Profile name",
       "extractionState" : "extracted_with_value",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "new",
-            "value" : "The Profile “%@” was created after the backup."
-          }
-        }
-      }
-    },
-    "app.userDataImport.profiles.deletedMessage" : {
-      "comment" : "User data import - One line per Profile of the backup that this Mac no longer has. The placeholder is the Profile name",
-      "extractionState" : "extracted_with_value",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "The Profile “%@” was deleted after the backup."
+            "value" : "The Profile “%@” is in the backup but not on this Mac."
           }
         }
       }
     },
     "app.userDataImport.profiles.otherInstallationMessage" : {
-      "comment" : "User data import - Error when the backup belongs to another installation of the app",
+      "comment" : "User data import - Error when the backup belongs to another installation of the app and lacks what is needed to import it here",
       "extractionState" : "extracted_with_value",
       "localizations" : {
         "en" : {
@@ -23470,7 +23470,19 @@
         "en" : {
           "stringUnit" : {
             "state" : "new",
-            "value" : "The Profiles on this Mac have changed since this backup was made, so it can’t be imported as it is. Nothing was changed."
+            "value" : "The Profiles in this backup aren’t the ones on this Mac, so it can’t be imported as it is. Nothing was changed."
+          }
+        }
+      }
+    },
+    "app.userDataImport.profiles.replacedMessage" : {
+      "comment" : "User data import - One line per Profile of the backup whose place on this Mac belongs to another Profile, when the backup is refused. The first placeholder is the backup's Profile name, the second the name of this Mac's Profile",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "The Profile “%1$@” in the backup and the Profile “%2$@” on this Mac are different Profiles, and one can’t take the place of the other."
           }
         }
       }

@@ -138,6 +138,17 @@ struct DataCoreProfileContents: Codable, Equatable, Sendable {
         return (incarnation, true)
     }
 
+    /// Makes the directory `identity` under `basename` the physical Profile
+    /// that is known by `incarnation`: a restored store's `Default`
+    /// (`DataCoreRestoredProfiles`).
+    mutating func adopt(_ basename: String, identity: DataCoreDirectoryIdentity, incarnation: Data) {
+        _ = resolve(basename, identity: identity, mint: { incarnation })
+        profiles.removeAll { $0.basename == basename && $0.gone && $0.incarnation == incarnation }
+        if let index = profiles.lastIndex(where: { $0.basename == basename && !$0.gone }) {
+            profiles[index].incarnation = incarnation
+        }
+    }
+
     /// Marks gone the physical Profile of a basename that the native list no
     /// longer holds. Returns whether the record changed.
     mutating func markGone(_ basename: String) -> Bool {

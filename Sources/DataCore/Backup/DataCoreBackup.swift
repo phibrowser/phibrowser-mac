@@ -152,6 +152,10 @@ struct DataCoreBackupManifest: Codable, Equatable, Sendable {
         /// it from another Profile under the same ID. Unlike the file number
         /// it survives a move of the data to another disk.
         var birthNanoseconds: Int64?
+        /// Only of `Default`: as what the core's records know this physical
+        /// Profile (`DataCoreProfileContents.Profile.incarnation`), random
+        /// bytes that name nothing else.
+        var incarnation: Data?
     }
 
     var format = currentFormat
@@ -162,6 +166,9 @@ struct DataCoreBackupManifest: Codable, Equatable, Sendable {
     var coreVersion: String
     var dataSchema: UInt32
     var profiles: [Profile]
+    /// The highest number that this device is known to have given a Profile
+    /// ("Profile 7"), of one that is gone as well.
+    var highestProfileNumber: Int?
 
     func write(to directory: URL) throws {
         let encoder = JSONEncoder()

@@ -794,6 +794,9 @@ final class AccountDataCore: @unchecked Sendable {
                 // in between, synchronously, with no wait and no hop to the
                 // main actor (`DataCoreColdStart`).
                 let relay = DataCoreEffectRelay()
+                // Only after an import of a backup that the app ended before
+                // its end does this do anything.
+                try await DataCoreChromiumProfiles.restored.run()
                 let session = try await AccountSession.open(request, onEffect: { relay.handle($0) })
                 let opened = DispatchTime.now()
                 // The app answers the requests to the sync service, the device

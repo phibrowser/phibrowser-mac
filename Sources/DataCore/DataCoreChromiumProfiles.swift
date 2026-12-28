@@ -28,6 +28,16 @@ struct DataCoreChromiumProfiles: DataCoreProfileBridge {
         fileURL: userDataDirectory.appendingPathComponent(DataCoreProfileRecord.fileName),
         log: { AppLogError("[PhiDataCore] \($0)") })
 
+    /// Finishes at the native Profiles what an import of a backup left to do,
+    /// before a store mounts (docs/phi-data-core.md, "Native Profiles").
+    static let restored = DataCoreSharedWork {
+        try await DataCoreRestoredProfiles.finish(
+            in: URL(fileURLWithPath: FileSystemUtils.phiBrowserDataDirectory(), isDirectory: true),
+            // No account: only the native list, an identity and the renames.
+            record: record, bridge: DataCoreChromiumProfiles(accountID: ""),
+            note: { AppLogInfo("[PhiDataCore] \($0)") })
+    }
+
     func profiles() async -> [DataCoreNativeProfile]? {
         await MainActor.run {
             ProfileManager.readProfiles()?.map(Self.native)

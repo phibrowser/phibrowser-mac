@@ -51,10 +51,10 @@ enum PhiUserDataFolderFailure: LocalizedError {
         case .profiles(let mismatches) where mismatches.contains(.otherInstallation):
             NSLocalizedString("app.userDataImport.profiles.otherInstallationMessage",
                 value: "This backup was made on another Mac, or before Phi’s data on this Mac was cleared, and can’t be imported here. Nothing was changed.",
-                comment: "User data import - Error when the backup belongs to another installation of the app")
+                comment: "User data import - Error when the backup belongs to another installation of the app and lacks what is needed to import it here")
         case .profiles(let mismatches):
             ([NSLocalizedString("app.userDataImport.profiles.refusedMessage",
-                value: "The Profiles on this Mac have changed since this backup was made, so it can’t be imported as it is. Nothing was changed.",
+                value: "The Profiles in this backup aren’t the ones on this Mac, so it can’t be imported as it is. Nothing was changed.",
                 comment: "User data import - Error when the Profiles of this Mac are not those of the backup. One line per Profile follows")]
                 + mismatches.map(Self.line)).joined(separator: "\n\n")
         }
@@ -63,14 +63,18 @@ enum PhiUserDataFolderFailure: LocalizedError {
     private static func line(_ mismatch: DataCoreRestoreProfiles.Mismatch) -> String {
         switch mismatch {
         case .otherInstallation: ""
-        case .deleted(let name):
-            String(format: NSLocalizedString("app.userDataImport.profiles.deletedMessage",
-                value: "The Profile “%@” was deleted after the backup.",
-                comment: "User data import - One line per Profile of the backup that this Mac no longer has. The placeholder is the Profile name"), name)
-        case .created(let name):
-            String(format: NSLocalizedString("app.userDataImport.profiles.createdMessage",
-                value: "The Profile “%@” was created after the backup.",
+        case .missing(let name):
+            String(format: NSLocalizedString("app.userDataImport.profiles.missingMessage",
+                value: "The Profile “%@” is in the backup but not on this Mac.",
+                comment: "User data import - One line per Profile of the backup that this Mac does not have. The placeholder is the Profile name"), name)
+        case .added(let name):
+            String(format: NSLocalizedString("app.userDataImport.profiles.addedMessage",
+                value: "The Profile “%@” is on this Mac but not in the backup.",
                 comment: "User data import - One line per Profile of this Mac that the backup does not have. The placeholder is the Profile name"), name)
+        case .replaced(let name, let native):
+            String(format: NSLocalizedString("app.userDataImport.profiles.replacedMessage",
+                value: "The Profile “%1$@” in the backup and the Profile “%2$@” on this Mac are different Profiles, and one can’t take the place of the other.",
+                comment: "User data import - One line per Profile of the backup whose place on this Mac belongs to another Profile, when the backup is refused. The first placeholder is the backup's Profile name, the second the name of this Mac's Profile"), name, native)
         case .converted(let name):
             String(format: NSLocalizedString("app.userDataImport.profiles.convertedMessage",
                 value: "The Profile “%@” was changed to or from an agent Profile after the backup.",
@@ -139,33 +143,52 @@ enum PhiUserDataFolder {
         }
     }
 
-    static func manifest() throws -> DataCoreBackupManifest {
+    static func manifest() async throws -> DataCoreBackupManifest {
         let core = try CoreClient.info()
+        let profiles = try await nativeProfiles()
+        let known = (try? await DataCoreChromiumProfiles.record.read().profiles.map(\.basename)) ?? []
         return DataCoreBackupManifest(
             appVersion: SystemUtils.appVersion, appBuild: SystemUtils.buildNumber, createdAt: Date(),
             bundleIdentifier: Bundle.main.bundleIdentifier ?? "",
             coreVersion: core.coreVersion, dataSchema: core.dataSchema,
-            profiles: try nativeProfiles())
+            profiles: profiles,
+            highestProfileNumber: (profiles.map(\.id) + known).compactMap(DataCoreRestoreProfiles.number).max())
     }
 
     /// Chromium's whole list; without it nothing can be said about a Profile
-    /// that seems to be missing.
-    static func nativeProfiles() throws -> [DataCoreBackupManifest.Profile] {
+    /// that seems to be missing. `Default` has no incarnation when the record
+    /// of native Profiles cannot be used.
+    static func nativeProfiles() async throws -> [DataCoreBackupManifest.Profile] {
+        let known = try? await defaultIncarnation()
+        if known == nil { AppLogWarn("[Manage User Data] the record of native Profiles cannot be used") }
         guard let profiles = ProfileManager.readProfiles() else { throw CocoaError(.featureUnsupported) }
         return profiles.map {
             .init(id: $0.profileId, name: $0.displayName,
                   agentOnly: DataCoreChromiumProfiles.deviceOnly(id: $0.profileId, name: $0.displayName),
-                  birthNanoseconds: birth($0.profileId))
+                  birthNanoseconds: birth($0.profileId),
+                  incarnation: $0.profileId == LocalStore.defaultProfileId ? known : nil)
         }
     }
 
-    /// Throws while the Profiles of this Mac are not those of the backup.
-    static func requireProfiles(of manifest: DataCoreBackupManifest) throws {
-        let mismatches = DataCoreRestoreProfiles.mismatches(backup: manifest.profiles, native: try nativeProfiles())
+    private static func defaultIncarnation() async throws -> Data {
+        try await DataCoreRestoredProfiles.defaultIncarnation(
+            record: DataCoreChromiumProfiles.record, bridge: DataCoreChromiumProfiles(accountID: ""))
+    }
+
+    /// Throws while the Profiles of this Mac are not those of the backup, or
+    /// when another `Default` has to become the backup's and the record that
+    /// this needs cannot be used. Answers the Profiles of this Mac.
+    @discardableResult
+    static func requireProfiles(of manifest: DataCoreBackupManifest) async throws -> [DataCoreBackupManifest.Profile] {
+        let native = try await nativeProfiles()
+        let mismatches = DataCoreRestoreProfiles.mismatches(backup: manifest.profiles, native: native)
         guard mismatches.isEmpty else {
             AppLogWarn("[Manage User Data] the backup's Profiles are not this Mac's: \(mismatches.count) differences")
             throw PhiUserDataFolderFailure.profiles(mismatches)
         }
+        if let taken = DataCoreRestoreProfiles.takenDefault(backup: manifest.profiles, native: native),
+           taken.native.incarnation == nil { throw CocoaError(.fileWriteUnknown) }
+        return native
     }
 
     private static func birth(_ profileID: String) -> Int64? {

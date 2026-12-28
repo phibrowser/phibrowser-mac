@@ -110,8 +110,9 @@ extension AppController {
         }
     }
 
-    /// Says which Profiles of a backup from before the core do not find their
-    /// own browsing data here. Whether to go on; nothing to say goes on.
+    /// Says which Profiles of a backup do not find their own browsing data
+    /// here: `Default` of another installation, and any Profile of a backup
+    /// from before the core. Whether to go on; nothing to say goes on.
     @MainActor
     private static func confirmTakenProfiles(_ taken: [DataCoreRestoreProfiles.Taken]) -> Bool {
         guard !taken.isEmpty else { return true }
@@ -594,7 +595,7 @@ extension AppController {
             defer { AccountDataCore.releaseHold() }
             staging = try PhiUserDataFolder.workingDirectory(DataCoreFolderSwap.backupPrefix)
             do {
-                try PhiUserDataFolder.manifest().write(to: staging)
+                try await PhiUserDataFolder.manifest().write(to: staging)
                 try await Task.detached {
                     let links = try DataCoreFolderCopy.copy(
                         from: source,
@@ -843,10 +844,15 @@ extension AppController {
                     })
                 }
             }.value
-            if case .core(let manifest) = archive { try PhiUserDataFolder.requireProfiles(of: manifest) }
-            return PhiUserDataImport(
-                staging: staging, archive: archive, expected: expected,
-                taken: DataCoreRestoreProfiles.taken(expected: expected, native: try PhiUserDataFolder.nativeProfiles()))
+            if case .core(let manifest) = archive { try await PhiUserDataFolder.requireProfiles(of: manifest) }
+            let native = try await PhiUserDataFolder.nativeProfiles()
+            let taken = switch archive {
+            case .core(let manifest):
+                DataCoreRestoreProfiles.takenDefault(backup: manifest.profiles, native: native).map { [$0] } ?? []
+            case .legacy:
+                DataCoreRestoreProfiles.taken(expected: expected, native: native)
+            }
+            return PhiUserDataImport(staging: staging, archive: archive, expected: expected, taken: taken)
         } catch {
             try? FileManager.default.removeItem(at: staging)
             throw error
@@ -875,11 +881,18 @@ extension AppController {
             switch prepared.archive {
             case .core(let manifest):
                 // Again: work that the close waited for can have made one.
-                try PhiUserDataFolder.requireProfiles(of: manifest)
+                let native = try await PhiUserDataFolder.requireProfiles(of: manifest)
+                if let number = DataCoreRestoreProfiles.numberToPass(
+                    backup: manifest.profiles, highest: manifest.highestProfileNumber, native: native) {
+                    try await passProfileNumber(number)
+                }
+                try DataCoreRestoredProfiles(manifest.profiles).write(into: prepared.folder)
             case .legacy:
                 let remaps = try await repairLegacyProfiles(prepared.expected, created: &created)
                 AppLogInfo("[Manage User Data] user data import applying profile remaps: \(formatProfileIdRemaps(remaps))")
                 try applyImportedProfileIdRemaps(remaps, in: prepared.folder)
+                try? FileManager.default.removeItem(
+                    at: prepared.folder.appendingPathComponent(DataCoreRestoredProfiles.fileName))
             }
             let (current, folder) = (PhiUserDataFolder.url, prepared.folder)
             let safety = PhiUserDataFolder.parent.appendingPathComponent(DataCoreFolderSwap.safetyName(Date()),
@@ -890,6 +903,19 @@ extension AppController {
             // this process's windows; the next cold start retires
             // the ones the imported Spaces cannot claim.
             SpaceManager.markChromiumSessionPredatesImport()
+            // The restored folder stands: whatever is not done now is done at
+            // the next launch before a store mounts.
+            let finished: Bool? = await chromiumAnswer { answer in
+                Task {
+                    do {
+                        try await DataCoreChromiumProfiles.restored.run()
+                        answer(true)
+                    } catch {
+                        answer(false)
+                    }
+                }
+            }
+            AppLogInfo("[Manage User Data] native Profiles follow the backup: \(finished ?? false)")
         } catch {
             await rollbackCreatedProfiles(created)
             PhiChromiumCoordinator.shared.isBackupImportInProgress = false
@@ -997,6 +1023,22 @@ extension AppController {
         )
         try compatibilityController.markStoreOpenedSuccessfully(openPlan, at: storeDirectoryURL)
         return container
+    }
+
+    /// Makes Chromium count past `number` (`numberToPass`), by making empty
+    /// Profiles and deleting them again: there is no other way. They are
+    /// agents' Profiles, so that one that an interruption leaves behind never
+    /// enters an account.
+    @MainActor
+    private static func passProfileNumber(_ number: Int) async throws {
+        for _ in 0..<100 {
+            let made = try await createProfile(.init(id: "Profile \(number)", name: "Phi Import", agentOnly: true))
+            try? await DataCoreRestoredProfiles.remember(made, record: DataCoreChromiumProfiles.record,
+                                                         bridge: DataCoreChromiumProfiles(accountID: ""))
+            await rollbackCreatedProfiles([made])
+            guard let given = DataCoreRestoreProfiles.number(made), given < number else { return }
+        }
+        throw PhiUserDataFolderFailure.profiles([.otherInstallation])
     }
 
     /// Makes a native Profile for each Profile of a legacy archive that this

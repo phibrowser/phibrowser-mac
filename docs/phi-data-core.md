@@ -3485,6 +3485,21 @@ Verified (logs of the implementer's scratchpad, never launched):
 Not verified: nothing here ran in the app, and the app-hosted tests did not run (on this
 machine they would share the installed Canary's data). The open-source build was not built.
 
+## The merge of the Mac dev line at `e3c681ce`
+
+On 2026-12-27 the cutover branch merged the Mac dev line at `e3c681ce` (10 commits after the
+previous merge at `ea473d12`, 8 of them not merges), to become a pull request into that line.
+
+| Dev change | On this branch |
+| --- | --- |
+| The open tabs that a Space's Profile change displaces are kept and reopened (`cf513daa`) | Ported. Dev records the displaced tabs around its legacy write; here `SpaceManager.changeProfile` records them, asks the core for the rebind (`rebindCoreSpace`) and reopens them in the new Profile's window. When the core does not take the rebind, the tabs that were already closed are reopened under the old Profile, so a refusal costs no tab. Dev's second path, a rebind that another device made (`applyRemoteRebind`), has no counterpart: the core delivers it as a snapshot. Dev's test file runs on the core-backed fixture; its two tests of the remote rebind and the case of a legacy import that refuses are left out, and `testARebindTheCoreDoesNotTakeReopensTheLiveWindowsTabs` is new |
+| Closed windows are released before the sidebar tip shows (`e3c681ce`) | Taken as dev has it; no data code |
+| The agent skill picks options of select menus (`2a1be58b`, `69671189`, `abb6c32e`, `d0822750`, `31ffc1f8`, `d2a71cee`) | Taken as dev has it; only `tools/phi-browser-skill` |
+
+Verified: the pin check, the call-site gate (730 files, 98 allowlisted hits, 0 violations), the
+hostless suite (380 tests, 0 failures) and `build-for-testing` of `PhiBrowser-canary`,
+Debug-Canary. The app-hosted tests compile and did not run.
+
 ## The open-source build
 
 The open-source slice (2026-11-20; the cut O1 to O3 of the survey, the coordinator's after

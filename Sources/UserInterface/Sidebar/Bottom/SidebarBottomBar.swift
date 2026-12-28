@@ -806,9 +806,15 @@ class SidebarBottomBarSwiftUIView: NSView {
         itemDrag?.setEnabled(window != nil)
         dismissArrangeTip()
         arrangeTipKeyObserver = nil
-        if let window, !PhiPreferences.OneTimePopover.sidebarBottomBarArrange.hasShown {
+        if window != nil, !PhiPreferences.OneTimePopover.sidebarBottomBarArrange.hasShown {
+            // Matched by identity rather than `object:`: a Combine subscription
+            // retains its `object`, and a closed window still holds this bar.
             arrangeTipKeyObserver = NotificationCenter.default
-                .publisher(for: NSWindow.didBecomeKeyNotification, object: window)
+                .publisher(for: NSWindow.didBecomeKeyNotification)
+                .filter { [weak self] notification in
+                    guard let window = self?.window else { return false }
+                    return notification.object as? NSWindow === window
+                }
                 .sink { [weak self] _ in self?.scheduleArrangeTip() }
         }
         scheduleArrangeTip()

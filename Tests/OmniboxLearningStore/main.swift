@@ -92,7 +92,33 @@ enum OmniboxLearningStoreTests {
             .write(to: legacy)
         precondition(OmniboxLearningStore(fileURL: legacy, limits: limits, now: now).entries.isEmpty,
                      "Version 1 counts are not reinterpreted as choices")
-        print("OmniboxLearningStore: record, limits, persistence, expiry and deletion passed")
+
+        let commandURL = directory.appendingPathComponent("commands.json")
+        let commands = OmniboxLearningStore(fileURL: commandURL, limits: limits, now: now)
+        commands.record(text: "sett", commandID: "openSettings", now: now)
+        commands.record(text: "lib", commandID: "openLibrary", now: now.addingTimeInterval(1))
+        precondition(commands.snapshotEntries(for: ["command:openSettings"], now: now).map(\.commandID)
+                        == ["openSettings"], "Command choices are sent for the commands on offer")
+        commands.record(text: "sett", kind: nil, entityID: nil, now: now.addingTimeInterval(2))
+        precondition(commands.entries.first { $0.text == "sett" }?.commandID == nil,
+                     "A later ordinary choice replaces a command choice")
+        for _ in 0..<3 { commands.recordCommandUse("openSettings", now: now) }
+        precondition(commands.commandUseCount("openSettings", now: now) == 3 &&
+                     commands.commandUseCount("openLibrary", now: now) == 0, "Command runs are counted")
+        commands.removeEntries(lastUsedFrom: 0, to: .infinity)
+        precondition(commands.commandUseCount("openSettings", now: now) == 3,
+                     "History deletion keeps command counts")
+        await waitForFile(commandURL, entries: 0)
+        precondition(OmniboxLearningStore(fileURL: commandURL, limits: limits, now: now)
+                        .commandUseCount("openSettings", now: now) == 3, "Command counts persist")
+        let later = now.addingTimeInterval(91 * day)
+        precondition(commands.commandUseCount("openSettings", now: later) == 0 &&
+                     OmniboxLearningStore(fileURL: commandURL, limits: limits, now: later)
+                        .commandUseCount("openSettings", now: later) == 0,
+                     "A command not run for 90 days is no longer counted")
+        commands.recordCommandUse("openSettings", now: later)
+        precondition(commands.commandUseCount("openSettings", now: later) == 1, "and starts again from one")
+        print("OmniboxLearningStore: record, limits, persistence, expiry, deletion and command counts passed")
     }
 
     @MainActor

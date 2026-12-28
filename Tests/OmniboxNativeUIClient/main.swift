@@ -123,10 +123,11 @@ private struct NativeClientTests {
         invalidationClosesSession()
         malformedCapabilityAndEnvelopeFailClosed()
         missingCapabilitiesFallbackOnlyInitially()
-        commandCannotBeDefault()
+        commandMayBeDefaultOnlyAsFirstRow()
+        urlPickerBeginsWithoutCommands()
         await lateSnapshotOfOldQueryIsIgnored()
         splitPanesReachDisplayOnlyOnEntities()
-        print("13 native UI client tests passed")
+        print("14 native UI client tests passed")
     }
 
     @MainActor
@@ -392,15 +393,44 @@ private struct NativeClientTests {
     }
 
     @MainActor
-    static func commandCannotBeDefault() {
-        let armed = Fixture()
-        var command = commandRow("manageExtensions")
-        var display = match(command)
-        display["allowedToBeDefaultMatch"] = true
-        command["match"] = display
-        let request = armed.client.query(text: "ext", preventInline: false)!
-        armed.transport.take("start").reply(envelope(request, rows: [command], defaultID: "manageExtensions"))
-        precondition(armed.client.mode == .closed)
+    static func urlPickerBeginsWithoutCommands() {
+        let transport = FakeTransport()
+        let picker = OmniboxNativeUIClient(transport: transport.send)
+        picker.begin(targetID: nil, offersCommands: false)
+        precondition(transport.take("begin").payload["commands"] as? Bool == false)
+        let ordinary = Fixture(connect: false)
+        precondition(ordinary.transport.take("begin").payload["commands"] == nil)
+    }
+
+    @MainActor
+    static func commandMayBeDefaultOnlyAsFirstRow() {
+        func armed(_ id: String, inline: String = "") -> [String: Any] {
+            var command = commandRow(id)
+            var display = match(command)
+            display["allowedToBeDefaultMatch"] = true
+            display["inlineAutocompletion"] = inline
+            command["match"] = display
+            return command
+        }
+        let leading = Fixture()
+        let request = leading.start("sett", rows: [armed("openSettings"), row("search")], defaultID: "openSettings")
+        precondition(leading.client.mode == .active && leading.client.defaultState == "ready")
+        precondition(leading.displayed[0]["allowedToBeDefaultMatch"] as? Bool == true)
+        precondition(leading.client.select(leading.token("openSettings", request: request),
+                                           ordinaryIntent: "currentTab") == "submitted")
+        precondition(leading.transport.take("select").payload["intent"] as? String == "runCommand")
+
+        for rows in [[row("default"), armed("openSettings")], [armed("openSettings", inline: "ings")]] {
+            let fixture = Fixture()
+            let next = fixture.client.query(text: "sett", preventInline: false)!
+            fixture.transport.take("start").reply(
+                envelope(next, rows: rows, defaultID: rows[0]["resultId"] as? String))
+            precondition(fixture.client.mode == .closed, "A command is default only as row 0, never inline")
+        }
+        let pending = Fixture()
+        let unsettled = pending.client.query(text: "sett", preventInline: false)!
+        pending.transport.take("start").reply(envelope(unsettled, rows: [armed("openSettings")], done: false))
+        precondition(pending.client.mode == .closed, "Only a ready default is marked default")
 
         let wrongIntent = Fixture()
         var entity = commandRow("manageExtensions")

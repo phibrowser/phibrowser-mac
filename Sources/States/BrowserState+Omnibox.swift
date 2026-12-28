@@ -15,6 +15,8 @@ extension BrowserState {
     @MainActor
     func decorateOmniboxSnapshot(_ snapshot: OmniboxNativeSearchSnapshot,
                                  ticket: OmniboxQueryTicket) throws -> OmniboxNativeSearchSnapshot {
+        let commands = omniboxCommandCatalog()
+        let commandKeys = commands.entities.map { "command:\($0.commandID)" }
         // Grouped tabs and split panes support commands without pins or bookmarks.
         if let tab = focusingTab, tab.groupToken != nil || splitGroup(forTabId: tab.guid) != nil {
             guard ticket.isValid(atUptimeNanoseconds: DispatchTime.now().uptimeNanoseconds) else {
@@ -23,7 +25,8 @@ extension BrowserState {
             return .init(mutationEpoch: snapshot.mutationEpoch, pinScope: snapshot.pinScope,
                          bookmarks: .init(status: .unavailable, entities: []),
                          pins: .init(status: .unavailable, entities: []),
-                         commands: omniboxCommandCatalog())
+                         commands: commands,
+                         learning: omniboxLearningStore.snapshotEntries(for: Set(commandKeys)))
         }
         // Only actual bound tabs are candidates for runtime decoration. Closed
         // entities do not repeatedly scan the bookmark cache during this pass.
@@ -35,8 +38,9 @@ extension BrowserState {
                   let tab = tabs.first(where: { $0.guid == tabID }) else { return (false, nil) }
             return (true, tab.url)
         }
-        decorated.commands = omniboxCommandCatalog()
+        decorated.commands = commands
         let keys = Set((decorated.bookmarks.entities + decorated.pins.entities).map { "\($0.kind.rawValue):\($0.entityID)" })
+            .union(commandKeys)
         decorated.learning = omniboxLearningStore.snapshotEntries(for: keys)
         // Learning is optional: never let it push the snapshot over its limit.
         if (try? decorated.encoded()) == nil { decorated.learning = nil }
@@ -49,10 +53,26 @@ extension BrowserState {
         omniboxLearningStore.record(text: learningText, kind: entity.kind, entityID: entity.entityID)
     }
 
-    /// An ordinary row was chosen while native rows were shown.
+    /// An ordinary row was chosen while native rows or a leading command were shown.
     @MainActor
     func recordOmniboxOrdinaryChoice(learningText: String) {
         omniboxLearningStore.record(text: learningText, kind: nil, entityID: nil)
+    }
+
+    /// Called once a command chosen in the omnibox has been accepted.
+    /// `learningText` is the search input it was chosen for, if any.
+    @MainActor
+    func recordOmniboxCommand(_ commandID: String, learningText: String?) {
+        guard !isIncognito else { return }
+        omniboxLearningStore.recordCommandUse(commandID)
+        if let learningText, !learningText.isEmpty {
+            omniboxLearningStore.record(text: learningText, commandID: commandID)
+        }
+    }
+
+    @MainActor
+    func omniboxCommandUseCount(_ commandID: String) -> Int {
+        omniboxLearningStore.commandUseCount(commandID)
     }
 
     @MainActor

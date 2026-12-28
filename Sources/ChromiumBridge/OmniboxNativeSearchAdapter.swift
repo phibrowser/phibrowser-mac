@@ -375,13 +375,14 @@ final class OmniboxNativeSearchAdapter {
 
     /// Returns the bridge status: "accepted", "rejected" for a command that is
     /// unknown or unavailable here, or "stale".
-    func executeCommand(sessionID: String, token: String, request: UInt64, commandID: String) -> String {
+    func executeCommand(sessionID: String, token: String, request: UInt64, commandID: String,
+                        learningText: String) -> String {
         guard let state, let binding = authority.binding, binding.token == token,
               let session = sessions[sessionID], session.lastRequest == request,
               !session.selectionPending, isCurrent(binding, sessionID: sessionID, session: session) else {
             return "stale"
         }
-        return state.scheduleOmniboxCommand(commandID) ? "accepted" : "rejected"
+        return state.scheduleOmniboxCommand(commandID, learningText: learningText) ? "accepted" : "rejected"
     }
 
     func execute(sessionID: String, token: String, request: UInt64,

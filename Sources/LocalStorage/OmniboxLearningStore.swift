@@ -4,9 +4,10 @@
 
 import Foundation
 
-/// The last choice per input in the V2 omnibox, one file per account and
-/// profile. It lives outside SwiftData and the omnibox FIFO, so a
-/// write never makes displayed results stale, and it is never synced.
+/// The last choice per input in the V2 omnibox and how often each command ran
+/// from it, one file per account and profile. It lives outside SwiftData and
+/// the omnibox FIFO, so a write never makes displayed results stale, and it is
+/// never synced.
 @MainActor
 final class OmniboxLearningStore {
     struct Limits {
@@ -21,6 +22,8 @@ final class OmniboxLearningStore {
         static let currentVersion = 2
         var version = currentVersion
         var entries: [OmniboxNativeLearningEntry]
+        /// By command ID. Absent in files written before commands were counted.
+        var commandUsage: [String: OmniboxCommandUsage]?
     }
 
     private static var stores: [URL: OmniboxLearningStore] = [:]
@@ -39,23 +42,36 @@ final class OmniboxLearningStore {
     let fileURL: URL
     private let limits: Limits
     private(set) var entries: [OmniboxNativeLearningEntry]
+    private var commandUsage: [String: OmniboxCommandUsage]
     private var saveTask: Task<Void, Never>?
 
     init(fileURL: URL, limits: Limits = Limits(), now: Date = Date()) {
         self.fileURL = fileURL
         self.limits = limits
-        entries = Self.load(fileURL)
+        let file = Self.load(fileURL)
         let cutoff = now.timeIntervalSince1970 - limits.window
-        entries.removeAll { $0.lastUsed < cutoff }
+        entries = (file?.entries ?? []).filter { $0.lastUsed >= cutoff }
+        commandUsage = (file?.commandUsage ?? [:]).filter { $0.value.lastUsed >= cutoff }
     }
 
     /// Replaces the previous choice for `text`. A nil `entityID` records an
     /// ordinary row.
     func record(text: String, kind: OmniboxNativeEntityKind?, entityID: String?, now: Date = Date()) {
-        guard !text.isEmpty, text.utf8.count <= limits.maxTextBytes,
-              (kind == nil) == (entityID == nil), entityID?.isEmpty != true else { return }
-        entries.removeAll { $0.text == text }
-        entries.append(.init(text: text, kind: kind, entityID: entityID, lastUsed: now.timeIntervalSince1970))
+        guard (kind == nil) == (entityID == nil), entityID?.isEmpty != true else { return }
+        record(.init(text: text, kind: kind, entityID: entityID, lastUsed: now.timeIntervalSince1970))
+    }
+
+    /// Replaces the previous choice for `text` with a command.
+    func record(text: String, commandID: String, now: Date = Date()) {
+        guard !commandID.isEmpty else { return }
+        record(.init(text: text, kind: nil, entityID: nil, commandID: commandID,
+                     lastUsed: now.timeIntervalSince1970))
+    }
+
+    private func record(_ entry: OmniboxNativeLearningEntry) {
+        guard !entry.text.isEmpty, entry.text.utf8.count <= limits.maxTextBytes else { return }
+        entries.removeAll { $0.text == entry.text }
+        entries.append(entry)
         if entries.count > limits.maxEntries {
             entries.sort { $0.lastUsed > $1.lastUsed }
             entries.removeLast(entries.count - limits.maxEntries)
@@ -63,8 +79,25 @@ final class OmniboxLearningStore {
         scheduleSave()
     }
 
-    /// Ordinary choices and choices of the given `kind:entityID` keys inside
-    /// the decay window, most recent first, within the snapshot byte budget.
+    /// Counts one run of a command from the omnibox. A command not run for
+    /// the decay window starts again from zero.
+    func recordCommandUse(_ commandID: String, now: Date = Date()) {
+        guard !commandID.isEmpty else { return }
+        let time = now.timeIntervalSince1970
+        let previous = commandUsage[commandID].flatMap { $0.lastUsed >= time - limits.window ? $0.count : nil } ?? 0
+        commandUsage[commandID] = .init(count: previous + 1, lastUsed: time)
+        scheduleSave()
+    }
+
+    func commandUseCount(_ commandID: String, now: Date = Date()) -> Int {
+        guard let usage = commandUsage[commandID],
+              usage.lastUsed >= now.timeIntervalSince1970 - limits.window else { return 0 }
+        return usage.count
+    }
+
+    /// Ordinary choices and choices of the given `kind:entityID` and
+    /// `command:commandID` keys inside the decay window, most recent first,
+    /// within the snapshot byte budget.
     func snapshotEntries(for keys: Set<String>, now: Date = Date()) -> [OmniboxNativeLearningEntry] {
         let cutoff = now.timeIntervalSince1970 - limits.window
         let encoder = JSONEncoder()
@@ -100,7 +133,8 @@ final class OmniboxLearningStore {
 
     private func save() {
         saveTask = nil
-        guard let data = try? JSONEncoder().encode(File(entries: entries)) else { return }
+        let file = File(entries: entries, commandUsage: commandUsage.isEmpty ? nil : commandUsage)
+        guard let data = try? JSONEncoder().encode(file) else { return }
         let url = fileURL
         Self.ioQueue.async {
             // No intermediate directories: a removed account directory stays removed.
@@ -110,22 +144,23 @@ final class OmniboxLearningStore {
         }
     }
 
-    private static func load(_ url: URL) -> [OmniboxNativeLearningEntry] {
-        guard let data = try? Data(contentsOf: url) else { return [] }
+    private static func load(_ url: URL) -> File? {
+        guard let data = try? Data(contentsOf: url) else { return nil }
         do {
             let file = try JSONDecoder().decode(File.self, from: data)
-            return file.version == File.currentVersion ? file.entries : []
+            return file.version == File.currentVersion ? file : nil
         } catch {
             AppLogWarn("[OmniboxLearning] unreadable file moved aside: \(error.localizedDescription)")
             try? FileManager.default.removeItem(at: url.appendingPathExtension("corrupt"))
             try? FileManager.default.moveItem(at: url, to: url.appendingPathExtension("corrupt"))
-            return []
+            return nil
         }
     }
 }
 
 private extension OmniboxNativeLearningEntry {
     func isIncluded(in keys: Set<String>) -> Bool {
+        if let commandID { return keys.contains("command:\(commandID)") }
         guard let kind, let entityID else { return true }
         return keys.contains("\(kind.rawValue):\(entityID)")
     }

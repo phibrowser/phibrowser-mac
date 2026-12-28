@@ -788,6 +788,7 @@ final class OmniBoxContainerViewController: NSViewController {
     
     private func handleKeyDown(event: NSEvent) -> NSEvent? {
         if event.keyCode == 53 {
+            if omniBoxController?.fieldTakesEscape == true { return event }
             escapeDismissalPanel = view.window
             escapeDismissalWindow = view.window?.parent ?? view.window
             hideOmniBox()

@@ -356,7 +356,9 @@ matches pins and bookmarks only.
 keywords and substrings of the title, as in normal search. Nothing is sent to
 Chromium. The
 first row is selected, Enter runs it, and Backspace on an empty query returns to
-normal search. It is unavailable while the Omnibox picks a page for a split pane
+normal search. Escape leaves command mode, or a search engine entered with Tab
+or Space, for the empty Omnibox; the next Escape closes it. Command mode is
+unavailable while the Omnibox picks a page for a split pane
 or a new Kiosk, and in the native new tab page.
 
 ## Selection and execution

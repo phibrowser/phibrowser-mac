@@ -13271,7 +13271,7 @@ final class SpaceWindowSlot: ObservableObject {
     /// Builds a theme whose palette is `from` blended toward `to` by
     /// `progress`, across every `ColorRole` and the navigation gradient's
     /// stops, for both light and dark.
-    private static func interpolatedTheme(from: Theme, to: Theme, progress: CGFloat) -> Theme {
+    static func interpolatedTheme(from: Theme, to: Theme, progress: CGFloat) -> Theme {
         let theme = Theme(id: to.id, name: to.name)
         for role in ColorRole.allCases {
             let f = from.colorPair(for: role)
@@ -13289,11 +13289,10 @@ final class SpaceWindowSlot: ObservableObject {
 
     /// Blend the primary and accents separately. A missing accent starts or
     /// ends transparent in the hue of the corresponding accent on the other side.
-    private static func blendedNavigationColors(from: Theme, to: Theme, progress: CGFloat) -> [ColorPair]? {
+    private static func blendedNavigationColors(from: Theme, to: Theme, progress: CGFloat) -> [ColorPair] {
         let fromColors = navigationStops(of: from)
         let toColors = navigationStops(of: to)
         let count = max(fromColors.count, toColors.count)
-        guard count > 1 else { return nil }
         func transparent(_ colors: ColorPair) -> ColorPair {
             ColorPair(light: colors.light.withAlphaComponent(0), dark: colors.dark.withAlphaComponent(0))
         }

@@ -198,9 +198,9 @@ final class WindowCloseUndoRoutingTests: XCTestCase {
         XCTAssertTrue(manager.slotForTabRestoredWindow(spaceId: second, windowCloseId: "close-1") === slot)
         let sibling = arrive(in: slot, spaceId: second)
 
-        // Chromium shows every window it restores; the sibling's show is not
-        // the user switching to it.
-        slot.presentRequestedSession(sibling, activate: true)
+        // Chromium shows every window it restores, one marked concealed only
+        // without activating it; that show is not the user switching to it.
+        slot.presentRequestedSession(sibling, activate: false)
 
         XCTAssertTrue(slot.visibleController === front)
         XCTAssertTrue(slot.windowController(for: second) === sibling)
@@ -217,7 +217,8 @@ final class WindowCloseUndoRoutingTests: XCTestCase {
         XCTAssertEqual(target, otherProfileSpace)
         XCTAssertTrue(manager.slotForTabRestoredWindow(spaceId: target, windowCloseId: "close-1") === slot)
         let sibling = arrive(in: slot, spaceId: target, profileId: otherProfile)
-        slot.presentRequestedSession(sibling, activate: true)
+        // Chromium shows a window marked concealed without activating it.
+        slot.presentRequestedSession(sibling, activate: false)
 
         XCTAssertEqual(manager.slots.count, 1)
         XCTAssertTrue(slot.visibleController === front)
@@ -370,6 +371,40 @@ final class WindowCloseUndoRoutingTests: XCTestCase {
 
         XCTAssertEqual(bridge.calls.last, .closeGroup([front.windowId, sibling.windowId]))
         XCTAssertFalse(bridge.calls.contains(.closeWindow(front.windowId)))
+    }
+
+    func testClosingDuringPageFullscreenExitWaitsForTheNativeWindow() throws {
+        try checkCloseDuringFullscreenExit(failed: false)
+    }
+
+    func testFailedFullscreenTransitionStillClosesTheDrainedWindow() throws {
+        try checkCloseDuringFullscreenExit(failed: true)
+    }
+
+    private func checkCloseDuringFullscreenExit(failed: Bool) throws {
+        let bridge = try installBridge()
+        let slot = manager.createSlot(initialSpaceId: LocalStore.defaultSpaceId)
+        let window = slot.ensureShell(initialFrame: NSRect(x: 0, y: 0, width: 1000, height: 700)).window
+        let front = arrive(in: slot, spaceId: LocalStore.defaultSpaceId)
+        slot.presentRequestedSession(front, activate: false)
+        XCTAssertFalse(slot.shellRequestedClose())
+        window.delegate?.windowWillExitFullScreen?(Notification(name: NSWindow.willExitFullScreenNotification,
+                                                                object: window))
+        try XCTUnwrap(bridge.answerGroupClose)(true)
+        slot.unregisterWindow(front, for: front.spaceId)
+
+        XCTAssertNil(slot.shell)
+        XCTAssertNotNil(window.delegate)
+        XCTAssertFalse(window.delegate?.windowShouldClose?(window) ?? true)
+        let closed = expectation(forNotification: NSWindow.willCloseNotification, object: window)
+        if failed {
+            window.delegate?.windowDidFailToExitFullScreen?(window)
+        } else {
+            window.delegate?.windowDidExitFullScreen?(Notification(name: NSWindow.didExitFullScreenNotification,
+                                                                    object: window))
+        }
+        XCTAssertNil(window.delegate)
+        wait(for: [closed], timeout: 1)
     }
 
     /// A quit closes the windows itself and answers the group close with false.

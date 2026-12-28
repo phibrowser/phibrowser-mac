@@ -498,6 +498,35 @@ final class ThemePaletteTests: XCTestCase {
         XCTAssertEqual(fill.primary.alpha, adjusted.resolvedOpacity(for: .light), accuracy: 0.000001)
     }
 
+    func testSpaceSwitchBlendInterpolatesBackdropOpacity() throws {
+        let base = Theme(id: "blend", name: "Blend")
+        func palette(opacity: Double, colorCount: Int) -> Theme {
+            ThemePalette(hue: 0.1, saturation: 0.6, opacity: opacity, colorCount: colorCount).applying(to: base)
+        }
+        let switches: [(source: Theme, target: Theme)] = [
+            (palette(opacity: 0.2, colorCount: 1), palette(opacity: 0.6, colorCount: 1)),
+            (palette(opacity: 0.2, colorCount: 1), palette(opacity: 0.6, colorCount: 2)),
+            (palette(opacity: 0.2, colorCount: 2), palette(opacity: 0.6, colorCount: 1)),
+            (.pure, palette(opacity: 0.2, colorCount: 1)),
+            (.pure, .incognito),
+        ]
+        let context = BrowserThemeContext(configuration: BrowserThemeConfiguration(
+            currentTheme: base, userAppearanceChoice: .light,
+            mirrorsSharedTheme: false, mirrorsSharedAppearance: false
+        ))
+        for (source, target) in switches {
+            for progress in [0.0, 0.5, 1.0] {
+                context.setTheme(SpaceWindowSlot.interpolatedTheme(from: source, to: target, progress: progress))
+                for appearance in [Appearance.light, .dark] {
+                    let start = source.windowOverlayOpacity(for: appearance)
+                    let expected = start + (target.windowOverlayOpacity(for: appearance) - start) * progress
+                    let primary = try XCTUnwrap(context.currentTheme.navigationColors(for: appearance)?.first)
+                    XCTAssertEqual(primary.alphaComponent, expected, accuracy: 0.000001)
+                }
+            }
+        }
+    }
+
     func testFieldSamplesMatchEveryLinkedHandleColor() throws {
         for brightness in [0.0, 0.35, 1.0] {
             for saturation in [0.0, 0.02, 0.5, 1.0] {

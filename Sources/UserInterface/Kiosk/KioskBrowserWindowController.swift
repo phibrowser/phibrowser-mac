@@ -151,6 +151,84 @@ enum KioskWindowPresentationGeometry {
     }
 }
 
+/// Where focus goes when a Kiosk that closes or is minimized leaves Phi with
+/// no window on the current macOS desktop. A Kiosk opens on the desktop the
+/// user is on, also over another app's fullscreen window, so Phi can be the
+/// active app there with nothing left to show: the keys the user types next
+/// would reach no window. Focus then goes to the application whose window is
+/// in front.
+enum KioskCloseFocusHandoff {
+    /// The application to activate after `kiosk` is gone, nil when Phi keeps
+    /// focus: it still shows a window here, or no other application does.
+    @MainActor
+    static func application(afterClosing kiosk: NSWindow) -> NSRunningApplication? {
+        guard leavesNoWindowHere(
+            closing: kiosk,
+            windows: NSApp.windows,
+            isPictureInPicture: {
+                ChromiumLauncher.sharedInstance().bridge?.isPictureInPictureWindow?($0)
+            }
+        ) else { return nil }
+        let windowList = CGWindowListCopyWindowInfo(
+            [.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID
+        ) as? [[String: Any]] ?? []
+        let displayBounds = (kiosk.screen?.deviceDescription[
+            NSDeviceDescriptionKey("NSScreenNumber")
+        ] as? NSNumber).map { CGDisplayBounds($0.uint32Value) }
+        return frontWindowOwner(
+            in: windowList,
+            on: displayBounds,
+            isCandidate: { pid in
+                guard pid != ProcessInfo.processInfo.processIdentifier,
+                      let application = NSRunningApplication(processIdentifier: pid)
+                else { return false }
+                return application.activationPolicy == .regular && !application.isTerminated
+            }
+        ).flatMap(NSRunningApplication.init(processIdentifier:))
+    }
+
+    /// Whether Phi shows no window on the current desktop once `kiosk` is
+    /// gone. The same test as `PictureInPictureOnlyDesktop`: a window counts
+    /// when the user can see it here and could work in it, and a
+    /// picture-in-picture window is not one to work in. Windows attached to
+    /// the closing Kiosk close with it.
+    @MainActor
+    static func leavesNoWindowHere(
+        closing kiosk: NSWindow,
+        windows: [NSWindow],
+        isPictureInPicture: (NSWindow) -> Bool?
+    ) -> Bool {
+        !windows.contains { window in
+            let top = PictureInPictureOnlyDesktop.attachedTo(window)
+            return top !== kiosk && window.isVisible && window.alphaValue > 0
+                && !window.isMiniaturized && window.isOnActiveSpace && window.canBecomeKey
+                && isPictureInPicture(top) != true
+        }
+    }
+
+    /// The owner of the frontmost ordinary window in `windowList` (Quartz
+    /// window information, front to back) that `isCandidate` accepts and that
+    /// is on the display with `displayBounds`; any display when nil. Owners
+    /// and bounds need no Screen Recording permission.
+    static func frontWindowOwner(
+        in windowList: [[String: Any]],
+        on displayBounds: CGRect?,
+        isCandidate: (pid_t) -> Bool
+    ) -> pid_t? {
+        for window in windowList {
+            guard window[kCGWindowLayer as String] as? Int == 0,
+                  window[kCGWindowAlpha as String] as? Double != 0,
+                  let pid = window[kCGWindowOwnerPID as String] as? pid_t,
+                  let boundsDictionary = window[kCGWindowBounds as String] as? NSDictionary,
+                  let bounds = CGRect(dictionaryRepresentation: boundsDictionary),
+                  displayBounds.map(bounds.intersects) != false,
+                  isCandidate(pid) else { continue }
+            return pid
+        }
+        return nil
+    }
+}
+
 /// Native owner for Chromium browsers carrying the Kiosk semantic type.
 final class KioskBrowserWindowController: BrowserWindowController {
     override var centeredOmniBoxHorizontalInset: CGFloat { 20 }
@@ -187,6 +265,9 @@ final class KioskBrowserWindowController: BrowserWindowController {
     /// there only if the user stayed in it.
     var returnApplication: NSRunningApplication?
     private var returnApplicationClaim: AnyCancellable?
+    /// Set when this Kiosk's close must leave focus with Phi, whatever is on
+    /// the current desktop.
+    private var keepsFocusInPhiOnClose = false
 
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
@@ -229,7 +310,16 @@ final class KioskBrowserWindowController: BrowserWindowController {
         if !state.isWebAuthenticationSession {
             claimReturnApplicationForFirstTab()
             observeFocusForReturnApplication(of: window)
+            handFocusOnClose(of: window)
         }
+    }
+
+    /// This Kiosk's close hands focus to no other application: the page
+    /// continues in a Phi window, or the close is not the user's.
+    @MainActor
+    func keepFocusInPhiOnClose() {
+        returnApplication = nil
+        keepsFocusInPhiOnClose = true
     }
 
     @MainActor
@@ -911,11 +1001,14 @@ final class KioskBrowserWindowController: BrowserWindowController {
             self, selector: #selector(applicationDidResignActiveForReturn(_:)),
             name: NSApplication.didResignActiveNotification, object: nil
         )
+    }
+
+    private func handFocusOnClose(of window: NSWindow) {
         // The manager's own willClose observer runs first and drops this
         // controller, which would silence a selector observer. The block keeps
         // the controller alive until the handoff has run, then lets it go.
         var closeObserver: NSObjectProtocol?
-        closeObserver = center.addObserver(
+        closeObserver = NotificationCenter.default.addObserver(
             forName: NSWindow.willCloseNotification, object: window, queue: nil
         ) { _ in
             if let closeObserver {
@@ -923,8 +1016,33 @@ final class KioskBrowserWindowController: BrowserWindowController {
             }
             closeObserver = nil
             MainActor.assumeIsolated {
-                self.returnToSourceApplicationOnClose()
+                self.handFocusToAnotherApplicationOnClose(of: window)
             }
+        }
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(kioskWindowDidMiniaturizeForFocus(_:)),
+            name: NSWindow.didMiniaturizeNotification, object: window
+        )
+    }
+
+    /// A minimized Kiosk leaves the desktop like a closed one. It did not
+    /// finish, so the application its link came from is not brought back: only
+    /// a desktop left without a Phi window hands focus on.
+    @objc private func kioskWindowDidMiniaturizeForFocus(_ notification: Notification) {
+        guard let window, NSApp.isActive,
+              pendingProfileId == nil,
+              !SpaceManager.shared.isTerminating,
+              let application = KioskCloseFocusHandoff.application(afterClosing: window)
+        else { return }
+        AppLogDebug(
+            "[ExternalLinks] Kiosk minimized; focus goes to "
+                + "\(application.bundleIdentifier ?? "unknown")"
+        )
+        if !application.activate(from: .current, options: []) {
+            AppLogWarn(
+                "[ExternalLinks] Kiosk minimized; failed to activate "
+                    + "\(application.bundleIdentifier ?? "unknown")"
+            )
         }
     }
 
@@ -951,24 +1069,44 @@ final class KioskBrowserWindowController: BrowserWindowController {
         returnApplication = nil
     }
 
-    private func returnToSourceApplicationOnClose() {
-        guard let returnApplication else { return }
+    /// Focus goes back to the application the link came from if the user
+    /// stayed in the Kiosk. Otherwise it stays with Phi, unless this close
+    /// leaves Phi no window on the current desktop: then the application in
+    /// front there takes it (`KioskCloseFocusHandoff`).
+    private func handFocusToAnotherApplicationOnClose(of window: NSWindow) {
+        let returnApplication = self.returnApplication
         self.returnApplication = nil
-        AppLogDebug(
-            "[ExternalLinks] Kiosk closing; return to "
-                + "\(returnApplication.bundleIdentifier ?? "unknown") "
-                + "appActive=\(NSApp.isActive) "
-                + "terminated=\(returnApplication.isTerminated) "
-                + "switchingProfile=\(pendingProfileId != nil)"
-        )
         guard NSApp.isActive,
-              !returnApplication.isTerminated,
+              !keepsFocusInPhiOnClose,
               pendingProfileId == nil,
-              !SpaceManager.shared.isTerminating else { return }
-        if !returnApplication.activate(from: .current, options: []) {
+              !SpaceManager.shared.isTerminating else {
+            if let returnApplication {
+                AppLogDebug(
+                    "[ExternalLinks] Kiosk closing; no return to "
+                        + "\(returnApplication.bundleIdentifier ?? "unknown") "
+                        + "appActive=\(NSApp.isActive) "
+                        + "switchingProfile=\(pendingProfileId != nil)"
+                )
+            }
+            return
+        }
+        let target: NSRunningApplication
+        if let returnApplication, !returnApplication.isTerminated {
+            target = returnApplication
+        } else if let application = KioskCloseFocusHandoff.application(afterClosing: window) {
+            target = application
+        } else {
+            return
+        }
+        AppLogDebug(
+            "[ExternalLinks] Kiosk closing; focus goes to "
+                + "\(target.bundleIdentifier ?? "unknown") "
+                + "source=\(target == returnApplication)"
+        )
+        if !target.activate(from: .current, options: []) {
             AppLogWarn(
-                "[ExternalLinks] Kiosk closed; failed to return to "
-                    + "\(returnApplication.bundleIdentifier ?? "unknown")"
+                "[ExternalLinks] Kiosk closed; failed to activate "
+                    + "\(target.bundleIdentifier ?? "unknown")"
             )
         }
     }
@@ -1008,7 +1146,7 @@ final class KioskBrowserWindowController: BrowserWindowController {
     @MainActor
     private func moveTabToSpace(_ tab: Tab, spaceId: String) {
         guard (browserState as? KioskBrowserState)?.isWebAuthenticationSession != true else { return }
-        returnApplication = nil
+        keepFocusInPhiOnClose()
         SpaceManager.shared.moveTab(tab, toSpaceId: spaceId)
     }
 

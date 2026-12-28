@@ -1055,7 +1055,7 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
         // is a brand-new group the stack built. Feeding it there would consume
         // the entry's index and re-point the slot the entry belongs to.
         if restoredClosedWindowId > 0 {
-            SpaceManager.shared.retireParkedGhostReopenedFromUndoStack(
+            SpaceManager.shared.retireRebuiltParkedGhost(
                 windowId: Int(restoredClosedWindowId))
         }
         handleMainBrowserWindowCreated(
@@ -1265,7 +1265,17 @@ extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
                 resolvedSlot = restored.slot
                 spaceId = SpaceManager.shared.spaceId(boundTo: profileId,
                                                       preferring: restored.spaceId)
-                isRestoredWindow = true
+                // Chromium also rebuilds a parked window by itself, to put a
+                // closed tab back into it. Its record is retired here: no
+                // activation asked for the window, so nothing else would.
+                let restoreInFlight = SpaceManager.shared.isSessionRestoreInFlight
+                isRestoredWindow = SpaceManager.isSessionReplay(
+                    restoreInFlight: restoreInFlight,
+                    wasParked: !restoreInFlight && SpaceManager.shared.retireRebuiltParkedGhost(
+                        windowId: Int(restoredFromWindowId)))
+                if !isRestoredWindow {
+                    SpaceManager.shared.awaitRestoredTabs(windowId: Int(windowId), spaceId: spaceId)
+                }
                 // Where a restored window ends up is decided in three steps —
                 // which snapshot entry claimed it, what that entry said its
                 // visible Space was, and the profile-consistency re-resolve

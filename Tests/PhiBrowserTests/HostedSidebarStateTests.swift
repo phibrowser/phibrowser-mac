@@ -2207,6 +2207,97 @@ final class HostedSidebarStateTests: XCTestCase {
         XCTAssertTrue(slot.visibleController === target)
     }
 
+    func testShowAheadOfRestoredTabsDoesNotSeedTheRebuiltWindow() async throws {
+        let bridge = try await bindSpacesAndInstallBridge()
+        defer { ChromiumLauncher.sharedInstance().bridge = bridge.forwardingBridge }
+        for opensNewTabPage in [true, false] {
+            bridge.placeholderRequests = 0
+            let rebuilt = showAheadOfRestoredTabs(awaitingTabs: true, opensNewTabPage: opensNewTabPage)
+            XCTAssertEqual(rebuilt.state.seedCount, 0, "opensNewTabPage=\(opensNewTabPage)")
+            XCTAssertEqual(rebuilt.state.tabs.map(\.guid), [31, 32, 33])
+            XCTAssertTrue(rebuilt.slot.visibleController === rebuilt.target)
+            // The wait is checked ahead of the setting, so neither value is read.
+            XCTAssertEqual(bridge.placeholderRequests, 0, "opensNewTabPage=\(opensNewTabPage)")
+
+            let plain = showAheadOfRestoredTabs(awaitingTabs: false, opensNewTabPage: opensNewTabPage)
+            XCTAssertEqual(plain.state.seedCount, 1, "opensNewTabPage=\(opensNewTabPage)")
+            XCTAssertEqual(bridge.placeholderRequests, opensNewTabPage ? 0 : 1)
+        }
+        await drainPresentationUpdates()
+    }
+
+    func testRebuiltWindowEmptiedLaterIsSeededAgain() async throws {
+        let bridge = try await bindSpacesAndInstallBridge()
+        defer { ChromiumLauncher.sharedInstance().bridge = bridge.forwardingBridge }
+        let rebuilt = showAheadOfRestoredTabs(awaitingTabs: true, opensNewTabPage: true)
+        await drainPresentationUpdates()
+        rebuilt.slot.activate(spaceId: "first", animated: false)
+        rebuilt.state.tabs = []
+        rebuilt.state.updateNormalTabs()
+        let seedsBefore = rebuilt.state.seedCount
+        rebuilt.slot.activate(spaceId: "second", animated: false)
+        XCTAssertEqual(rebuilt.state.seedCount - seedsBefore, 1)
+        XCTAssertTrue(rebuilt.slot.visibleController === rebuilt.target)
+        await drainPresentationUpdates()
+    }
+
+    private func bindSpacesAndInstallBridge() async throws -> EmptyWindowBridgeStub {
+        let context = try XCTUnwrap(store.getMainContext())
+        context.insert(ProfileModel(profileId: LocalStore.defaultProfileId))
+        for (order, spaceId) in ["first", "second"].enumerated() {
+            context.insert(SpaceModel(spaceId: spaceId, profileId: LocalStore.defaultProfileId,
+                name: spaceId, colorHex: "#AAAAAA", iconName: "target", sortOrder: order))
+        }
+        try context.save()
+        manager.bind(to: store.account)
+        await drainPresentationUpdates()
+        XCTAssertEqual(Set(["first", "second"]).subtracting(manager.spaces.map(\.spaceId)), [])
+        let bridge = EmptyWindowBridgeStub()
+        bridge.forwardingBridge = ChromiumLauncher.sharedInstance().bridge
+        class_addProtocol(EmptyWindowBridgeStub.self, try XCTUnwrap(objc_getProtocol("PhiChromiumBridgeProtocol")))
+        ChromiumLauncher.sharedInstance().bridge = try XCTUnwrap(bridge as? PhiChromiumBridgeProtocol)
+        return bridge
+    }
+
+    /// Chromium's order when it rebuilds a parked window: the window, a show,
+    /// then the tabs in one batch. Never suspends: the setting is overridden
+    /// for this process meanwhile, and settings sync reads the same defaults.
+    private func showAheadOfRestoredTabs(awaitingTabs: Bool, opensNewTabPage: Bool)
+        -> (slot: SpaceWindowSlot, target: SpaceSessionWindowController, state: ReentrantSeedBrowserState) {
+        let setting = PhiPreferences.GeneralSettings.openNewTabPageOnCmdT
+        let arguments = UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)
+        func replaceArguments(_ domain: [String: Any]) {
+            UserDefaults.standard.removeVolatileDomain(forName: UserDefaults.argumentDomain)
+            UserDefaults.standard.setVolatileDomain(domain, forName: UserDefaults.argumentDomain)
+        }
+        replaceArguments(arguments.merging([setting.rawValue: opensNewTabPage]) { $1 })
+        defer { replaceArguments(arguments) }
+        XCTAssertEqual(setting.loadValue(), opensNewTabPage)
+
+        let slot = makeSlot()
+        let sessions = ["first", "second"].map { spaceId in
+            nextWindowId += 1
+            let session = makeSession(in: slot, state: ReentrantSeedBrowserState(windowId: nextWindowId,
+                localStore: store, profileId: LocalStore.defaultProfileId, spaceId: spaceId))
+            slot.registerWindow(session, for: spaceId)
+            return session
+        }
+        let target = sessions[1]
+        let state = target.browserState as! ReentrantSeedBrowserState
+        XCTAssertTrue(slot.visibleController === sessions[0])
+        if awaitingTabs {
+            manager.awaitRestoredTabs(windowId: target.windowId, spaceId: target.spaceId)
+        }
+        slot.presentRequestedSession(target)
+        state.handleRestoredWindowSnapshot(.init(
+            tabs: [31, 32, 33].map { guid in
+                (Tab(guid: guid, url: "https://example.test/\(guid)", isActive: false, index: guid - 31),
+                 NativeTabCreationContext(creationKind: .restore, insertAfterTabId: guid == 31 ? nil : guid - 1))
+            },
+            activeTabId: nil, splitActions: []))
+        return (slot, target, state)
+    }
+
     private func descendants(of view: NSView) -> [NSView] {
         [view] + view.subviews.flatMap { descendants(of: $0) }
     }
@@ -2296,6 +2387,25 @@ final class SidebarCaptureProbe: NSView {
         wasDrawn = true
         NSColor.magenta.setFill()
         dirtyRect.fill()
+    }
+}
+
+/// Answers the empty-window question as Chromium does for a strip that holds
+/// tabs, counts how often it is asked, and forwards everything else.
+private final class EmptyWindowBridgeStub: NSObject {
+    var placeholderRequests = 0
+    var forwardingBridge: PhiChromiumBridgeProtocol?
+
+    override func responds(to selector: Selector!) -> Bool {
+        super.responds(to: selector) || forwardingBridge?.responds(to: selector) == true
+    }
+
+    override func forwardingTarget(for selector: Selector!) -> Any? { forwardingBridge }
+
+    @objc(enterPlaceholderModeIfEmptyForWindowId:)
+    func enterPlaceholderModeIfEmpty(forWindowId windowId: Int64) -> Bool {
+        placeholderRequests += 1
+        return false
     }
 }
 

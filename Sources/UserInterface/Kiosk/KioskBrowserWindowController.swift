@@ -151,13 +151,14 @@ enum KioskWindowPresentationGeometry {
     }
 }
 
-/// Where focus goes when a closing Kiosk leaves Phi with no window on the
-/// current macOS desktop. A Kiosk opens on the desktop the user is on, also
-/// over another app's fullscreen window, so Phi can be the active app there
-/// with nothing left to show: the keys the user types next would reach no
-/// window. Focus then goes to the application whose window is in front.
+/// Where focus goes when a Kiosk that closes or is minimized leaves Phi with
+/// no window on the current macOS desktop. A Kiosk opens on the desktop the
+/// user is on, also over another app's fullscreen window, so Phi can be the
+/// active app there with nothing left to show: the keys the user types next
+/// would reach no window. Focus then goes to the application whose window is
+/// in front.
 enum KioskCloseFocusHandoff {
-    /// The application to activate after `kiosk` closes, nil when Phi keeps
+    /// The application to activate after `kiosk` is gone, nil when Phi keeps
     /// focus: it still shows a window here, or no other application does.
     @MainActor
     static func application(afterClosing kiosk: NSWindow) -> NSRunningApplication? {
@@ -1017,6 +1018,31 @@ final class KioskBrowserWindowController: BrowserWindowController {
             MainActor.assumeIsolated {
                 self.handFocusToAnotherApplicationOnClose(of: window)
             }
+        }
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(kioskWindowDidMiniaturizeForFocus(_:)),
+            name: NSWindow.didMiniaturizeNotification, object: window
+        )
+    }
+
+    /// A minimized Kiosk leaves the desktop like a closed one. It did not
+    /// finish, so the application its link came from is not brought back: only
+    /// a desktop left without a Phi window hands focus on.
+    @objc private func kioskWindowDidMiniaturizeForFocus(_ notification: Notification) {
+        guard let window, NSApp.isActive,
+              pendingProfileId == nil,
+              !SpaceManager.shared.isTerminating,
+              let application = KioskCloseFocusHandoff.application(afterClosing: window)
+        else { return }
+        AppLogDebug(
+            "[ExternalLinks] Kiosk minimized; focus goes to "
+                + "\(application.bundleIdentifier ?? "unknown")"
+        )
+        if !application.activate(from: .current, options: []) {
+            AppLogWarn(
+                "[ExternalLinks] Kiosk minimized; failed to activate "
+                    + "\(application.bundleIdentifier ?? "unknown")"
+            )
         }
     }
 

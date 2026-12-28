@@ -7,7 +7,7 @@ import AppKit
 import XCTest
 @testable import Phi
 
-/// Pins where focus goes when a closing Kiosk leaves Phi with no window on the
+/// Pins where focus goes when a Kiosk that closes or is minimized leaves Phi with no window on the
 /// current macOS desktop (`KioskCloseFocusHandoff`).
 @MainActor
 final class KioskCloseFocusHandoffTests: XCTestCase {
@@ -89,6 +89,15 @@ final class KioskCloseFocusHandoffTests: XCTestCase {
         bubble.stubParent = kiosk
 
         XCTAssertTrue(leavesNoWindowHere(closing: kiosk, others: [bubble]))
+    }
+
+    func testAMinimizedKioskLeavesNoWindow() {
+        // The Kiosk itself is the minimized window when it asks.
+        let kiosk = makeWindow()
+        kiosk.stubMiniaturized = true
+
+        XCTAssertTrue(leavesNoWindowHere(closing: kiosk, others: []))
+        XCTAssertFalse(leavesNoWindowHere(closing: kiosk, others: [makeWindow()]))
     }
 
     func testAnotherKioskOnThisDesktopKeepsFocus() {

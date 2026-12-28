@@ -614,9 +614,10 @@ extension AppController {
             do {
                 try PhiUserDataFolder.manifest().write(to: staging)
                 try await Task.detached {
-                    try DataCoreFolderCopy.copy(
+                    let links = try DataCoreFolderCopy.copy(
                         from: source,
                         to: staging.appendingPathComponent(DataCoreBackupArchive.folderName, isDirectory: true))
+                    if links > 0 { AppLogWarn("[Manage User Data] the backup leaves \(links) symbolic links out") }
                 }.value
             } catch {
                 try? FileManager.default.removeItem(at: staging)
@@ -836,17 +837,13 @@ extension AppController {
         let staging = try PhiUserDataFolder.workingDirectory(DataCoreFolderSwap.importPrefix)
         do {
             let (archive, expected) = try await Task.detached {
-                do {
-                    try runUnzip(archive: zipURL, destination: staging)
-                } catch {
-                    AppLogWarn("[Manage User Data] the archive cannot be unpacked: \(error.localizedDescription)")
-                    throw PhiUserDataFolderFailure.archive(.damaged)
-                }
                 let archive: DataCoreBackupArchive
                 do {
+                    try DataCoreBackupUnpacker.unpack(zipURL, into: staging)
                     archive = try DataCoreBackupArchive.inspect(staging, dataSchema: schema,
                                                                 bundleIdentifier: bundleIdentifier)
                 } catch let refusal as DataCoreBackupArchive.Refusal {
+                    AppLogWarn("[Manage User Data] the archive is refused: \(refusal)")
                     throw PhiUserDataFolderFailure.archive(refusal)
                 }
                 let folder = staging.appendingPathComponent(DataCoreBackupArchive.folderName, isDirectory: true)
@@ -1251,22 +1248,6 @@ extension AppController {
             code: 3,
             userInfo: [NSLocalizedDescriptionKey: message]
         )
-    }
-
-    private static func runUnzip(archive: URL, destination: URL) throws {
-        let stderrPipe = Pipe()
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/unzip")
-        process.arguments = ["-q", archive.path, "-d", destination.path]
-        process.standardError = stderrPipe
-        try process.run()
-        process.waitUntilExit()
-        guard process.terminationStatus == 0 else {
-            let errText = String(data: stderrPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)?
-                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            let detail = errText.isEmpty ? "unzip exited with status \(process.terminationStatus)." : errText
-            throw NSError(domain: "PhiUserDataImport", code: Int(process.terminationStatus), userInfo: [NSLocalizedDescriptionKey: detail])
-        }
     }
 
     @MainActor

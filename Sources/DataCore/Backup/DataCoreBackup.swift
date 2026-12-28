@@ -80,11 +80,20 @@ enum DataCoreFolderCopy {
     /// open in the app, so its database is copied by Core Data, under
     /// SQLite's own locks; everything else is copied file by file. A file
     /// that its writer removed meanwhile is left out.
-    static func copy(from source: URL, to destination: URL, fileManager: FileManager = .default) throws {
-        try copyDirectory(source, to: destination, fileManager)
+    ///
+    /// The copy holds real files and directories only, which is all that a
+    /// restore accepts (`DataCoreBackupArchive`). Nothing in the app or the
+    /// core makes a link in the folder; one that somebody put there is left
+    /// out. Answers how many were.
+    @discardableResult
+    static func copy(from source: URL, to destination: URL, fileManager: FileManager = .default) throws -> Int {
+        var links = 0
+        try copyDirectory(source, to: destination, fileManager, &links)
+        return links
     }
 
-    private static func copyDirectory(_ source: URL, to destination: URL, _ files: FileManager) throws {
+    private static func copyDirectory(_ source: URL, to destination: URL, _ files: FileManager,
+                                      _ links: inout Int) throws {
         try files.createDirectory(at: destination, withIntermediateDirectories: false,
                                   attributes: [.posixPermissions: 0o700])
         var names = try files.contentsOfDirectory(atPath: source.path)
@@ -100,14 +109,16 @@ enum DataCoreFolderCopy {
             guard lstat(from.path, &info) == 0 else { continue }
             switch info.st_mode & S_IFMT {
             case S_IFDIR:
-                try copyDirectory(from, to: to, files)
-            case S_IFREG, S_IFLNK:
+                try copyDirectory(from, to: to, files, &links)
+            case S_IFREG:
                 do {
                     try files.copyItem(at: from, to: to)
                 } catch {
                     guard lstat(from.path, &info) != 0 else { throw error }
                     try? files.removeItem(at: to)
                 }
+            case S_IFLNK:
+                links += 1
             default:
                 continue // a socket or a pipe holds nothing to keep
             }
@@ -160,6 +171,106 @@ struct DataCoreBackupManifest: Codable, Equatable, Sendable {
     }
 }
 
+/// Unpacks an archive that the user chose. Anybody may have made the file, so
+/// neither its names nor the sizes that it declares are believed.
+enum DataCoreBackupUnpacker {
+    struct Limits {
+        /// What the unpacked files may take together.
+        var bytes: Int64 = 64 << 30
+        var entries = 1_000_000
+        /// What stays free on the volume.
+        var freeBytes: Int64 = 1 << 30
+    }
+
+    /// Unpacks `archive` into `directory`, a new and empty one of the caller,
+    /// who removes it when this throws. A `DataCoreBackupArchive.Refusal`
+    /// says that the file is no backup, a `CocoaError` that the volume is
+    /// full.
+    ///
+    /// `unzip` writes nothing outside `directory`: it drops `..` and a
+    /// leading `/` from a name and writes through no link, neither of which a
+    /// backup holds, so an archive with such a name is refused before it is
+    /// unpacked. What came out is judged by `DataCoreBackupArchive.inspect`.
+    static func unpack(_ archive: URL, into directory: URL, limits: Limits = Limits()) throws {
+        guard try FileManager.default.contentsOfDirectory(atPath: directory.path).isEmpty else {
+            throw CocoaError(.fileWriteFileExists)
+        }
+        try requireNames(of: archive, atMost: limits.entries)
+        // An entry can write more than it declares, so the files are measured
+        // while they are written.
+        try requireSpace(directory, limits)
+        let unzip = try start(["-q", archive.path, "-d", directory.path], output: FileHandle.nullDevice)
+        do {
+            while unzip.isRunning {
+                let started = Date()
+                try requireSpace(directory, limits)
+                // A large tree takes a while to measure.
+                Thread.sleep(forTimeInterval: max(0.02, 4 * Date().timeIntervalSince(started)))
+            }
+        } catch {
+            stop(unzip)
+            throw error
+        }
+        unzip.waitUntilExit()
+        try requireSpace(directory, limits)
+        switch unzip.terminationStatus {
+        case 0: return
+        case 50: throw CocoaError(.fileWriteOutOfSpace) // its own code for a full disk
+        default: throw DataCoreBackupArchive.Refusal.damaged
+        }
+    }
+
+    private static func requireNames(of archive: URL, atMost entries: Int) throws {
+        let output = Pipe()
+        let unzip = try start(["-Z1", archive.path], output: output)
+        var listing = Data()
+        while let part = try output.fileHandleForReading.read(upToCount: 1 << 16), !part.isEmpty {
+            listing.append(part)
+            // A path has at most 1024 bytes.
+            guard listing.count <= entries * 1024 else {
+                stop(unzip)
+                throw DataCoreBackupArchive.Refusal.damaged
+            }
+        }
+        unzip.waitUntilExit()
+        let names = listing.split(separator: UInt8(ascii: "\n"))
+        guard unzip.terminationStatus == 0, names.count <= entries, names.allSatisfy({ name in
+            name.first != UInt8(ascii: "/")
+                && !name.split(whereSeparator: { $0 == UInt8(ascii: "/") || $0 == UInt8(ascii: "\\") })
+                    .contains { $0.elementsEqual("..".utf8) }
+        }) else { throw DataCoreBackupArchive.Refusal.damaged }
+    }
+
+    private static func requireSpace(_ directory: URL, _ limits: Limits) throws {
+        guard DataCoreBackupArchive.measure(directory).bytes <= limits.bytes else {
+            throw DataCoreBackupArchive.Refusal.damaged
+        }
+        var volume = statfs()
+        guard statfs(directory.path, &volume) == 0,
+              Int64(volume.f_bavail) * Int64(volume.f_bsize) >= limits.freeBytes else {
+            throw CocoaError(.fileWriteOutOfSpace)
+        }
+    }
+
+    /// Without an input, so that `unzip` cannot wait for an answer: it asks
+    /// when a name comes twice, and then ends with an error.
+    private static func start(_ arguments: [String], output: Any) throws -> Process {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/unzip")
+        process.arguments = arguments
+        process.standardInput = FileHandle.nullDevice
+        process.standardOutput = output
+        process.standardError = FileHandle.nullDevice
+        try process.run()
+        return process
+    }
+
+    private static func stop(_ process: Process) {
+        kill(process.processIdentifier, SIGKILL)
+        process.waitUntilExit()
+    }
+}
+
 /// What an unpacked archive is, judged before anything of the running data is
 /// touched.
 enum DataCoreBackupArchive: Equatable {
@@ -171,7 +282,8 @@ enum DataCoreBackupArchive: Equatable {
     enum Refusal: Error, Equatable {
         /// No `Phi` folder at the top.
         case noDataFolder
-        /// Torn, or not made by a backup of this app.
+        /// Torn, not made by a backup of this app, or with anything in it
+        /// that is neither a file nor a directory.
         case damaged
         /// Written by a version whose format or data schema this one does not
         /// know.
@@ -182,9 +294,13 @@ enum DataCoreBackupArchive: Equatable {
 
     static let folderName = "Phi"
 
-    /// Judges the archive unpacked in `directory`.
+    /// Judges the archive unpacked in `directory`. First of all, before any
+    /// file is opened, the whole tree must hold only regular files and real
+    /// directories: a link would let the restored folder reach outside
+    /// itself.
     static func inspect(_ directory: URL, dataSchema: UInt32, bundleIdentifier: String,
                         fileManager: FileManager = .default) throws -> DataCoreBackupArchive {
+        guard measure(directory).onlyFiles else { throw Refusal.damaged }
         let folder = directory.appendingPathComponent(folderName, isDirectory: true)
         guard isDirectory(folder) else { throw Refusal.noDataFolder }
         guard isDirectory(folder.appendingPathComponent("users", isDirectory: true)) else { throw Refusal.damaged }
@@ -207,6 +323,26 @@ enum DataCoreBackupArchive: Equatable {
         guard manifest.dataSchema <= dataSchema else { throw Refusal.newerVersion }
         guard storesAreWhole(folder, fileManager) else { throw Refusal.damaged }
         return .core(manifest)
+    }
+
+    /// The size of all files under `directory`, and whether it holds nothing
+    /// but regular files and directories that can be read. Follows no link.
+    static func measure(_ directory: URL) -> (bytes: Int64, onlyFiles: Bool) {
+        var bytes: Int64 = 0
+        var onlyFiles = true
+        let path = strdup(directory.path)
+        defer { free(path) }
+        guard let tree = fts_open([path, nil], FTS_PHYSICAL | FTS_NOCHDIR, nil) else { return (0, false) }
+        defer { fts_close(tree) }
+        errno = 0
+        while let entry = fts_read(tree) {
+            switch Int32(entry.pointee.fts_info) {
+            case FTS_D, FTS_DP: break
+            case FTS_F: bytes += Int64(entry.pointee.fts_statp.pointee.st_size)
+            default: onlyFiles = false
+            }
+        }
+        return (bytes, onlyFiles && errno == 0)
     }
 
     /// A core store is its data file with its control file: one alone is a

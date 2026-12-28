@@ -702,6 +702,9 @@ runs; it can be backed up.
    APFS clones where the volume can, so the stores are closed only for the copy. The app keeps
    the legacy-format shell store (the tab archives) open: Core Data copies that database, under
    SQLite's locks. A file that disappears meanwhile (a rotated log) is left out.
+   So is a symbolic link, a socket or a pipe: neither the app nor the core makes one in `Phi/`, a
+   restore refuses an archive with one, and what a link placed there by hand points to is
+   therefore not in the backup (the log says how many were left out).
 3. The hold ends and the accounts that were open open again. The copy is compressed and removed.
 
 An app-modal progress panel stands from step 1 until the archive is written, so nothing can be
@@ -724,10 +727,17 @@ stores that the folder kept.
 
 1. One confirmation says what happens. The archive is unpacked into `.PhiImportStaging-<UUID>`
    beside the folder, on its volume, and judged (`DataCoreBackupArchive`) before anything of the
-   running data is touched. The AI data of an archive is not restored, as before.
+   running data is touched. The file may have been made by anybody. `DataCoreBackupUnpacker`
+   reads the names first and refuses `..` and absolute paths; `unzip` then writes into the new,
+   empty directory (mode 0700), and by itself it drops both from a name and writes through no
+   link. The files are measured while they are written, since an entry can hold more than it
+   declares. Before any unpacked file is opened, the whole tree is walked without following a
+   link: anything but regular files and real directories is refused. The AI data of an archive is not restored, as before.
 
    | Archive | Answer |
    | --- | --- |
+   | A name that is absolute or holds `..`, or that comes twice; a symbolic link or anything else that is neither a file nor a directory, anywhere in it; more than 64 GiB unpacked or 1,000,000 entries | Refused as damaged or incomplete |
+   | Unpacking would leave less than 1 GiB free on the volume | Refused with the system's message for a full disk |
    | It does not unpack; no `Phi/users`; the manifest is unreadable; core files without a manifest; one of a store's two files without the other | Refused as damaged or incomplete (without a `Phi` folder, with the message for that) |
    | The manifest's format or data schema is newer than this version knows | Refused: update first |
    | The manifest names another bundle identifier | Refused: another edition |

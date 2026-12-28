@@ -31,6 +31,42 @@ private struct SystemSQLite {
     }
 }
 
+/// A zip as no tool writes it: any name, and links.
+private enum CraftedZip {
+    struct Entry {
+        var name: String
+        var contents: String
+        var link: Bool
+        init(_ name: String, _ contents: String, link: Bool = false) {
+            (self.name, self.contents, self.link) = (name, contents, link)
+        }
+    }
+
+    static func data(_ entries: [Entry]) -> Data {
+        var files = Data(), directory = Data()
+        for entry in entries {
+            let (name, contents) = (Data(entry.name.utf8), Data(entry.contents.utf8))
+            // Stored, no date; checksum, both sizes, the name's length.
+            let common = le16(0) + le16(0) + le16(0) + le16(0x21) + le32(crc(contents))
+                + le32(UInt32(contents.count)) + le32(UInt32(contents.count)) + le16(UInt16(name.count)) + le16(0)
+            let mode: UInt32 = entry.link ? 0o120777 : 0o100644
+            directory += le32(0x0201_4B50) + le16(0x031E) + le16(20) + common + le16(0) + le16(0) + le16(0)
+                + le32(mode << 16) + le32(UInt32(files.count)) + name
+            files += le32(0x0403_4B50) + le16(20) + common + name + contents
+        }
+        return files + directory + le32(0x0605_4B50) + le16(0) + le16(0) + le16(UInt16(entries.count))
+            + le16(UInt16(entries.count)) + le32(UInt32(directory.count)) + le32(UInt32(files.count)) + le16(0)
+    }
+
+    private static func le16(_ value: UInt16) -> Data { Data([UInt8(value & 0xFF), UInt8(value >> 8)]) }
+    private static func le32(_ value: UInt32) -> Data { le16(UInt16(value & 0xFFFF)) + le16(UInt16(value >> 16)) }
+    private static func crc(_ data: Data) -> UInt32 {
+        ~data.reduce(~UInt32(0)) { sum, byte in
+            (0..<8).reduce(sum ^ UInt32(byte)) { value, _ in value & 1 == 1 ? value >> 1 ^ 0xEDB8_8320 : value >> 1 }
+        }
+    }
+}
+
 /// The backup and the restore of the data folder (docs/phi-data-core.md,
 /// "Backup and restore of the data folder"), on synthetic folders.
 final class BackupRestoreTests: XCTestCase {
@@ -136,6 +172,8 @@ final class BackupRestoreTests: XCTestCase {
         try write("log", "PhiLogs/today.log", in: phi)
         try files.createSymbolicLink(at: phi.appendingPathComponent("link"),
                                      withDestinationURL: XCTUnwrap(URL(string: "nowhere")))
+        try files.createSymbolicLink(at: phi.appendingPathComponent("users/a/logs"),
+                                     withDestinationURL: phi.appendingPathComponent("PhiLogs"))
         let shell = phi.appendingPathComponent("users/a/core/\(DataCoreAdmission.legacyShellName)", isDirectory: true)
         try files.createDirectory(at: shell, withIntermediateDirectories: true)
         func container(_ directory: URL) throws -> ModelContainer {
@@ -155,11 +193,18 @@ final class BackupRestoreTests: XCTestCase {
             atPath: shell.appendingPathComponent("LocalStore.sqlite-wal").path)[.size] as? Int) ?? 0, 0)
 
         let copy = root.appendingPathComponent("Copy", isDirectory: true)
-        try DataCoreFolderCopy.copy(from: phi, to: copy)
+        XCTAssertEqual(try DataCoreFolderCopy.copy(from: phi, to: copy), 2)
         XCTAssertEqual(text("users/a/core/store/data.sqlite", in: copy), "data")
         XCTAssertEqual(text("users/a/core/store/data.sqlite-wal", in: copy), "wal")
         XCTAssertEqual(text("PhiLogs/today.log", in: copy), "log")
-        XCTAssertEqual(try files.destinationOfSymbolicLink(atPath: copy.appendingPathComponent("link").path), "nowhere")
+        XCTAssertNil(try? files.destinationOfSymbolicLink(atPath: copy.appendingPathComponent("link").path))
+        XCTAssertNil(try? files.destinationOfSymbolicLink(atPath: copy.appendingPathComponent("users/a/logs").path))
+        // Core Data made the shell's copy: a copy of its files would bring the
+        // running store's index along.
+        let index = "users/a/core/\(DataCoreAdmission.legacyShellName)/LocalStore.sqlite-shm"
+        XCTAssertTrue(files.fileExists(atPath: phi.appendingPathComponent(index).path))
+        XCTAssertFalse(files.fileExists(atPath: copy.appendingPathComponent(index).path))
+        XCTAssertTrue(DataCoreBackupArchive.measure(copy).onlyFiles, "a restore takes what a backup made")
 
         // The running store goes on; the copy does not see it.
         context.insert(ProfileModel(guid: "later", profileId: "Later", displayName: "P"))
@@ -268,7 +313,7 @@ final class BackupRestoreTests: XCTestCase {
         try files.removeItem(at: phi)
         try files.createDirectory(at: root.appendingPathComponent("elsewhere/users"), withIntermediateDirectories: true)
         try files.createSymbolicLink(at: phi, withDestinationURL: root.appendingPathComponent("elsewhere"))
-        assertRefused(archive, .noDataFolder)
+        assertRefused(archive, .damaged)
         try files.removeItem(at: phi)
         // A folder of that name with something else in it.
         try write("x", "Phi/readme.txt", in: archive)
@@ -307,6 +352,155 @@ final class BackupRestoreTests: XCTestCase {
         assertRefused(archive, .damaged)
     }
 
+    /// An archive may be crafted: no link, wherever it stands, reaches the
+    /// restored folder, and nothing is read through it first.
+    func testAnUnpackedTreeWithAnythingButFilesAndDirectoriesIsRefused() throws {
+        let archive = root.appendingPathComponent("archive", isDirectory: true)
+        try write("{}", "Phi/users/a/core/claim.json", in: archive)
+        try write("data", "Phi/users/a/core/store/data.sqlite", in: archive)
+        try write("control", "Phi/users/a/core/store/control.sqlite", in: archive)
+        try manifest().write(to: archive)
+        XCTAssertEqual(try inspect(archive), .core(manifest()))
+        try write("secret", "outside/file")
+        try write("data", "outside/users/a/core/store/data.sqlite")
+        try write("control", "outside/users/a/core/store/control.sqlite")
+        let outside = root.appendingPathComponent("outside", isDirectory: true)
+
+        /// Refused with `target` linked in the place of `path`, and taken
+        /// again without.
+        func assertLinkRefused(_ path: String, to target: URL, line: UInt = #line) throws {
+            let place = archive.appendingPathComponent(path)
+            let kept = root.appendingPathComponent("kept")
+            let existed = files.fileExists(atPath: place.path)
+            if existed { try files.moveItem(at: place, to: kept) }
+            try files.createSymbolicLink(at: place, withDestinationURL: target)
+            assertRefused(archive, .damaged, line: line)
+            try files.removeItem(at: place)
+            if existed { try files.moveItem(at: kept, to: place) }
+            XCTAssertEqual(try inspect(archive), .core(manifest()), line: line)
+        }
+        try assertLinkRefused("Phi/users/a/note", to: outside.appendingPathComponent("file"))
+        try assertLinkRefused("Phi/users", to: outside.appendingPathComponent("users"))
+        try assertLinkRefused("Phi/users/a/core/store/extra", to: outside)
+        try assertLinkRefused("Phi/users/a/core/store/data.sqlite",
+                              to: outside.appendingPathComponent("users/a/core/store/data.sqlite"))
+        try assertLinkRefused("Phi/users/a/dangling", to: outside.appendingPathComponent("nothing"))
+        try assertLinkRefused("beside", to: outside)
+        let copy = root.appendingPathComponent("manifest.json")
+        try files.copyItem(at: archive.appendingPathComponent(DataCoreBackupManifest.fileName), to: copy)
+        try assertLinkRefused(DataCoreBackupManifest.fileName, to: copy)
+
+        let pipe = archive.appendingPathComponent("Phi/pipe")
+        XCTAssertEqual(mkfifo(pipe.path, 0o600), 0)
+        assertRefused(archive, .damaged)
+        try files.removeItem(at: pipe)
+
+        // A directory whose contents cannot be seen proves nothing.
+        let closed = archive.appendingPathComponent("Phi/users/closed", isDirectory: true)
+        try files.createDirectory(at: closed, withIntermediateDirectories: true, attributes: [.posixPermissions: 0])
+        assertRefused(archive, .damaged)
+        try files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: closed.path)
+        XCTAssertEqual(try inspect(archive), .core(manifest()))
+    }
+
+    private func zip(_ entries: [CraftedZip.Entry], _ name: String = "crafted.zip") throws -> URL {
+        let url = root.appendingPathComponent(name)
+        try CraftedZip.data(entries).write(to: url)
+        return url
+    }
+
+    /// Unpacks into a new directory inside a box of its own and answers it.
+    private func unpack(_ archive: URL, _ limits: DataCoreBackupUnpacker.Limits = .init()) throws -> URL {
+        let staging = root.appendingPathComponent("box-\(UUID().uuidString)/staging", isDirectory: true)
+        try files.createDirectory(at: staging, withIntermediateDirectories: true)
+        defer {
+            XCTAssertEqual(try? files.contentsOfDirectory(atPath: staging.deletingLastPathComponent().path), ["staging"],
+                           "nothing beside the staging directory")
+        }
+        try DataCoreBackupUnpacker.unpack(archive, into: staging, limits: limits)
+        return staging
+    }
+
+    func testACraftedArchiveIsRefusedAndWritesNothingOutsideItsDirectory() throws {
+        let good = CraftedZip.Entry("Phi/users/a/localDB/LocalStore.sqlite", "legacy")
+        XCTAssertEqual(try inspect(unpack(zip([good]))), .legacy)
+
+        let outside = root.appendingPathComponent("outside", isDirectory: true)
+        try files.createDirectory(at: outside, withIntermediateDirectories: true)
+        func assertUnpackRefused(_ entries: [CraftedZip.Entry], line: UInt = #line) throws {
+            XCTAssertThrowsError(try unpack(zip([good] + entries)), line: line) {
+                XCTAssertEqual($0 as? DataCoreBackupArchive.Refusal, .damaged, line: line)
+            }
+        }
+        try assertUnpackRefused([.init("../escaped", "x")])
+        try assertUnpackRefused([.init("Phi/users/../../../escaped", "x")])
+        try assertUnpackRefused([.init("..\\escaped", "x")])
+        try assertUnpackRefused([.init(outside.appendingPathComponent("absolute").path, "x")])
+        // Names are refused before anything is unpacked.
+        for name in ["../escaped", outside.appendingPathComponent("absolute").path] {
+            let staging = root.appendingPathComponent("staging-\(UUID().uuidString)", isDirectory: true)
+            try files.createDirectory(at: staging, withIntermediateDirectories: true)
+            XCTAssertThrowsError(try DataCoreBackupUnpacker.unpack(zip([good, .init(name, "x")]), into: staging))
+            XCTAssertEqual(try files.contentsOfDirectory(atPath: staging.path), [], name)
+        }
+        // A link first, and then a file through it.
+        try assertUnpackRefused([.init("Phi/link", outside.path, link: true), .init("Phi/link/through", "x")])
+        // The same name twice: `unzip` would ask.
+        try assertUnpackRefused([.init(good.name, "other")])
+        // Two dots inside a name are a name.
+        XCTAssertEqual(try inspect(unpack(zip([good, .init("Phi/users/a/x..y", "x")]))), .legacy)
+
+        // A link alone unpacks, and the result is refused.
+        for (name, target) in [("Phi/users/a/note", "/etc/hosts"), ("Phi/users/b", outside.path),
+                               ("Phi/users/a/localDB/more", "../../../../..")] {
+            let staging = try unpack(zip([good, .init(name, target, link: true)]))
+            assertRefused(staging, .damaged)
+        }
+        XCTAssertEqual(try files.contentsOfDirectory(atPath: outside.path), [])
+        XCTAssertFalse(files.fileExists(atPath: root.appendingPathComponent("escaped").path))
+
+        try Data("no archive".utf8).write(to: root.appendingPathComponent("torn.zip"))
+        XCTAssertThrowsError(try unpack(root.appendingPathComponent("torn.zip"))) {
+            XCTAssertEqual($0 as? DataCoreBackupArchive.Refusal, .damaged)
+        }
+        // Only into a directory that holds nothing yet.
+        let used = try unpack(zip([good]))
+        XCTAssertThrowsError(try DataCoreBackupUnpacker.unpack(zip([good]), into: used)) {
+            XCTAssertEqual(($0 as? CocoaError)?.code, .fileWriteFileExists)
+        }
+    }
+
+    func testUnpackingStopsAtItsLimits() throws {
+        let good = CraftedZip.Entry("Phi/users/a", "legacy")
+        XCTAssertThrowsError(try unpack(zip([good, .init("Phi/b", "x")]), .init(entries: 1))) {
+            XCTAssertEqual($0 as? DataCoreBackupArchive.Refusal, .damaged)
+        }
+        XCTAssertThrowsError(try unpack(zip([good]), .init(freeBytes: .max))) {
+            XCTAssertEqual(($0 as? CocoaError)?.code, .fileWriteOutOfSpace)
+        }
+
+        // Half a gigabyte of zeros in half a megabyte is stopped on its way.
+        let full: UInt64 = 512 << 20
+        let source = root.appendingPathComponent("source", isDirectory: true)
+        try write("", "Phi/zeros", in: source)
+        let zeros = try FileHandle(forWritingTo: source.appendingPathComponent("Phi/zeros"))
+        try zeros.truncate(atOffset: full)
+        try zeros.close()
+        let bomb = root.appendingPathComponent("bomb.zip")
+        let zip = Process()
+        zip.executableURL = URL(fileURLWithPath: "/usr/bin/zip")
+        zip.arguments = ["-r", "-q", "-1", bomb.path, "Phi"]
+        zip.currentDirectoryURL = source
+        try zip.run()
+        zip.waitUntilExit()
+        let staging = root.appendingPathComponent("bombed", isDirectory: true)
+        try files.createDirectory(at: staging, withIntermediateDirectories: true)
+        XCTAssertThrowsError(try DataCoreBackupUnpacker.unpack(bomb, into: staging, limits: .init(bytes: 1 << 20))) {
+            XCTAssertEqual($0 as? DataCoreBackupArchive.Refusal, .damaged)
+        }
+        XCTAssertLessThan(DataCoreBackupArchive.measure(staging).bytes, Int64(full))
+    }
+
     // MARK: The swap
 
     private func names() throws -> [String] { try files.contentsOfDirectory(atPath: root.path).sorted() }
@@ -343,6 +537,13 @@ final class BackupRestoreTests: XCTestCase {
         XCTAssertEqual(text("\(earlier)/users/a"), "older")
         XCTAssertEqual(text("Phi/users/a"), "old")
         XCTAssertEqual(text("prepared/Phi/users/a"), "new")
+
+        // Not even an empty folder of that name.
+        let empty = root.appendingPathComponent("Phi Data Before Import empty", isDirectory: true)
+        try files.createDirectory(at: empty, withIntermediateDirectories: true)
+        XCTAssertThrowsError(try DataCoreFolderSwap.replace(current, with: prepared, safety: empty))
+        XCTAssertEqual(text("Phi/users/a"), "old")
+        try files.removeItem(at: empty)
 
         // The exchange itself fails after the first step: the running folder
         // cannot take another name (it is locked).

@@ -373,6 +373,40 @@ final class WindowCloseUndoRoutingTests: XCTestCase {
         XCTAssertFalse(bridge.calls.contains(.closeWindow(front.windowId)))
     }
 
+    func testClosingDuringPageFullscreenExitWaitsForTheNativeWindow() throws {
+        try checkCloseDuringFullscreenExit(failed: false)
+    }
+
+    func testFailedFullscreenTransitionStillClosesTheDrainedWindow() throws {
+        try checkCloseDuringFullscreenExit(failed: true)
+    }
+
+    private func checkCloseDuringFullscreenExit(failed: Bool) throws {
+        let bridge = try installBridge()
+        let slot = manager.createSlot(initialSpaceId: LocalStore.defaultSpaceId)
+        let window = slot.ensureShell(initialFrame: NSRect(x: 0, y: 0, width: 1000, height: 700)).window
+        let front = arrive(in: slot, spaceId: LocalStore.defaultSpaceId)
+        slot.presentRequestedSession(front, activate: false)
+        XCTAssertFalse(slot.shellRequestedClose())
+        window.delegate?.windowWillExitFullScreen?(Notification(name: NSWindow.willExitFullScreenNotification,
+                                                                object: window))
+        try XCTUnwrap(bridge.answerGroupClose)(true)
+        slot.unregisterWindow(front, for: front.spaceId)
+
+        XCTAssertNil(slot.shell)
+        XCTAssertNotNil(window.delegate)
+        XCTAssertFalse(window.delegate?.windowShouldClose?(window) ?? true)
+        let closed = expectation(forNotification: NSWindow.willCloseNotification, object: window)
+        if failed {
+            window.delegate?.windowDidFailToExitFullScreen?(window)
+        } else {
+            window.delegate?.windowDidExitFullScreen?(Notification(name: NSWindow.didExitFullScreenNotification,
+                                                                    object: window))
+        }
+        XCTAssertNil(window.delegate)
+        wait(for: [closed], timeout: 1)
+    }
+
     /// A quit closes the windows itself and answers the group close with false.
     func testAQuitClosingThePresentedSpaceDoesNotPresentASibling() throws {
         let bridge = try installBridge()

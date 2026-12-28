@@ -99,7 +99,7 @@ tree, 20 refusals), which `build-scripts/test-data-core-adapter.sh` runs.
 
 | What | Now |
 | --- | --- |
-| Browser data in "Back Up Phi User Data", "Import Phi User Data", Restore in Phi's Time Machine | Refused with a message ("The data folder guards (G)"); the backups stay |
+| Restore in Phi's Time Machine | Refused with a message ("The data folder guards (G)"). The feature is switched off and removes its backups at launch ([Time Machine](time-machine.md)) |
 | Athena's immediate look at its key when this device's envelope was named on the key service ([Native sync contracts](sync.md), "Shared device item") | The shared Keychain item itself is written, updated and deleted; only this signal without a change of the item is not sent, because the core has no event for the naming. Athena looks again at its own periodic retry |
 | Guest data at sign-in | Stays in the guest's own store; it does not move into the account ("The guest's store") |
 | The app-wide "Was that you?" alert about a start-over request | Not built ("Starting sync over") |
@@ -650,19 +650,142 @@ values wrong. Hostless witness: `SyncReportTests`.
 ## The data folder guards (G)
 
 The coordinator's decisions of 2026-11-22 from the survey of open point 17, for this branch;
-each only refuses or closes, deletes or rewrites nothing, and is to be lifted when the core's
-export and staged restore exist (`DataCoreDataGuards`).
+each only refuses or closes, deletes or rewrites nothing (`DataCoreDataGuards`). The two guards
+over the backup and the import of the folder (E3, I1) are gone: the functions work ("Backup and
+restore of the data folder").
 
 | Guard | Where | What happens |
 | --- | --- | --- |
-| E3 | "Back Up Phi User Data" (`performPhiUserDataBackupExport`) | The browser-data checkbox is off and disabled, with "Browser data can’t be backed up in this version. AI data can."; the archive holds only the AI data that the Sentinel companion exports (its own archive, not the Phi data folder, neither the core's nor the legacy store). The backup offered before "Clear data" is the same |
-| I1 | "Import Phi User Data" | Refused at once with "Importing Phi user data isn’t available in this version … Nothing was changed." |
 | Guest recovery | `LoginController.retryPendingGuestDirectoryCleanupIfNeeded` | An older guest import journal is not finished into an account whose directory the core claimed (`core/claim.json`); the journal and the guest's data stay, and a log line says so |
-| T1 | Phi's Time Machine, Restore | Every restore is refused with an honest message; the backup stays and can still be deleted. Whether a backup's package predates the core cannot be told reliably: the record carries the package's version and build, and this branch's builds use the same version and build scheme as the builds before it |
+| T1 | Phi's Time Machine, Restore | Every restore is refused with a message. The feature is switched off (`TimeMachineBootstrap.isEnabled`) and removes its backups at launch, so in practice none is offered. Whether a backup's package predates the core cannot be told reliably: the record carries the package's version and build, and this branch's builds use the same version and build scheme as the builds before it |
 | C1 | "Clear data" (`beginClearUserDataFlow`) | The core's mounts close first (`AccountDataCore.closeAll`, at most 5 s, as account deletion waits), then the folder is moved aside and the app quits |
 
 Witnessed hostless: the decisions (`DataGuardsTests`). Read from the code, not run: the alerts,
-the disabled checkbox, the close before clearing.
+the close before clearing.
+
+## Backup and restore of the data folder
+
+"Back Up Phi User Data" with "Browser data", and "Import Phi User Data". A backup is the whole
+`Phi/` folder, of every account and of the guest, and a restore replaces the whole folder and
+restarts the app: a rollback of the folder as one unit. The core's store files are opaque to the
+host: copied, archived and moved while no mount holds them, never opened. This is not the staged
+import under a new store identity that the core's own documents describe; that one is not built.
+
+Code: `Sources/DataCore/Backup/` (the rules, hostless), `PhiUserDataFolder` (the app's side: at
+rest, the closed stores, the progress panel, the messages), `AppController+UserDataBackup` (the
+two flows), and the hold in `AccountDataCore` (`closeAndHoldAll`, `releaseHold`, `retireFolder`).
+
+### At rest
+
+Both functions refuse, with nothing changed, while the folder holds work under way
+(`DataCoreFolderRest`), so that no backup holds half-done destructive work that a restore would
+run again. The records are read before the stores close and again after.
+
+| Refused while | Read from |
+| --- | --- |
+| An import of legacy data or of another browser's data runs | `AccountDataCore`'s import turn, `ImportTargetLock` |
+| A sync setup, a join, an approval or a start-over is under way in a mounted store | The core's `InspectSetup`: `busy`, or a stage other than not begun, join required, revoked or paired |
+| A removal of this device, a reset or a new setup has not finished, in any account | `sync-cleanup.json` keeps a work to send again, or its barrier has no receipt. The file alone proves nothing: it stays after a finished removal until this Mac is set up again |
+| A replace of the local data has not finished | `pairing-replace.json` exists |
+| A deletion of a Profile has not finished | `profile-deletions.json` has an entry (the file stays with none) |
+| An account's deletion has not finished | `users/<ID>.core-removal.json` exists |
+
+A record that cannot be read counts as unfinished. A store that does not open has no setup that
+runs; it can be backed up.
+
+### The backup
+
+1. Every mount closes and a process-wide hold keeps every `open` from mounting
+   (`closeAndHoldAll`, at most 30 s). Only the core's clean close report confirms a close. Without
+   it nothing is copied, the stores open again and the user is told.
+2. The folder is copied to `.PhiBackupStaging-<UUID>/Phi` beside it (`DataCoreFolderCopy`), as
+   APFS clones where the volume can, so the stores are closed only for the copy. The app keeps
+   the legacy-format shell store (the tab archives) open: Core Data copies that database, under
+   SQLite's locks. A file that disappears meanwhile (a rotated log) is left out.
+3. The hold ends and the accounts that were open open again. The copy is compressed and removed.
+
+An app-modal progress panel stands from step 1 until the archive is written, so nothing can be
+edited while the stores are closed. A refusal by the hold is not a store problem: it shows no
+"cannot be used" alert.
+
+The archive is a zip with `Phi/` and `phi-backup.json` (`DataCoreBackupManifest`): the format (1),
+the app's version, build and bundle identifier, the date, the core's version and data schema, and
+the device's native Profiles (ID, name, whether an agent's, and when the directory was made). It
+names no account.
+
+| In a backup | Not in a backup |
+| --- | --- |
+| Every account's and the guest's core store, with Spaces, bookmarks, Pins, URL rules, synced settings and the state of sync; the tab archives; the legacy stores that an import kept; the accounts' own preferences; `core-device-defaults.plist`; logs and caches under `Phi/` | Chromium's Profile data (history, cookies, passwords, extensions, open tabs); the Keychain (sign-in, the device's sync key); the app's preferences plist; the record of native Profiles |
+
+An earlier version of the app takes such an archive for one of its own and sees only the legacy
+stores that the folder kept.
+
+### The restore
+
+1. One confirmation says what happens. The archive is unpacked into `.PhiImportStaging-<UUID>`
+   beside the folder, on its volume, and judged (`DataCoreBackupArchive`) before anything of the
+   running data is touched. The AI data of an archive is not restored, as before.
+
+   | Archive | Answer |
+   | --- | --- |
+   | It does not unpack; no `Phi/users`; the manifest is unreadable; core files without a manifest; one of a store's two files without the other | Refused as damaged or incomplete (without a `Phi` folder, with the message for that) |
+   | The manifest's format or data schema is newer than this version knows | Refused: update first |
+   | The manifest names another bundle identifier | Refused: another edition |
+   | No manifest and no core files | An archive from before the core |
+   | Otherwise | A core archive; the core migrates an older data schema at the mount |
+
+2. The Profiles are compared ("Native Profiles" below) and the user can still cancel.
+3. The mounts close and are held as for a backup. Missing native Profiles are made.
+4. `DataCoreFolderSwap.replace` exchanges the two folders in one step (`renamex_np`,
+   `RENAME_SWAP`), so there is a whole `Phi/` at every moment. The old folder is then
+   `Phi Data Before Import <date>` beside it, the one safety copy; an earlier one is removed only
+   after the exchange. A failure before or in the exchange leaves the running folder untouched,
+   deletes the Profiles made in step 3 and opens the stores again. A volume that cannot exchange
+   folders (not APFS) fails that way.
+5. The hold stays, what the process still has in memory is not written into the new folder
+   (`AccountUserDefaults` asks `folderWasReplaced`), and the app restarts.
+
+"Clear data" and the uninstaller remove the safety copy with the directory that holds it. An
+interrupted backup or restore leaves only a working directory, which the next launch removes.
+
+**Sync after a restore of a core archive.** Nothing of sync is reset. The data file and the
+control file go back together, so the core resumes from the position of the backup: the account's
+later changes and deletions arrive again before anything is published, and older edits of the
+restored store merge by their stamps. Items that were deleted on the user's devices after the
+backup therefore do not come back. If this device was removed or the account was reset since, the
+core stops sync or asks for a join by its own rules and keeps the data.
+
+**An archive from before the core.** No account in it has a claim, so the next launch imports it
+as at a first one ("The import of legacy data"). The restore first writes an untrusted
+`core-device-defaults.plist` into the folder (`DataCoreDeviceDefaultsSeal.distrust`): without it the
+launch would seal the running installation's settings as trusted, and the import would publish them
+as edits of the user. Now they are first values without a stamp, which never beat the account's.
+The same is written into a core archive, for an account in it that was not imported yet.
+
+### Native Profiles
+
+A store binds a Profile by its native ID alone ("the same basename is the same Profile").
+Chromium numbers a new Profile itself (`Profile <n>`) and never gives a number twice, so the host
+cannot choose an ID; it can only make Profiles until the number comes.
+
+| A Profile of the backup | What the restore does |
+| --- | --- |
+| Its ID is here, and the directory was made at the same time (an archive from before the core: the name is the same or not known) | Nothing: it is the same Profile, renamed or not |
+| Its ID is here and belongs to another Profile | Warns before anything changes, naming both: the restored Profile would use the other one's browsing data. The user cancels or goes on. To avoid it, Chromium would have to make a Profile under a given ID, or the core would have to move a Profile to another ID |
+| Not here, and its number lies ahead | Made under its ID while the stores are closed; Profiles that come before it are made and deleted again, at most 20 in all |
+| Not here, and its number was given before | Said in the same warning: the core marks it unavailable at the next mount, hides its Spaces and keeps the data |
+| Not here, in an archive from before the core | Made under any ID, and the archive's legacy stores are rewritten to it before anything opens them |
+
+So a restore on the same Mac finds its Profiles, except one that was deleted since the backup. On
+another Mac, `Default` and every other ID that is taken there belong to that Mac's Profiles, which
+the warning says; the device's sync key is not in the backup, so sync there needs a join.
+A Profile that was made after the backup is new to the restored store, which takes it in and
+brings it into the account by the core's ordinary rules ("Profiles").
+
+Hostless witnesses: `BackupRestoreTests`, and
+`LegacySyncImportTests.testARestoredLegacyFolderNeverProvesTheRunningInstallationsSettings`.
+Compiled only: the hold in `AccountDataCore`, the panels and alerts, the making of native Profiles
+in Chromium, the restart.
 
 ## The app-hosted tests and the core (step T)
 
@@ -1170,8 +1293,8 @@ the core names every other refusal. The legacy `ProfileManager.deleteProfile(_, 
 has no caller left. What still calls `ProfileManager.deleteProfile`: the executor of the core's
 `DeleteProfile` (`DataCoreChromiumProfiles.delete`, `.remoteTombstone`), the legacy pairing reset
 (`.pairingReset`, in the legacy key layer's builder that nothing calls since A2), and the rollback of
-"Import Phi User Data" (`AppController+UserDataBackup.rollbackCreatedChromiumProfiles`), which the
-data folder guard I1 makes unreachable. The Chromium bridge's `deleteProfile:` is called only by
+"Import Phi User Data" (`AppController+UserDataBackup.rollbackCreatedProfiles`), which deletes only
+Profiles that the import itself just made, while every store is closed. The Chromium bridge's `deleteProfile:` is called only by
 `ProfileManager`. No Chromium UI for deleting a Profile was found to reach Swift; whether Chromium's
 own WebUI can delete a Profile on this build was not checked (no Chromium change, no run); if it can,
 the store follows: the Profile becomes unavailable at the next native list (R3), and nothing is
@@ -1518,7 +1641,7 @@ first bind makes a new account look like one with legacy data" is gone with it.
 `noLegacySource = false`: it never claims that it had no legacy source (the core's control records
 the source and its authority is the core's). An unreadable claim is refused.
 
-**Not there:** repairs (question 3), Windows, backup and restore, and an old binary that writes
+**Not there:** repairs (question 3), Windows, and an old binary that writes
 after the import. The device-wide settings that `phi.sync.cursorAccount` does not prove (question
 2) and the guest's legacy store (question 7) are under "Settings that cannot be attributed, and
 the guest's legacy store" (2026-12-03). Not carried: the
@@ -2071,8 +2194,8 @@ each and the seven emptied `Sync` groups are gone. Nothing of this ran: the buil
 The coordinator's ruling (2026-11-22, not the owner's): the legacy store stays as the M6 import
 source, as data and as the reader of that data: its type, schema versions and migrations
 (`LocalStore`, `TabDataModel*`, the `TabDataModelSchema*` versions), the model types in
-`Sources/LocalStorage/LegacyModel`, and whatever the guarded backup import, the guest data migration
-and the backup export still call. Everything else of the legacy store that writes or reads the moved
+`Sources/LocalStorage/LegacyModel`, and whatever the import of a backup from before the core and
+the guest data migration still call. Everything else of the legacy store that writes or reads the moved
 families and has no caller in either configuration is removed. Which functions those are, the
 compiler said: every member function of the six store files got a deprecation attribute for one
 build of each configuration (`build-for-testing` for the canary one, so the tests' calls showed
@@ -2100,7 +2223,6 @@ What stays, and why:
 | --- | --- | --- |
 | `LocalStore` and its container, `init`, `migrateOldDatabaseIfNeeded`, `runRequiresNewerAppAlert`, the compatibility controller, `TabDataModel*`, every schema version, `LegacyModel/` | The store's open | The M6 import source and its migrations, as data |
 | `bookmarkRoot(profileId:spaceId:in:createIfNeeded:)`, `profile(with:in:createIfNeeded:)` | `GuestDataMigration` | The legacy guest data migration, kept by the ruling; sign-in no longer runs it ("The guest's store") |
-| `upsertProfileDisplayNames` | `AppController+UserDataBackup` (the backup import) | Refused on this branch by guard I1 ("The data folder guards (G)"); it and the import's direct `ModelContext` writes are the backup import's |
 | The writer queue (`performBackgroundWrite`, `enqueueBackgroundWrite`, `performBackgroundWriteAndWait`, `performBackgroundWriteAndWaitThrowing`, `performFinalBackgroundOperationAndClose`) | `GuestDataMigration`, the omnibox's admitted jobs, the harness `test-omnibox-local-store.sh` | Generic, not a family writer; the omnibox's read admission and selection run on it |
 | `readForOmnibox`, `performOmniboxSelection`, `makeOmniboxQueryCoordinator`, `pinnedTabScope(in:)` with `browserDataSettings` | `LocalStore+Omnibox` | The omnibox reads the core's bookmark and Pin sources; its legacy fallback (the Pin scope row and `OmniboxNativeSnapshotReader`'s row reader) runs only for a store without the core's sources, and `Account.localStorage` gives every store both |
 | `closeForAccountDirectoryRemoval`, `getMainContext` | Tests (the fixture, the kept legacy store tests) | Lifecycle and the generic accessor of the legacy container; no app code calls them, and the gate refuses a new call ("The call-site gate" in the call-site list) |
@@ -2108,8 +2230,8 @@ What stays, and why:
 
 The remaining direct readers and writers of legacy rows in built code, each with its guard, are
 the allowlist of the call-site gate (`build-scripts/check-data-core-call-sites.py`): the guest data
-migration (not run), the backup import (refused by guard I1) and export (reads the legacy files as
-data), the omnibox's legacy fallback (unreachable while `Account.localStorage` sets the sources),
+migration (not run), the import of a backup from before the core (it maps the Profile IDs in the
+unpacked legacy stores before anything opens them), the omnibox's legacy fallback (unreachable while `Account.localStorage` sets the sources),
 and an open-store check of the omnibox's admission. The tests that called the removed functions
 were converted or deleted with them ("The app-hosted tests and the core (step T)").
 
@@ -2121,8 +2243,8 @@ rows while the core's claim (`core/claim.json`) exists is rolled back and ends w
 `LocalStoreWriteError.legacyStoreRetired` (a job without an answer logs it). A job that changed
 nothing passes, so the jobs that only order work and the omnibox's reads are not touched; a store
 at another place (a test's, a migration's working copy) and the store of an account that the core
-did not claim write as before. Not covered: a write on the main context (the backup import's,
-refused by guard I1) and the container's own schema migration at the open. Witness:
+did not claim write as before. Not covered: a write on the main context (only the backup import's,
+on an unpacked archive) and the container's own schema migration at the open. Witness:
 `retiredStore` of the harness `test-omnibox-local-store.sh`, which runs the shipped actor and
 writer queue on an in-memory store; the wiring in `LocalStore.init` is compiled only. Since M6-6 the account's store is the legacy-format shell in `core/legacy-shell/` ("The import of legacy data"), and the shell installs the same guard, so a legacy write path fails loudly instead of writing where nobody reads.
 
@@ -2273,7 +2395,7 @@ thin glue to `ProfileManager` and the Chromium bridge.
 
 | Item | Rule |
 | --- | --- |
-| File | `Phi Native Profiles.json` in Chromium's user data directory (`FileSystemUtils.applicationSupportDirctory()`), beside `Local State` and the Profiles' own directories. One file per device, not per account: the native Profiles belong to the device and every account's core shares them. Clear-data, the account deletion and a restore treat that directory as one unit with the native Profiles; the backup of the app's data covers `Phi/` only, and its import makes new native Profiles, which the record learns at their first observation |
+| File | `Phi Native Profiles.json` in Chromium's user data directory (`FileSystemUtils.applicationSupportDirctory()`), beside `Local State` and the Profiles' own directories. One file per device, not per account: the native Profiles belong to the device and every account's core shares them. Clear-data, the account deletion and a restore treat that directory as one unit with the native Profiles; the backup of the app's data covers `Phi/` only, so a restore leaves the record as it is and reads from it which IDs the device gave before ("Backup and restore of the data folder") |
 | Writing | One owner (an actor) reads the file once and keeps it in memory. Every change is written to a temporary file, `fsync`ed and renamed over the file, and the directory is `fsync`ed; only then is it taken. A file that cannot be read or parsed, or that has another format version, is left as it is: every Profile effect answers its "cannot tell" form (`unavailable`, `unresolved`, `UNKNOWN`), and the fault is logged once without contents |
 | Format | Version 1, JSON: `profiles` (basename, the directory's identity, the incarnation, whether it is gone) and `works` (store, operation, kind, basename, incarnation, the name of a rename, the ID of the process run that wrote the intent, the outcome) |
 | Physical Profile | The identity of `<user data>/<basename>`: its file number and its birth time in nanoseconds. A basename whose directory has another identity is another physical Profile: the old one is marked gone and a new incarnation (32 random bytes) is minted. Existence is the native list's (`ProfileManager.readProfiles()`, Chromium's Local State), because Chromium removes a deleted directory later |
@@ -2372,16 +2494,11 @@ What a creator gets (`DataCoreProfileAddition`):
 | The agent's fallback Profile | `AgentSpaceManager.swift:602` | The agent Space waits | Its ID is kept as the fallback Profile | The existing failure path (no fallback Profile) |
 | The agent API, `agentSpace.profiles.create` | `AgentSpaceRouter+Management.swift:499` | The response waits | `ok` with the ID | `invalid_or_duplicate_name` |
 | The browser migration | `BrowserMigrationRunner.swift:217` | The run waits | The source Profile's data goes into it | Logged; that source Profile is skipped |
-| The backup import's repair (`createMissingChromiumProfiles`) | `AppController+UserDataBackup.swift:1040` | The import waits | The next missing Profile | The import fails and the Profiles that it made are deleted natively (its rollback) |
 
 Each wait is the core's check, Chromium's creation and one more list, a few effect
-round trips on top of the native creation, which was asynchronous before. The backup
-import makes its Profiles in the store that is mounted and then replaces the data
-directory, and that store with it. The store that the import puts in place follows the
-device at its next mount: it takes in the Profiles that the import made, and a Profile
-that it knows and that this device does not list is unavailable, with its Spaces hidden
-(R4); the same basename on this device is the same Profile (Q4 (a)). The import still
-rewrites Profile IDs only in the legacy store (open point 17).
+round trips on top of the native creation, which was asynchronous before. The import of a
+backup makes its missing Profiles natively, not through `AddProfile`: no store is mounted then
+("Backup and restore of the data folder", "Native Profiles").
 
 What the user's rename shows (`DataCoreProfileRenaming`; Settings shows a failure in
 its alert, the agent API answers it as the failure):
@@ -2582,8 +2699,7 @@ What still writes or reads legacy Profile rows, and why it stays:
 
 | Site | Reachable on this branch | Why it stays |
 | --- | --- | --- |
-| The backup export: `syncCurrentChromiumProfileDisplayNamesToLocalStore` (`AppController+UserDataBackup.swift:581-589`, the upsert at `:588`) right before the data folder is zipped | Yes (the user's export) | The backup's own write (open point 17): the archive carries each Profile's name in its legacy store, and the import reads it (`profileDisplayNames(inStoreDirectory:)`, `:957`) to name the Chromium Profiles that it creates (`createMissingChromiumProfiles`). Without it an export made on this branch would carry no names for Profiles made since R6, and the import would create them with Chromium's default names. The brief named this line for removal; it was kept because it is the backup flow's (decision for the coordinator) |
-| The backup import: `profileDisplayNames(inStoreDirectory:)` and the Profile ID rewrite (`:1215`) in the imported legacy store | Yes (the user's import) | The backup flows (open point 17) |
+| The import of a backup from before the core: `profileDisplayNames(inStoreDirectory:)` and the Profile ID rewrite in the unpacked legacy store | Yes (the user's import) | "Backup and restore of the data folder" |
 | The guest import (`GuestDataMigration`, reads and writes `ProfileModel`) | Only when an older guest's legacy data is imported at sign-in | The guest import (open point 17; moving a guest's data is not M5 work) |
 | The legacy deletion's row cleanup (`ProfileManager.removeLocalRows` through `pinStore.performThrowing(.profileDeleted…)`) | The call is reachable until R5; on this branch the core's adapter answers it as taken and touches nothing, so the deleted Profile's legacy row stays | The user's legacy deletion (until R5); the row it leaves is read only by a backup export made later, whose import creates no Profile for it unless a legacy Space names it |
 | The pairing reset (`profileRowIds`, `deleteProfileRowsForPairingResetThrowing`) and `PhiSpaceLocalAccess.profileCreatedAtMs` | No: only through the legacy sync engine, which is not started | The M6 reference |
@@ -3316,8 +3432,7 @@ delivers the lists again, and `testAtTheNextMountTheStoreFollowsTheDevice` openi
 the app's relay (asserts the follow under three seconds); mutations and results in core
 `docs/testing.md` ("M5: Mac, the Pin icon, ABI 1.36 adopted and step R6, P2 part 2").
 Witnessed by nothing: `AccountDataCore`'s use of the relay (the test builds the same relay
-the same way), `ProfileManager`'s asks and their logging, the sidebar's springing back, and
-the backup export's names.
+the same way), `ProfileManager`'s asks and their logging, and the sidebar's springing back.
 
 ### ABI 1.38: merging copies during a widening
 

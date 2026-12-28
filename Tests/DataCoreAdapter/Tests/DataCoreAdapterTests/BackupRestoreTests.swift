@@ -1,0 +1,455 @@
+// Copyright 2026 Phinomenon Inc.
+//
+// Use of this source code is governed by an Apache license that can be
+// found in the LICENSE file.
+
+import Foundation
+import PhiDataCore
+import SwiftData
+import XCTest
+@testable import DataCoreAdapter
+
+/// The system's SQLite, which Core Data uses. The names linked into this
+/// binary are those of the core library's own copy, and two copies on one file
+/// in one process break each other's locks.
+private struct SystemSQLite {
+    typealias Row = @convention(c) (UnsafeMutableRawPointer?, Int32, UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>?,
+                                    UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>?) -> Int32
+    let open: @convention(c) (UnsafePointer<CChar>, UnsafeMutablePointer<OpaquePointer?>) -> Int32
+    let exec: @convention(c) (OpaquePointer?, UnsafePointer<CChar>, Row?, UnsafeMutableRawPointer?,
+                              UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>?) -> Int32
+    let close: @convention(c) (OpaquePointer?) -> Int32
+
+    init() throws {
+        let library = try XCTUnwrap(dlopen("/usr/lib/libsqlite3.dylib", RTLD_NOW | RTLD_LOCAL))
+        func function<T>(_ name: String, as type: T.Type) throws -> T {
+            unsafeBitCast(try XCTUnwrap(dlsym(library, name)), to: type)
+        }
+        open = try function("sqlite3_open", as: type(of: open))
+        exec = try function("sqlite3_exec", as: type(of: exec))
+        close = try function("sqlite3_close", as: type(of: close))
+    }
+}
+
+/// The backup and the restore of the data folder (docs/phi-data-core.md,
+/// "Backup and restore of the data folder"), on synthetic folders.
+final class BackupRestoreTests: XCTestCase {
+    private var root = URL(fileURLWithPath: "/")
+    private let files = FileManager.default
+
+    override func setUpWithError() throws {
+        root = files.temporaryDirectory.appendingPathComponent("data-core-backup-\(UUID().uuidString)", isDirectory: true)
+        try files.createDirectory(at: root, withIntermediateDirectories: true)
+    }
+
+    override func tearDownWithError() throws { try files.removeItem(at: root) }
+
+    private func write(_ text: String, _ path: String, in folder: URL? = nil) throws {
+        let url = (folder ?? root).appendingPathComponent(path)
+        try files.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(text.utf8).write(to: url)
+    }
+
+    private func text(_ path: String, in folder: URL? = nil) -> String? {
+        (try? Data(contentsOf: (folder ?? root).appendingPathComponent(path))).map { String(decoding: $0, as: UTF8.self) }
+    }
+
+    // MARK: At rest
+
+    func testAFolderIsAtRestOnlyWithoutUnfinishedWork() throws {
+        XCTAssertNil(DataCoreFolderRest.recorded(dataRoot: root), "no folder")
+        try write("{}", "users/legacy/localDB/LocalStore.sqlite")
+        try write("{}", "users/one/core/claim.json")
+        XCTAssertNil(DataCoreFolderRest.recorded(dataRoot: root))
+        let core = root.appendingPathComponent("users/two/core", isDirectory: true)
+
+        // A cleanup: open while its barrier has no receipt or while it is to
+        // be sent again; the record itself stays after a finished one.
+        let cleanup = DataCoreCleanupRecord(fileURL: core.appendingPathComponent(DataCoreCleanupRecord.fileName))
+        try cleanup.update { $0.barrier = .init(reference: "a", epoch: 3) }
+        XCTAssertEqual(DataCoreFolderRest.recorded(dataRoot: root), .unfinished)
+        try cleanup.update { $0.receipts = ["a"] }
+        XCTAssertNil(DataCoreFolderRest.recorded(dataRoot: root))
+        try cleanup.update { $0.pending = 1 }
+        XCTAssertEqual(DataCoreFolderRest.recorded(dataRoot: root), .unfinished)
+        try cleanup.update { $0.pending = nil }
+        XCTAssertNil(DataCoreFolderRest.recorded(dataRoot: root))
+
+        // A replace, before and after the core's answer.
+        let replace = DataCoreReplaceRecord(fileURL: core.appendingPathComponent(DataCoreReplaceRecord.fileName))
+        for replaced in [false, true] {
+            try replace.write(.init(operation: UUID(), profiles: ["Default"], replaced: replaced))
+            XCTAssertEqual(DataCoreFolderRest.recorded(dataRoot: root), .unfinished)
+        }
+        try replace.remove()
+        XCTAssertNil(DataCoreFolderRest.recorded(dataRoot: root))
+
+        // A Profile's deletion; the file stays with no entry.
+        let deletions = DataCoreProfileDeletionRecord(
+            fileURL: core.appendingPathComponent(DataCoreProfileDeletionRecord.fileName))
+        try deletions.put(.init(profile: "Profile 1", operation: UUID(), spaces: []))
+        XCTAssertEqual(DataCoreFolderRest.recorded(dataRoot: root), .unfinished)
+        try deletions.remove("Profile 1")
+        XCTAssertNil(DataCoreFolderRest.recorded(dataRoot: root))
+
+        // A record that cannot be read proves nothing.
+        for name in [DataCoreCleanupRecord.fileName, DataCoreProfileDeletionRecord.fileName] {
+            let url = core.appendingPathComponent(name)
+            let kept = try Data(contentsOf: url)
+            try Data("torn".utf8).write(to: url)
+            XCTAssertEqual(DataCoreFolderRest.recorded(dataRoot: root), .unfinished, name)
+            try kept.write(to: url)
+        }
+        XCTAssertNil(DataCoreFolderRest.recorded(dataRoot: root))
+
+        // An account's removal whose directory is already gone.
+        let gone = root.appendingPathComponent("users/gone", isDirectory: true)
+        try DataCoreAccountRemovalMarker(accountDirectory: gone).record(reference: "r")
+        XCTAssertEqual(DataCoreFolderRest.recorded(dataRoot: root), .unfinished)
+    }
+
+    func testASetupUnderWayIsNotAtRest() {
+        func state(_ stage: Phi_Host_V1_SetupStage, busy: Bool = false) -> Phi_Host_V1_SetupState {
+            var state = Phi_Host_V1_SetupState()
+            state.stage = stage
+            state.busy = busy
+            return state
+        }
+        for stage in [Phi_Host_V1_SetupStage.notBegun, .joinRequired, .revoked, .paired] {
+            XCTAssertFalse(DataCoreFolderRest.settingUp(state(stage)), "\(stage)")
+            XCTAssertTrue(DataCoreFolderRest.settingUp(state(stage, busy: true)), "\(stage)")
+        }
+        for stage in [Phi_Host_V1_SetupStage.recoveryCode, .confirmRecovery, .keysConfirmed, .joined, .pairingStaged,
+                      .awaitingApproval, .startOverPending, .UNRECOGNIZED(99)] {
+            XCTAssertTrue(DataCoreFolderRest.settingUp(state(stage)), "\(stage)")
+        }
+    }
+
+    // MARK: The copy
+
+    /// The shell store stays open in the app: its copy holds the rows that
+    /// are still in the write-ahead log.
+    func testTheCopyHoldsTheFilesAndTheOpenShellStore() throws {
+        let phi = root.appendingPathComponent("Phi", isDirectory: true)
+        try write("data", "users/a/core/store/data.sqlite", in: phi)
+        try write("wal", "users/a/core/store/data.sqlite-wal", in: phi)
+        try write("log", "PhiLogs/today.log", in: phi)
+        try files.createSymbolicLink(at: phi.appendingPathComponent("link"),
+                                     withDestinationURL: XCTUnwrap(URL(string: "nowhere")))
+        let shell = phi.appendingPathComponent("users/a/core/\(DataCoreAdmission.legacyShellName)", isDirectory: true)
+        try files.createDirectory(at: shell, withIntermediateDirectories: true)
+        func container(_ directory: URL) throws -> ModelContainer {
+            try ModelContainer(
+                for: TabDataModel.self, ProfileModel.self, SpaceModel.self, SpaceURLRule.self,
+                BrowserDataSettingsModel.self, TabArchiveModel.self, TabArchivePreferenceModel.self,
+                TabArchiveActivityModel.self, migrationPlan: TabDataModelMigrationPlan.self,
+                configurations: ModelConfiguration(url: directory.appendingPathComponent("LocalStore.sqlite")))
+        }
+        let live = try container(shell)
+        let context = ModelContext(live)
+        for index in 0..<200 {
+            context.insert(ProfileModel(guid: "guid-\(index)", profileId: "Profile \(index)", displayName: "P"))
+        }
+        try context.save()
+        XCTAssertGreaterThan((try files.attributesOfItem(
+            atPath: shell.appendingPathComponent("LocalStore.sqlite-wal").path)[.size] as? Int) ?? 0, 0)
+
+        let copy = root.appendingPathComponent("Copy", isDirectory: true)
+        try DataCoreFolderCopy.copy(from: phi, to: copy)
+        XCTAssertEqual(text("users/a/core/store/data.sqlite", in: copy), "data")
+        XCTAssertEqual(text("users/a/core/store/data.sqlite-wal", in: copy), "wal")
+        XCTAssertEqual(text("PhiLogs/today.log", in: copy), "log")
+        XCTAssertEqual(try files.destinationOfSymbolicLink(atPath: copy.appendingPathComponent("link").path), "nowhere")
+
+        // The running store goes on; the copy does not see it.
+        context.insert(ProfileModel(guid: "later", profileId: "Later", displayName: "P"))
+        try context.save()
+        let copied = try container(copy.appendingPathComponent("users/a/core/\(DataCoreAdmission.legacyShellName)"))
+        XCTAssertEqual(try ModelContext(copied).fetchCount(FetchDescriptor<ProfileModel>()), 200)
+        XCTAssertEqual(try ModelContext(live).fetchCount(FetchDescriptor<ProfileModel>()), 201)
+        XCTAssertThrowsError(try DataCoreFolderCopy.copy(from: phi, to: copy), "never into a folder that exists")
+    }
+
+    /// The shell store may be written while it is copied: every copy is one
+    /// state of it. A copy of its files one after the other is not, once a
+    /// checkpoint falls between them.
+    func testTheCopyOfTheShellStoreIsConsistentWhileItIsWritten() throws {
+        let sqlite = try SystemSQLite()
+        let shell = root.appendingPathComponent(DataCoreAdmission.legacyShellName, isDirectory: true)
+        try files.createDirectory(at: shell, withIntermediateDirectories: true)
+        func open(_ directory: URL) throws -> OpaquePointer {
+            var handle: OpaquePointer?
+            XCTAssertEqual(sqlite.open(directory.appendingPathComponent("LocalStore.sqlite").path, &handle), 0)
+            return try XCTUnwrap(handle)
+        }
+        func answer(_ database: OpaquePointer, _ query: String) -> String? {
+            var text: String?
+            _ = withUnsafeMutablePointer(to: &text) {
+                sqlite.exec(database, query, { result, count, values, _ in
+                    guard count > 0, let value = values?[0] else { return 0 }
+                    result?.assumingMemoryBound(to: String?.self).pointee = String(cString: value)
+                    return 0
+                }, $0, nil)
+            }
+            return text
+        }
+        let rows = 2000
+        let live = try open(shell)
+        defer { sqlite.close(live) }
+        let fill = "WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < \(rows - 1)) "
+        XCTAssertEqual(sqlite.exec(live, """
+            PRAGMA journal_mode=WAL; PRAGMA synchronous=OFF;
+            CREATE TABLE a(x INTEGER PRIMARY KEY, g INTEGER, b BLOB);
+            CREATE TABLE b(x INTEGER PRIMARY KEY, g INTEGER, b BLOB);
+            INSERT INTO a \(fill) SELECT i, 0, randomblob(3000) FROM n;
+            INSERT INTO b SELECT x, 0, randomblob(3000) FROM a;
+            PRAGMA wal_checkpoint(TRUNCATE);
+            """, nil, nil, nil), 0)
+        // One transaction gives a row the same number in both tables.
+        let ended = DispatchSemaphore(value: 0)
+        let running = NSLock()
+        var stopped = false
+        Thread.detachNewThread {
+            var turn = 0
+            while !running.withLock({ stopped }) {
+                turn += 1
+                let set = "SET g = \(turn), b = randomblob(3000) WHERE x % 100 = \(Int.random(in: 0..<100))"
+                sqlite.exec(live, "BEGIN; UPDATE a \(set); UPDATE b \(set); COMMIT;", nil, nil, nil)
+                if turn % 3 == 0 { sqlite.exec(live, "PRAGMA wal_checkpoint(TRUNCATE);", nil, nil, nil) }
+            }
+            ended.signal()
+        }
+        defer {
+            running.withLock { stopped = true }
+            ended.wait()
+        }
+        for turn in 0..<60 {
+            let copy = root.appendingPathComponent("copy-\(turn)", isDirectory: true)
+            try DataCoreFolderCopy.copy(from: shell, to: copy)
+            let copied = try open(copy)
+            defer { sqlite.close(copied) }
+            let whole = answer(copied, "PRAGMA integrity_check")
+            let apart = answer(copied, "SELECT count(*) FROM a JOIN b USING (x) WHERE a.g <> b.g")
+            let count = answer(copied, "SELECT count(*) FROM a")
+            guard whole == "ok", apart == "0", count == "\(rows)" else {
+                return XCTFail("copy \(turn): \(whole ?? "unreadable"), \(apart ?? "?") rows apart, \(count ?? "?") rows")
+            }
+            try files.removeItem(at: copy)
+        }
+    }
+
+    // MARK: The archive
+
+    private func manifest(dataSchema: UInt32 = 13, bundle: String = "app.example") -> DataCoreBackupManifest {
+        DataCoreBackupManifest(appVersion: "1.2", appBuild: "34", createdAt: Date(timeIntervalSince1970: 1_800_000_000),
+                               bundleIdentifier: bundle, coreVersion: "0.8.0", dataSchema: dataSchema,
+                               profiles: [.init(id: "Default", name: "Person 1", agentOnly: false,
+                                                birthNanoseconds: 1_700_000_000_123_456_789)])
+    }
+
+    private func inspect(_ directory: URL) throws -> DataCoreBackupArchive {
+        try DataCoreBackupArchive.inspect(directory, dataSchema: 13, bundleIdentifier: "app.example")
+    }
+
+    private func assertRefused(_ directory: URL, _ refusal: DataCoreBackupArchive.Refusal, line: UInt = #line) {
+        XCTAssertThrowsError(try inspect(directory), line: line) {
+            XCTAssertEqual($0 as? DataCoreBackupArchive.Refusal, refusal, line: line)
+        }
+    }
+
+    func testAnArchiveIsJudgedBeforeItIsUsed() throws {
+        let archive = root.appendingPathComponent("archive", isDirectory: true)
+        try files.createDirectory(at: archive, withIntermediateDirectories: true)
+        assertRefused(archive, .noDataFolder)
+        // `Phi` as a file, and as a link to a folder.
+        try write("x", "Phi", in: archive)
+        assertRefused(archive, .noDataFolder)
+        let phi = archive.appendingPathComponent("Phi", isDirectory: true)
+        try files.removeItem(at: phi)
+        try files.createDirectory(at: root.appendingPathComponent("elsewhere/users"), withIntermediateDirectories: true)
+        try files.createSymbolicLink(at: phi, withDestinationURL: root.appendingPathComponent("elsewhere"))
+        assertRefused(archive, .noDataFolder)
+        try files.removeItem(at: phi)
+        // A folder of that name with something else in it.
+        try write("x", "Phi/readme.txt", in: archive)
+        assertRefused(archive, .damaged)
+
+        try write("legacy", "Phi/users/a/localDB/LocalStore.sqlite", in: archive)
+        XCTAssertEqual(try inspect(archive), .legacy)
+
+        // The core's files without the manifest: a torn archive.
+        try write("{}", "Phi/users/b/core/claim.json", in: archive)
+        assertRefused(archive, .damaged)
+
+        try manifest().write(to: archive)
+        XCTAssertEqual(try inspect(archive), .core(manifest()))
+        try manifest(dataSchema: 12).write(to: archive)
+        XCTAssertEqual(try inspect(archive), .core(manifest(dataSchema: 12)), "an older schema is migrated by the core")
+        try manifest(dataSchema: 14).write(to: archive)
+        assertRefused(archive, .newerVersion)
+        try manifest(bundle: "app.example.canary").write(to: archive)
+        assertRefused(archive, .otherEdition)
+        // A later format may say anything else in another way.
+        try write("{\"format\": 2}", DataCoreBackupManifest.fileName, in: archive)
+        assertRefused(archive, .newerVersion)
+        try write("{\"format\": 1}", DataCoreBackupManifest.fileName, in: archive)
+        assertRefused(archive, .damaged)
+        try write("torn", DataCoreBackupManifest.fileName, in: archive)
+        assertRefused(archive, .damaged)
+
+        // One of a store's two files.
+        try manifest().write(to: archive)
+        try write("data", "Phi/users/b/core/store/data.sqlite", in: archive)
+        assertRefused(archive, .damaged)
+        try write("control", "Phi/users/b/core/store/control.sqlite", in: archive)
+        XCTAssertEqual(try inspect(archive), .core(manifest()))
+        try files.removeItem(at: phi.appendingPathComponent("users/b/core/store/data.sqlite"))
+        assertRefused(archive, .damaged)
+    }
+
+    // MARK: The swap
+
+    private func names() throws -> [String] { try files.contentsOfDirectory(atPath: root.path).sorted() }
+
+    func testTheSwapKeepsTheOldFolderAsTheOneSafetyCopy() throws {
+        let current = root.appendingPathComponent("Phi", isDirectory: true)
+        let staging = root.appendingPathComponent(DataCoreFolderSwap.importPrefix + "1", isDirectory: true)
+        try write("old", "users/a", in: current)
+        try write("new", "users/a", in: staging.appendingPathComponent("Phi"))
+        try write("older", "Phi Data Before Import 2026-01-01 00.00.00/users/a")
+        let date = Date(timeIntervalSince1970: 1_800_000_000)
+        let name = DataCoreFolderSwap.safetyName(date, timeZone: TimeZone(identifier: "UTC")!)
+        XCTAssertEqual(name, "Phi Data Before Import 2027-01-15 08.00.00")
+        try DataCoreFolderSwap.replace(current, with: staging.appendingPathComponent("Phi"),
+                                       safety: root.appendingPathComponent(name))
+        XCTAssertEqual(text("Phi/users/a"), "new")
+        XCTAssertEqual(text("\(name)/users/a"), "old")
+        XCTAssertEqual(try names(), [staging.lastPathComponent, "Phi", name].sorted())
+        XCTAssertEqual(DataCoreFolderSwap.leftovers(in: root).map(\.lastPathComponent), [staging.lastPathComponent],
+                       "neither the data nor the safety copy is a leftover")
+    }
+
+    func testAFailedSwapLeavesEverythingWhereItWas() throws {
+        let current = root.appendingPathComponent("Phi", isDirectory: true)
+        let prepared = root.appendingPathComponent("prepared/Phi", isDirectory: true)
+        try write("old", "users/a", in: current)
+        try write("new", "users/a", in: prepared)
+        let earlier = "Phi Data Before Import 2026-01-01 00.00.00"
+        try write("older", "\(earlier)/users/a")
+
+        // The safety copy's name is taken: nothing is overwritten.
+        XCTAssertThrowsError(try DataCoreFolderSwap.replace(current, with: prepared,
+                                                            safety: root.appendingPathComponent(earlier)))
+        XCTAssertEqual(text("\(earlier)/users/a"), "older")
+        XCTAssertEqual(text("Phi/users/a"), "old")
+        XCTAssertEqual(text("prepared/Phi/users/a"), "new")
+
+        // The exchange itself fails after the first step: the running folder
+        // cannot take another name (it is locked).
+        try files.setAttributes([.immutable: true], ofItemAtPath: current.path)
+        defer { try? files.setAttributes([.immutable: false], ofItemAtPath: current.path) }
+        XCTAssertThrowsError(try DataCoreFolderSwap.replace(
+            current, with: prepared, safety: root.appendingPathComponent("Phi Data Before Import now")))
+        XCTAssertEqual(text("Phi/users/a"), "old")
+        XCTAssertEqual(text("prepared/Phi/users/a"), "new")
+        XCTAssertEqual(text("\(earlier)/users/a"), "older", "the earlier safety copy stays")
+        XCTAssertEqual(try names(), ["Phi", earlier, "prepared"].sorted())
+    }
+
+    /// A real store of the core, through the whole way: copied after its
+    /// close, changed afterwards, and put back. The core opens the older pair
+    /// of files at another place's name and has the data of the copy.
+    func testACoreStoreGoesBackToTheStateOfTheBackup() async throws {
+        let phi = root.appendingPathComponent("Phi", isDirectory: true)
+        let store = "users/a/core/store"
+        func open() async throws -> AccountSession {
+            try await TemporaryStore(in: phi.appendingPathComponent(store, isDirectory: true)).session
+        }
+        func titles(_ session: AccountSession) async throws -> Set<String> {
+            Set(try await session.refresh(.spaces).spaces.spaces.map(\.name))
+        }
+        let first = try await TemporaryStore(in: phi.appendingPathComponent(store, isDirectory: true))
+        try await first.writeFirstRows()
+        var session = first.session
+        _ = try await session.execute(operation: UUID(), createSpace("Before"))
+        var report = try await session.close()
+        XCTAssertEqual(report, .clean)
+
+        let staging = root.appendingPathComponent("staging", isDirectory: true)
+        try files.createDirectory(at: staging, withIntermediateDirectories: true)
+        try manifest().write(to: staging)
+        try DataCoreFolderCopy.copy(from: phi, to: staging.appendingPathComponent("Phi"))
+        XCTAssertEqual(try inspect(staging), .core(manifest()))
+
+        session = try await open()
+        _ = try await session.execute(operation: UUID(), createSpace("After"))
+        var seen = try await titles(session)
+        XCTAssertTrue(seen.isSuperset(of: ["Before", "After"]), "\(seen)")
+        report = try await session.close()
+        XCTAssertEqual(report, .clean)
+
+        try DataCoreFolderSwap.replace(phi, with: staging.appendingPathComponent("Phi"),
+                                       safety: root.appendingPathComponent("Phi Data Before Import now"))
+        session = try await open()
+        seen = try await titles(session)
+        XCTAssertTrue(seen.contains("Before"), "\(seen)")
+        XCTAssertFalse(seen.contains("After"), "\(seen)")
+        _ = try await session.close()
+    }
+
+    // MARK: The native Profiles
+
+    private func expected(_ id: String, _ name: String = "", born: Int64? = nil) -> DataCoreBackupManifest.Profile {
+        .init(id: id, name: name, agentOnly: false, birthNanoseconds: born)
+    }
+
+    func testAProfileIsTheSameByItsDirectoryAndOtherwiseByItsName() {
+        let plan = DataCoreRestoreProfiles(
+            expected: [expected("Default", "Person 1", born: 1), expected("Profile 1", "Work", born: 2),
+                       expected("Profile 2", "Home", born: 3)],
+            native: [.init(id: "Default", name: "Renamed", birthNanoseconds: 1),
+                     .init(id: "Profile 1", name: "Work", birthNanoseconds: 9),
+                     .init(id: "Profile 2", name: "Home", birthNanoseconds: 3)],
+            usedIDs: [])
+        XCTAssertEqual(plan.taken.map(\.expected.id), ["Profile 1"], "another directory, though the name is equal")
+        XCTAssertEqual(plan.taken.first?.native.name, "Work")
+        XCTAssertEqual(plan.missing, [])
+        XCTAssertEqual(plan.unavailable, [])
+
+        // An archive of an earlier version knows no directories.
+        let legacy = DataCoreRestoreProfiles(
+            expected: [expected("Default", ""), expected("Profile 1", " work "), expected("Profile 2", "Home")],
+            native: [.init(id: "Default", name: "A", birthNanoseconds: 1),
+                     .init(id: "Profile 1", name: "Work", birthNanoseconds: 2),
+                     .init(id: "Profile 2", name: "Other", birthNanoseconds: 3)],
+            usedIDs: [])
+        XCTAssertEqual(legacy.taken.map(\.expected.id), ["Profile 2"])
+    }
+
+    func testOnlyAnIDWhoseNumberLiesAheadCanBeMade() {
+        let native = [DataCoreRestoreProfiles.Native(id: "Default", name: "", birthNanoseconds: 1),
+                      .init(id: "Profile 2", name: "", birthNanoseconds: 1)]
+        func plan(_ ids: [String], used: Set<String> = []) -> DataCoreRestoreProfiles {
+            DataCoreRestoreProfiles(expected: ids.map { expected($0) }, native: native, usedIDs: used)
+        }
+        let open = plan(["Profile 10", "Profile 3", "Profile 1", "Guest"])
+        XCTAssertEqual(open.missing.map(\.id), ["Profile 3", "Profile 10"], "by number, not by text")
+        XCTAssertEqual(open.unavailable.map(\.id), ["Guest", "Profile 1"])
+        // A Profile that is gone used its number too.
+        let used = plan(["Profile 3", "Profile 5"], used: ["Profile 4"])
+        XCTAssertEqual(used.missing.map(\.id), ["Profile 5"])
+        XCTAssertEqual(used.unavailable.map(\.id), ["Profile 3"])
+        // At most twenty Profiles are made and deleted on the way.
+        XCTAssertEqual(plan(["Profile 23"]).missing.map(\.id), ["Profile 23"])
+        XCTAssertEqual(plan(["Profile 24"]).unavailable.map(\.id), ["Profile 24"])
+        XCTAssertEqual(plan(["Profile 13", "Profile 24"]).missing.map(\.id), ["Profile 13", "Profile 24"])
+        XCTAssertEqual(plan(["Profile 13", "Profile 25"]).unavailable.map(\.id), ["Profile 25"])
+    }
+
+    func testWhatChromiumMadeIsJudgedByItsNumber() {
+        XCTAssertEqual(DataCoreRestoreProfiles.made("Profile 4", wanted: "Profile 4"), .wanted)
+        XCTAssertEqual(DataCoreRestoreProfiles.made("Profile 9", wanted: "Profile 10"), .tooEarly)
+        XCTAssertEqual(DataCoreRestoreProfiles.made("Profile 11", wanted: "Profile 10"), .passed)
+        XCTAssertEqual(DataCoreRestoreProfiles.made("Other", wanted: "Profile 10"), .passed)
+    }
+}

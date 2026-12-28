@@ -65,6 +65,8 @@ final class DataCoreCleanupRecord: @unchecked Sendable {
         var epoch: Int64
     }
 
+    static let fileName = "sync-cleanup.json"
+
     private let lock = NSLock()
     let fileURL: URL
 

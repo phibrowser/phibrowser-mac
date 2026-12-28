@@ -167,7 +167,10 @@ import PhiDataCore
         if let core = try? CoreClient.info() {
             AppLogInfo("[PhiDataCore] linked: ABI \(core.abiMajor).\(core.abiMinor), host schema \(core.hostSchema), data schema \(core.dataSchema)")
         }
-        MainActor.assumeIsolated { tabArchiveCoordinator.start() }
+        MainActor.assumeIsolated {
+            tabArchiveCoordinator.start()
+            PhiUserDataFolder.removeLeftovers()
+        }
         #if PHI_OSS_BUILD
         ChromiumLauncher.sharedInstance().bridge?.setMetricsReportingEnabled(false) { effectiveEnabled in
             if effectiveEnabled {

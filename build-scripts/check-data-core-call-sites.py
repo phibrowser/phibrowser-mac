@@ -55,7 +55,7 @@ targetBookmarkRoot transferPinnedTab transferPinnedTabBody updateActivePinnedTab
 updateActivePinnedTabThrowing updateBookmarkBody updateBookmarkThrowing updatePinnedSplitBody
 updatePinnedSplitLayoutBody updatePinnedTabFavicon updatePinnedTabIcon updateSpaceBody updateSpaceThrowing
 updateTabFaviconsThrowing updateTabSplitPartner updateTabSplitPartnerBody urlRulesPublisher
-userInputBookmarkURL pinnedTabScopeIfReadable
+upsertProfileDisplayNames userInputBookmarkURL pinnedTabScopeIfReadable
 """.split()
 # Removed names that another declaration of the app also uses: (name, the legacy call shape).
 REMOVED_SHARED = [
@@ -99,7 +99,6 @@ REMOVED_SHARED = [
 # is listed in ALLOW with its reason.
 KEPT = [
     ("bookmarkRoot", r"\bbookmarkRoot\(\s*profileId:"),
-    ("upsertProfileDisplayNames", r"\bupsertProfileDisplayNames\("),
     ("profile(with:in:)", r"\bprofile\(\s*with:[^)]*\bin:"),
     ("pinnedTabScope(in:)", r"\bpinnedTabScope\(\s*in:"),
     ("getMainContext", r"\bgetMainContext\("),
@@ -137,9 +136,10 @@ ALLOW = [
     ("Sources/LocalStorage/GuestDataMigration.swift", {"KEPT", "DIRECT"},
      "the legacy guest data migration (kept by the ruling as the M6 reference); sign-in no longer "
      "runs it (\"The guest's store\"), so no path reaches it"),
-    ("Sources/Application/AppController+UserDataBackup.swift", {"KEPT", "DIRECT"},
-     "the backup export (reads the legacy files as data) and the backup import, which guard I1 "
-     "refuses on this branch (\"The data folder guards (G)\")"),
+    ("Sources/Application/AppController+UserDataBackup.swift", {"DIRECT"},
+     "the import of an archive from before the core reads and maps the Profile IDs of its legacy "
+     "stores while they are unpacked, before anything opens them (\"Backup and restore of the data "
+     "folder\")"),
     ("Sources/LocalStorage/OmniboxNativeSearchSnapshot.swift", {"KEPT", "DIRECT"},
      "the omnibox's legacy row reader, reached only when the store has no core sources; "
      "Account.localStorage gives every store the core's bookmark and Pin sources"),

@@ -182,11 +182,13 @@ enum DataCoreAdmission {
         return object["imported_migration"] is String
     }
 
+    static let legacyShellName = "legacy-shell"
+
     /// The directory of the legacy-format shell store that `Account.localStorage`
     /// opens on this branch (M6-6): never the account's own `localDB` or its
     /// older `LocalStore.sqlite`, which only the import reads, by byte copy.
     static func legacyShellDirectory(in accountDirectory: URL) -> URL {
         accountDirectory.appendingPathComponent(directoryName, isDirectory: true)
-            .appendingPathComponent("legacy-shell", isDirectory: true)
+            .appendingPathComponent(legacyShellName, isDirectory: true)
     }
 }

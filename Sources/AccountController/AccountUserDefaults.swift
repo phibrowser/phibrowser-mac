@@ -216,6 +216,10 @@ final class AccountUserDefaults {
     
     /// The caller must hold `queue` and handle false: all six write APIs use it to trigger rollback.
     private func persistLocked() -> Bool {
+        // A restore put another folder in this one's place: the process quits
+        // and its values are the old folder's (docs/phi-data-core.md, "Backup
+        // and restore of the data folder").
+        guard !AccountDataCore.folderWasReplaced else { return false }
         do {
             let data = try PropertyListSerialization.data(fromPropertyList: storage, format: .xml, options: 0)
             try data.write(to: storeURL, options: .atomic)
@@ -268,6 +272,7 @@ final class AccountUserDefaults {
     }
 
     private func persistLocked(_ updatedStorage: [String: Any]) throws {
+        guard !AccountDataCore.folderWasReplaced else { throw CocoaError(.fileWriteNoPermission) }
         let data = try PropertyListSerialization.data(
             fromPropertyList: updatedStorage,
             format: .xml,

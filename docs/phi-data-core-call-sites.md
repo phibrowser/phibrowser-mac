@@ -70,7 +70,7 @@ schema. Core revision: the one in `PackageCollection/PhiDataCore.pin.json`.
 | The default-Space role in the account preference file and its device-wide mirror | `SetDefaultSpace`; the Spaces family names the holder | Ready |
 | `ensureDefaultSpace`, the lazy Profile and root writers | `InitializeAccount`, once, for an empty account. It also takes the app's current value of the ten synced settings | Ready |
 | `deleteSpace*`, `deleteSpaceCascade*`, `deleteTaggedRows` | `AccountSession.deleteSpace`. The core asks the app to observe the Space and to take every window off it (two effects, `onEffect`) and deletes the rows after the app answered that the windows left | Done on this branch since step 2b: the user's deletion goes through the core (`SpaceManager` → `DataCoreSpaceWriter.delete`, `DataCoreSpaces.swift`), and the app answers the two Space effects (`DataCoreSpaceEffects`) |
-| `profile(with:)`, `upsertProfileDisplayNames` | The Profiles family; rows come from `InitializeAccount`; a new Profile through `AddProfile` (ABI 1.17); the user's rename through `RenameLocalProfile` (ABI 1.25); a store follows the device's native Profiles at every mount and in both works (ABI 1.34); a round renames a native Profile after the account (ABI 1.21) | Done in slice M1 (2026-11-19): every creator of the app goes through `AddProfile` and both rename sites through `RenameLocalProfile` ([Profiles inventory, slice M1](#profiles-inventory-slice-m1-2026-11-19)). Since R6 (P2 part 2) `upsertProfileDisplayNames` is reached only by the backup export, for the backup's own names (open point 17) |
+| `profile(with:)`, `upsertProfileDisplayNames` | The Profiles family; rows come from `InitializeAccount`; a new Profile through `AddProfile` (ABI 1.17); the user's rename through `RenameLocalProfile` (ABI 1.25); a store follows the device's native Profiles at every mount and in both works (ABI 1.34); a round renames a native Profile after the account (ABI 1.21) | Done in slice M1 (2026-11-19): every creator of the app goes through `AddProfile` and both rename sites through `RenameLocalProfile` ([Profiles inventory, slice M1](#profiles-inventory-slice-m1-2026-11-19)). `upsertProfileDisplayNames` is removed |
 | `deleteProfileRowCascadeThrowing` | A round deletes a native Profile that another device deleted (ABI 1.22) | The user's local deletion of a Profile goes through the core since R5 (core ABI 1.45, decided by the owner on 2026-11-19; see the R5 section below) |
 | `fetchBookmark*`, `bookmarksPublisher`, `getTab(by:)` | The Bookmarks family: every visible tree, parents first | Ready. Images are not listed |
 | `createBookmark*`, `createDirectory*` | `CreateBookmark`, `CreateFolder` | Ready |
@@ -116,8 +116,8 @@ Each needs a decision or core work before the legacy store type can go.
 | Cold start | `SpaceManager.bind(to:)` fetches the Spaces synchronously on the main thread before Chromium starts, because the restored windows paint before a queued task would run (`SpaceManager.swift:8308` and the comment below it) | Decided by the owner on 2026-11-17: a bounded wait of about half a second, with today's behaviour on a timeout. Built: `bind` calls `AccountDataCore.openWithinDeadline()` (500 ms; Profiles, Spaces, URL rules and, since 2026-11-18, the synced settings read inside the wait), so the read model is loaded when `bind` returns in the common case ([the bounded wait](phi-data-core.md#the-cold-start-the-bounded-wait)). The legacy seed ended when the Spaces readers moved (2026-11-18). Open: a measurement on a real launch |
 | IDs of new objects | The app mints the ID of a new Space (`SpaceManager.createSpace` returns it and shows the Space at once) and a Pin row takes the GUID of its live tab (`LocalStore.createPinnedTab(guid:)`) | The core mints IDs. `AccountSession.plannedIDs` answers them before the command is sent, so a new Space can be shown under its real ID and removed on a rejection. Open: a Pin's live tab takes the planned ID, or the adapter keeps a map |
 | Guest mode | A store of a default account; on login the guest data is planned, imported and the source closed (`GuestDataMigration.swift`) | Decided by the owner on 2026-11-17: the guest uses its own core store, which never syncs and is left behind at sign-in; moving its data into the account is not M5 work. On this branch the guest mounts that store (`DataCoreMountOwner`, see [the guest's store](phi-data-core.md#the-guests-store)) and sign-in no longer calls the legacy import, which stays as the M6 reference. Like an account's, the guest's legacy store goes when its families switch to the core |
-| Backup export and import | The export zips the data directory; the import opens the imported store itself and rewrites Profile IDs (`AppController+UserDataBackup.swift`) | The core's files are in the same directory. A restored core store must get a new store identity, and nothing rewrites Profile IDs in it. The device's record of native Profiles (`Phi Native Profiles.json`) is outside `Phi/` and is not exported; the Profiles that the import makes get incarnations at their first observation. Since slice M1 the import makes its missing Profiles through `AddProfile` in the store that is mounted, which the import then replaces; the store that it puts in place follows the device at its next mount (it takes those Profiles in, and its Profiles that this device lacks are unavailable, their Spaces hidden) |
-| Time Machine | The snapshot copies the data directory; a helper restores it | The same question as the backup import |
+| Backup export and import | The export copies the data directory while no store is mounted and zips the copy; the import replaces the directory and restarts the app; for an archive from before the core it opens the unpacked legacy stores and rewrites Profile IDs (`AppController+UserDataBackup.swift`) | The core's files go along as opaque files, the data file with its control file ([Backup and restore of the data folder](phi-data-core.md#backup-and-restore-of-the-data-folder)) |
+| Time Machine | The snapshot copies the data directory; a helper restores it | Switched off; a restore is refused (guard T1) |
 | Clear data and account deletion | Remove the directory and the key items | The core's control files and the session must be closed first |
 | Legacy data of an existing account | The legacy store, the sync cursors under `users/<id>/sync/`, the mappings in the account preference file | The import of the core (its milestone M6). Since M6 it runs at the account's first bind (`phi-data-core.md`, "The import of legacy data") |
 | Tests | The app-hosted tests that named the store | Converted to the core-backed fixture or deleted on 2026-11-22 (see the test section of `phi-data-core.md`) |
@@ -484,7 +484,7 @@ primitives (`createProfile`, `renameProfile`) are what the core's Profile execut
 | `AccountDataCore` mount (`AccountDataCore.swift`, the detached mount task) | `AccountSession.open`, then `onEffect` | `AccountSession.open(_:onEffect:)` with a `DataCoreEffectRelay`, attached to the executors right after they are built |
 | `ProfileManager.refresh()`, `refreshIfChanged()` | `refresh()` wrote the legacy names (`persistDisplayNamesToLocalStore`) | Ask the bound store's `followNativeProfiles()` (`AccountDataCore.followNativeProfiles(reason:)`) when the list is first complete or its set of IDs changes; the open-source build keeps the upsert |
 | `LocalStore.retagSpaceRowsThrowing` | No caller since P2 part 1 | Removed |
-| The backup export (`AppController+UserDataBackup.swift:581-589`) | Upserts the names before zipping | Unchanged: the backup's own names (open point 17); see the integration page, "R6: the legacy Profile rows" |
+| The backup export | Upserted the names before zipping | Removed: the archive's manifest carries the names of the native Profiles |
 
 ### The open-source slice (2026-11-20)
 
@@ -497,7 +497,7 @@ The open-source build uses the core like the other builds ([the integration page
 | `SpaceManager` (49 guards, 29 `#else`), `ProfileManager` (9, 3), `SpacesSettingsView` (3, 3), `LocalStore` (1), `Account` (1), `AppController` (2), `AccountDeletionLocalDataRemoval` (1) | The core, or the legacy path in the open-source build | The core; the legacy branches deleted |
 | Settings' Pin scope picker | Open-source: the app's temporary follower (`PhiChromiumCoordinator.followPinnedTabScopeNow` and its three helpers) and the reads of `PinnedTabScopeMirror` | The core's `ChangePinScope` and `CancelPinScope` only; the follower helpers, `readsScopeMirror` and the mirror's receiver deleted |
 | The store's open | Open-source: `healDuplicatePinnedTabRows` | No Pin repair; the wrapper deleted (its body stays for the tests) |
-| `ProfileManager.refresh()` | Open-source: `persistDisplayNamesToLocalStore` | Every build asks the store to follow; the upsert deleted (the backup export keeps its own) |
+| `ProfileManager.refresh()` | Open-source: `persistDisplayNamesToLocalStore` | Every build asks the store to follow; the upsert deleted |
 | `AccountDataCore.admit` | Any owner | A build without sign-in admits only the guest (`DataCoreAdmission.admits`) |
 | The omnibox | Open-source: no copies, legacy rows | Both copies in every build; the legacy row paths stay for the harnesses |
 
@@ -545,7 +545,7 @@ The open-source build uses the core like the other builds ([the integration page
 | `PhiChromiumCoordinator.getPhiProfileSyncInfo` | nil for every Profile | `AccountDataCore.chromiumKeys` (A6) |
 | `AccountDataCore` mount | — | `onChromiumKeysChanged` and the `ready` status refresh the passphrases; `onSyncReport` feeds `syncReport`; the close drops both |
 | `DataCoreSyncPaneView` | Status only | The report's lines and the setup for `setupRequired` (A7a) |
-| `performPhiUserDataBackupExport`, `importUserDataFromBackup`, the Time Machine restore, `retryPendingGuestDirectoryCleanupIfNeeded`, `beginClearUserDataFlow` | As before | The guards E3, I1, T1, the guest recovery guard, C1 (`DataCoreDataGuards`) |
+| `performPhiUserDataBackupExport`, `importUserDataFromBackup`, the Time Machine restore, `retryPendingGuestDirectoryCleanupIfNeeded`, `beginClearUserDataFlow` | As before | The backup and the import: [Backup and restore of the data folder](phi-data-core.md#backup-and-restore-of-the-data-folder). The rest: the guards T1 and C1 and the guest recovery guard (`DataCoreDataGuards`) |
 | `AccountDataCore.shared(for:)`, `DataCoreChromiumProfiles.record` | Application Support | A temporary directory in a process that hosts XCTest (T) |
 
 ### The cleanup step, C1 and C4 (2026-11-22)
@@ -593,7 +593,7 @@ The open-source build uses the core like the other builds ([the integration page
 | `ProfileManager.deleteProfile(_, sync: .userAction)` | The user's deletion | No caller |
 | `ProfileManager.deleteProfile(_, sync: .remoteTombstone)` via `DataCoreChromiumProfiles.delete` | The core's `DeleteProfile` of a round | Also the user's deletion's `DeleteProfile`, bound to the incarnation |
 | `ProfileManager.deleteProfile(_, sync: .pairingReset)` (`PhiChromiumCoordinator.pairingResetLocalAccess`) | Legacy replace | Not reached (legacy builder, no caller since A2) |
-| `ProfileManager.deleteProfile(…, removeMemories: false, archiveConversations: false)` (`AppController+UserDataBackup.rollbackCreatedChromiumProfiles`) | Rollback of an import | Not reached: "Import Phi User Data" is refused by guard I1 |
+| `ProfileManager.deleteProfile(…, removeMemories: false, archiveConversations: false)` (`AppController+UserDataBackup.rollbackCreatedProfiles`) | Rollback of an import | Deletes only Profiles that the import itself just made, while every store is closed |
 | Chromium bridge `deleteProfile:` | Called by `ProfileManager` only | Unchanged; no Chromium UI path into Swift was found (Chromium's own WebUI not checked, no Chromium change) |
 | `DataCoreProfiles.observeProfile` | `present` with `importing` | Also `agent` (`DataCoreProfileBridge.agent`, app: `DataCoreAppReplaceHost.agentTaskRuns`) |
 | `AccountDataCore.install` | — | `profileDeletions.resume` at each mount (accounts, the guest, the open-source build) |
@@ -622,9 +622,9 @@ The legacy key layer and sync engine are deleted ([the integration page](phi-dat
 | `SpaceManager.applyRemoteRebind`, `applyRemoteThemeState`, `applyRemoteHidden`, `applyAccountDefaultSpace*` | The engine's Space landing |
 | The account-wide change publishers of `LocalStore` | The engine's local-change triggers (readers, not writers) |
 
-Remaining direct writers then: the backup import (`AppController+UserDataBackup`:
-`upsertProfileDisplayNames` and direct `ModelContext` writes), refused by guard I1, and the legacy
-guest migration (`GuestDataMigration`), which sign-in no longer runs. The legacy store functions
+Remaining direct writers then: the import of a backup from before the core
+(`AppController+UserDataBackup`: direct `ModelContext` writes to the unpacked legacy stores, before
+anything opens them) and the legacy guest migration (`GuestDataMigration`), which sign-in no longer runs. The legacy store functions
 that were compiled and no longer called are removed since ([the integration page](phi-data-core.md),
 "The legacy store's writers"); the checked list is "The call-site audit and the gate (2026-11-22)".
 
@@ -774,7 +774,7 @@ line at `f7025995`"; they go through the same paths.
 | R | `States/Space/SpaceManager.swift` | `coreSpaceFallback` | read model `profiles` |
 | R | `UserInterface/Common/SyncedDeletionConfirmation.swift` | `appliesToProfile` | read model `profiles` |
 | W | `Application/AppController+Menu.swift` | `newProfile` | Profile works (`addProfile`, `renameLocalProfile`, deletion) |
-| W | `Application/AppController+UserDataBackup.swift` | `createNextProfile` | Profile works (`addProfile`, `renameLocalProfile`, deletion) |
+| W | `Application/AppController+UserDataBackup.swift` | `createProfile` | Chromium's own creation, while every store is closed; no core work |
 | W | `DataCore/AccountDataCore.swift` | `followNativeProfiles` (2) | Profile works (`addProfile`, `renameLocalProfile`, deletion) |
 | W | `DataCore/AccountDataCore.swift` | `resumeOpenAdditions` | Profile writer (`DataCoreProfileWriter`) |
 | W | `DataCore/DataCoreProfileWriter.swift` | `logDescription` | Profile writer (`DataCoreProfileWriter`) |
@@ -891,26 +891,26 @@ why it is allowed. This is the gate's allowlist; the gate fails on any other.
 
 | File | What it names | Why it is allowed |
 | --- | --- | --- |
-| `LocalStorage/LocalStore.swift`, `LocalStore+*.swift` | The legacy store's container, migrations and writer queue, the guest migration's bookmark root and Profile row, the backup import's `upsertProfileDisplayNames`, the omnibox's legacy fallback reads | The legacy store itself, kept as the M6 import source ([the integration page](phi-data-core.md), "The legacy store's writers") |
+| `LocalStorage/LocalStore.swift`, `LocalStore+*.swift` | The legacy store's container, migrations and writer queue, the guest migration's bookmark root and Profile row, the omnibox's legacy fallback reads | The legacy store itself, kept as the M6 import source ([the integration page](phi-data-core.md), "The legacy store's writers") |
 | `LocalStorage/TabDataModel/*`, `Compatibility/*`, `LegacyModel/*` | The legacy models, schema versions and their migration plan | Data of the M6 import source |
 | `LocalStorage/GuestDataMigration.swift` | Legacy rows of the guest and of an account (29 sites) | The legacy guest data migration, kept by the ruling; sign-in no longer runs it, so no path reaches it ("The guest's store") |
-| `Application/AppController+UserDataBackup.swift` | The backup export's reads of the legacy files and the backup import's writes (10 sites) | The import is refused by guard I1; the export reads the legacy files as data ("The data folder guards (G)") |
+| `Application/AppController+UserDataBackup.swift` | The reads and writes of the legacy stores in an unpacked archive from before the core | Their Profile IDs are mapped before anything opens them ([Backup and restore of the data folder](phi-data-core.md#backup-and-restore-of-the-data-folder)) |
 | `LocalStorage/OmniboxNativeSearchSnapshot.swift` | `OmniboxNativeSnapshotReader`'s legacy row reader | Reached only for a store without the core's bookmark and Pin sources; `Account.localStorage` gives every store both |
 | `States/BrowserState+Omnibox.swift` | `localStore.container != nil` | Whether the store is open, which gates the omnibox's admitted jobs on the store's writer queue; it reads no row |
 | `States/TabArchive/TabArchiveCoordinator.swift` | `store.getMainContext() != nil` | Whether the account's legacy-format shell is open, which holds the device-local tab archives that the core does not carry (since the merge of `d19373f7`); it reads no row of a moved family |
 | `DataCore/LegacyExport/DataCoreLegacyExport.swift` | The kept models' container and context on the sealed copy | The import's exporter (M6-6): it opens the sealed copy of a legacy store, never the original, and only reads its rows into the export |
 | `DataCore/LegacyExport/DataCoreArchiveCarryOver.swift` | The kept models' container and context on a copy of the legacy store | The carry-over of an imported store's tab archives ([the integration page](phi-data-core.md), "The tab archives after an import"): it reads the three device-local archive entities of a copy (the import's sealed copy or a byte copy of the retained store), never the original, and writes them into the shell through the shell's writer |
 
-`python3 build-scripts/check-data-core-call-sites.py --list` prints every allowlisted hit (98 on this
+`python3 build-scripts/check-data-core-call-sites.py --list` prints every allowlisted hit (95 on this
 tree) with its reason.
 
 ### The call-site gate
 
 `build-scripts/check-data-core-call-sites.py` reads `Sources/**/*.swift` (comments and string literals
 left out) and fails, naming file, line and rule, when built code outside the allowlist above names:
-a name of the legacy store functions removed on this branch (129 names as calls; 34 names that another
+a name of the legacy store functions removed on this branch (130 names as calls; 34 names that another
 declaration of the app shares, or that the getters and split writers share, by the legacy call shape; only the store's private generic helpers such as `insert`, `children` and `clamp` are not matched), one of the legacy store's kept readers and
-writers (the guest migration's bookmark root and Profile row, the backup import's Profile writer,
+writers (the guest migration's bookmark root and Profile row,
 the Pin scope row, `getMainContext`, `mainContext`, the writer queue, called with parentheses or a
 trailing closure since the merge of `d19373f7`, the omnibox's legacy reads),
 or a direct access to the legacy models (`FetchDescriptor` of a legacy model, a legacy row made,

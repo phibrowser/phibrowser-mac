@@ -601,6 +601,7 @@
 		CC8B74C02EA8BF490075F58C /* CrashSample.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC8B74BF2EA8BF490075F58C /* CrashSample.swift */; };
 		CC8B76B12EA8D7B70075F58C /* AppController+Debug.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC8B76B02EA8D7B70075F58C /* AppController+Debug.swift */; };
 		CC8B76B32EA8D7B70075F58C /* AppController+UserDataBackup.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC8B76B22EA8D7B70075F58C /* AppController+UserDataBackup.swift */; };
+		DC0B00000000000000000006 /* PhiUserDataFolder.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC0B00000000000000000005 /* PhiUserDataFolder.swift */; };
 		CC98F89C2E8BC71800DAD237 /* Settings.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC98F89B2E8BC71800DAD237 /* Settings.swift */; };
 		CC98F89F2E8BC79B00DAD237 /* AccountSettingViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC98F89D2E8BC79B00DAD237 /* AccountSettingViewController.swift */; };
 		CC98F8A22E8BCE0900DAD237 /* AppController+Settings.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC98F8A12E8BCE0900DAD237 /* AppController+Settings.swift */; };
@@ -775,6 +776,8 @@
 		DC0A00000000000000000057 /* DataCoreChromiumKeys.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC0A00000000000000000056 /* DataCoreChromiumKeys.swift */; };
 		DC0A00000000000000000059 /* DataCoreSyncReport.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC0A00000000000000000058 /* DataCoreSyncReport.swift */; };
 		DC0A0000000000000000005B /* DataCoreDataGuards.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC0A0000000000000000005A /* DataCoreDataGuards.swift */; };
+		DC0B00000000000000000004 /* DataCoreRestore.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC0B00000000000000000003 /* DataCoreRestore.swift */; };
+		DC0B00000000000000000002 /* DataCoreBackup.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC0B00000000000000000001 /* DataCoreBackup.swift */; };
 		DC0A0000000000000000005D /* DataCoreTestIsolation.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC0A0000000000000000005C /* DataCoreTestIsolation.swift */; };
 		DC0A0000000000000000005F /* DataCoreSyncCleanup.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC0A0000000000000000005E /* DataCoreSyncCleanup.swift */; };
 		DC0A00000000000000000061 /* DataCoreReplace.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC0A00000000000000000060 /* DataCoreReplace.swift */; };
@@ -1528,6 +1531,7 @@
 		CC8B74BF2EA8BF490075F58C /* CrashSample.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CrashSample.swift; sourceTree = "<group>"; };
 		CC8B76B02EA8D7B70075F58C /* AppController+Debug.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AppController+Debug.swift"; sourceTree = "<group>"; };
 		CC8B76B22EA8D7B70075F58C /* AppController+UserDataBackup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AppController+UserDataBackup.swift"; sourceTree = "<group>"; };
+		DC0B00000000000000000005 /* PhiUserDataFolder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhiUserDataFolder.swift; sourceTree = "<group>"; };
 		CC98F89B2E8BC71800DAD237 /* Settings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Settings.swift; sourceTree = "<group>"; };
 		CC98F89D2E8BC79B00DAD237 /* AccountSettingViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountSettingViewController.swift; sourceTree = "<group>"; };
 		CC98F8A12E8BCE0900DAD237 /* AppController+Settings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AppController+Settings.swift"; sourceTree = "<group>"; };
@@ -1707,6 +1711,8 @@
 		DC0A00000000000000000056 /* DataCoreChromiumKeys.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DataCoreChromiumKeys.swift; sourceTree = "<group>"; };
 		DC0A00000000000000000058 /* DataCoreSyncReport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DataCoreSyncReport.swift; sourceTree = "<group>"; };
 		DC0A0000000000000000005A /* DataCoreDataGuards.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DataCoreDataGuards.swift; sourceTree = "<group>"; };
+		DC0B00000000000000000003 /* DataCoreRestore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DataCoreRestore.swift; sourceTree = "<group>"; };
+		DC0B00000000000000000001 /* DataCoreBackup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DataCoreBackup.swift; sourceTree = "<group>"; };
 		DC0A0000000000000000005C /* DataCoreTestIsolation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DataCoreTestIsolation.swift; sourceTree = "<group>"; };
 		DC0A0000000000000000005E /* DataCoreSyncCleanup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DataCoreSyncCleanup.swift; sourceTree = "<group>"; };
 		DC0A00000000000000000060 /* DataCoreReplace.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DataCoreReplace.swift; sourceTree = "<group>"; };
@@ -2828,6 +2834,7 @@
 				CC8B76B02EA8D7B70075F58C /* AppController+Debug.swift */,
 				DB6F00000000000000000001 /* DebugFrameRateMonitor.swift */,
 				CC8B76B22EA8D7B70075F58C /* AppController+UserDataBackup.swift */,
+				DC0B00000000000000000005 /* PhiUserDataFolder.swift */,
 				8EB01BEC3010BCED0043E59D /* AccountDeletionLocalDataRemoval.swift */,
 				8EB01BEA3010BCED0043E59D /* UserDataRemoval.swift */,
 				CC9AF3432EC192BC00C27C98 /* AppControlle+LaunchInfo.swift */,
@@ -3515,10 +3522,20 @@
 				DC0A00000000000000000065 /* DataCoreSyncBackend.swift */,
 				DC0A0000000000000000006D /* DataCoreAccountDeletion.swift */,
 				DC0A0000000000000000006F /* DataCoreHeldInput.swift */,
+				DC0B00000000000000000007 /* Backup */,
 				DC0A00000000000000000075 /* LegacyExport */,
 				E2201CD37819E22BC9A5F2FC /* DeviceKeyStore.swift */,
 			);
 			path = DataCore;
+			sourceTree = "<group>";
+		};
+		DC0B00000000000000000007 /* Backup */ = {
+			isa = PBXGroup;
+			children = (
+				DC0B00000000000000000001 /* DataCoreBackup.swift */,
+				DC0B00000000000000000003 /* DataCoreRestore.swift */,
+			);
+			path = Backup;
 			sourceTree = "<group>";
 		};
 		DC0A00000000000000000075 /* LegacyExport */ = {
@@ -3965,6 +3982,7 @@
 				CC8B76B12EA8D7B70075F58C /* AppController+Debug.swift in Sources */,
 				DB6F00000000000000000002 /* DebugFrameRateMonitor.swift in Sources */,
 				CC8B76B32EA8D7B70075F58C /* AppController+UserDataBackup.swift in Sources */,
+				DC0B00000000000000000006 /* PhiUserDataFolder.swift in Sources */,
 				8EB01BEB3010BCED0043E59D /* UserDataRemoval.swift in Sources */,
 				CCBF8F352E61AB3A00B9A99E /* SideAddressBar.swift in Sources */,
 				CC24EF082E89251D00CE9DD7 /* AuthManager.swift in Sources */,
@@ -4390,6 +4408,8 @@
 				DC0A00000000000000000057 /* DataCoreChromiumKeys.swift in Sources */,
 				DC0A00000000000000000059 /* DataCoreSyncReport.swift in Sources */,
 				DC0A0000000000000000005B /* DataCoreDataGuards.swift in Sources */,
+				DC0B00000000000000000004 /* DataCoreRestore.swift in Sources */,
+				DC0B00000000000000000002 /* DataCoreBackup.swift in Sources */,
 				DC0A0000000000000000005D /* DataCoreTestIsolation.swift in Sources */,
 				DC0A0000000000000000005F /* DataCoreSyncCleanup.swift in Sources */,
 				DC0A00000000000000000061 /* DataCoreReplace.swift in Sources */,

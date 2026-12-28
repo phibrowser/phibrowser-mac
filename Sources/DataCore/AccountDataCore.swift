@@ -33,6 +33,8 @@ final class AccountDataCore: @unchecked Sendable {
         case directory(String)
         /// The mount was refused or failed.
         case mount(String)
+        /// The data folder is being copied or replaced (`closeAndHoldAll`).
+        case held
     }
 
     /// A native Profile as the first rows name it, with the device-only mark
@@ -54,6 +56,15 @@ final class AccountDataCore: @unchecked Sendable {
     /// Whether this process took (or found) the device-level seal of the
     /// device's defaults; guarded by `registryLock`.
     private static var deviceSealChecked = false
+
+    /// While the data folder is copied or replaced: no mount opens
+    /// (`closeAndHoldAll`). `replaced` stays until the process ends: the
+    /// folder is another one, and what this process still has in memory of
+    /// the old one must not be written into it (`AccountUserDefaults`).
+    private enum FolderHold { case none, held, replaced }
+    private static let holdLock = NSLock()
+    private static var folderHold = FolderHold.none
+    static var folderWasReplaced: Bool { holdLock.withLock { folderHold == .replaced } }
 
     /// The object of the account's ID.
     static func shared(for account: Account) -> AccountDataCore {
@@ -98,6 +109,12 @@ final class AccountDataCore: @unchecked Sendable {
     /// data becomes the read model.
     private var liveMount: Int?
     private var closing: Task<Void, Never>?
+    /// Whether the last close of a mounted store ended with the core's clean
+    /// report, so that nothing holds the store's files.
+    private var closedClean = true
+    /// This account was open, or was asked for, while the folder is held:
+    /// `releaseHold` opens it again.
+    private var opensAfterHold = false
     /// The import of the account's legacy data (M6-6): whether one runs,
     /// and its task, kept after a close stopped it so that the next import or
     /// mount waits for its end.
@@ -229,7 +246,7 @@ final class AccountDataCore: @unchecked Sendable {
         self.accountDirectory = accountDirectory
         cleanupRecord = DataCoreCleanupRecord(fileURL: accountDirectory
             .appendingPathComponent(DataCoreAdmission.directoryName, isDirectory: true)
-            .appendingPathComponent("sync-cleanup.json"))
+            .appendingPathComponent(DataCoreCleanupRecord.fileName))
         replaceRecord = DataCoreReplaceRecord(fileURL: accountDirectory
             .appendingPathComponent(DataCoreAdmission.directoryName, isDirectory: true)
             .appendingPathComponent(DataCoreReplaceRecord.fileName))
@@ -654,6 +671,10 @@ final class AccountDataCore: @unchecked Sendable {
         }
         if importTurn.runs {
             return (Task<AccountSession, Error> { throw Unavailable.legacyData }, .refused)
+        }
+        guard Self.holdLock.withLock({ Self.folderHold == .none }) else {
+            opensAfterHold = true
+            return (Task<AccountSession, Error> { throw Unavailable.held }, .refused)
         }
         // A removal of the account's directory that the core asked for and
         // the app recorded is finished before the account is mounted again:
@@ -1108,6 +1129,7 @@ final class AccountDataCore: @unchecked Sendable {
         importTurn.stop()
         let mount = opening
         opening = nil
+        opensAfterHold = false
         handoff = nil
         liveMount = nil
         let mountEffects = effects
@@ -1131,19 +1153,22 @@ final class AccountDataCore: @unchecked Sendable {
         chromiumKeys.dropAll()
         let previousClose = closing
         let accountID = accountID
-        let task = Task<Void, Never>.detached {
+        let task = Task<Void, Never>.detached { [self] in
             await previousClose?.value
             // No further hint goes to Chromium.
             mountHints?.finish()
             guard let mount, let session = try? await mount.value else { return }
             // The stream's connection ends before the session.
             mountEffects?.closeStreams()
+            var clean = false
             do {
                 let report = try await session.close()
+                clean = report == .clean
                 AppLogInfo("[PhiDataCore] closed account \(accountID): \(report)")
             } catch {
                 AppLogError("[PhiDataCore] close of account \(accountID) failed: \(error)")
             }
+            lock.withLock { closedClean = clean }
         }
         closing = task
         return task
@@ -1165,10 +1190,12 @@ final class AccountDataCore: @unchecked Sendable {
     /// Closes the mount of every account and waits at most `timeout` for the
     /// closes. Returns whether they ended in time; a close that did not goes
     /// on in the background. Called before the app moves its data directory
-    /// aside (`AccountDeletionLocalDataRemoval.removeAll`).
-    static func closeAll(within timeout: Duration) async -> Bool {
+    /// aside (`AccountDeletionLocalDataRemoval.removeAll`). With `imports` it
+    /// waits as well for an import that a close stopped to reach its end.
+    static func closeAll(within timeout: Duration, imports: Bool = false) async -> Bool {
         let cores = registryLock.withLock { Array(registry.values) }
-        let closes = cores.map { $0.close() }
+        var closes = cores.map { $0.close() }
+        if imports { closes += cores.compactMap { core in core.lock.withLock { core.importTask } } }
         return await withTaskGroup(of: Bool.self) { group in
             group.addTask {
                 for close in closes {
@@ -1185,6 +1212,51 @@ final class AccountDataCore: @unchecked Sendable {
             return first
         }
     }
+
+    /// Whether a mount or an import of this process has work on the data
+    /// folder that a copy or a replacement must not cut (`DataCoreFolderRest`):
+    /// an import that runs, or a setup that is under way in a mounted store.
+    /// It throws when a mounted store does not say how its setup stands.
+    static func workOnFolder() async throws -> DataCoreFolderRest.Busy? {
+        for core in registryLock.withLock({ Array(registry.values) }) {
+            let (importing, mount) = core.lock.withLock { (core.importTurn.runs, core.opening) }
+            if importing { return .importing }
+            // A store that does not open has no setup that runs.
+            guard core.syncAllowed, let session = try? await mount?.value else { continue }
+            if DataCoreFolderRest.settingUp(try await session.inspectSetup()) { return .settingUp }
+        }
+        return nil
+    }
+
+    /// Closes every mount and lets none open again until `releaseHold`, for a
+    /// copy or a replacement of the data folder. Whether every mount, and
+    /// every import that a close stopped, ended within `timeout` with a clean
+    /// close, so that nothing holds a store's files; the hold stands either
+    /// way.
+    static func closeAndHoldAll(within timeout: Duration) async -> Bool {
+        holdLock.withLock { folderHold = .held }
+        let cores = registryLock.withLock { Array(registry.values) }
+        let open = cores.filter { core in core.lock.withLock { core.opening != nil } }
+        let ended = await closeAll(within: timeout, imports: true)
+        for core in open { core.lock.withLock { core.opensAfterHold = true } }
+        guard ended else { return false }
+        return cores.allSatisfy { core in core.lock.withLock { core.closedClean } }
+    }
+
+    /// Ends the hold and opens the accounts that were open before it.
+    static func releaseHold() {
+        holdLock.withLock { folderHold = .none }
+        for core in registryLock.withLock({ Array(registry.values) })
+        where core.lock.withLock({ core.opensAfterHold }) {
+            core.lock.withLock { core.opensAfterHold = false }
+            core.open()
+        }
+    }
+
+    /// The held data folder is replaced next: the hold stays for the rest of
+    /// the process, which only quits. `releaseHold` takes it back when the
+    /// replacement failed.
+    static func retireFolder() { holdLock.withLock { folderHold = .replaced } }
 
     /// The sync host and the bearer token of this account. The token is the
     /// signed-in account's only while that account is this one

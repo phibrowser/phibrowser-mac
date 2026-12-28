@@ -84,6 +84,8 @@ struct OmniBoxSuggestion: Equatable {
     var keywordSearchQuery: String?
     var keywordSearchFaviconURL: URL?
     var isOpenTab = false
+    /// The Phi command a command mode row runs.
+    private(set) var command: OmniboxCommand?
     /// Resolved by the tab matcher for both title and URL suggestions.
     private(set) var openTabIcon: IconPickerSelection?
 
@@ -117,6 +119,12 @@ struct OmniBoxSuggestion: Equatable {
         self.hasTabMatch = hasTabMatch
     }
     
+    init(command: OmniboxCommand) {
+        self.init(type: .pedal, title: command.title, url: "", iconName: command.symbolName,
+                  index: -1, stringToFill: "", swapContentsAndDescription: false)
+        self.command = command
+    }
+
     func defaultIconName() -> String {
         switch type {
         case .url:

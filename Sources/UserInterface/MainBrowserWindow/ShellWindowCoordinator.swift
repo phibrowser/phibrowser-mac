@@ -750,16 +750,25 @@ final class ShellWindowCoordinator: NSObject, NSWindowDelegate {
     }
 
     /// Takes the closing shell off screen for good, ahead of the teardown
-    /// `closeForTeardown()` still has to finish.
+    /// `closeForTeardown(afterFullscreenTransition:)` still has to finish.
     func hideForTeardown() {
         allowsClose = true
         window.delegate = nil
         hideAheadOfTeardown()
     }
 
-    /// Closes the shell for good. Only the slot calls this, after its
-    /// sessions have drained.
-    func closeForTeardown() {
+    // The slot drops the shell when its last session drains. AppKit's delegate
+    // is weak, so keep it alive until the transition settles or the window closes.
+    private var pendingFullscreenClose: ShellWindowCoordinator?
+
+    /// Closing a fullscreen page can start a native exit as its Browser goes
+    /// away. Closing the NSWindow mid-animation can leave an empty window.
+    func closeForTeardown(afterFullscreenTransition: Bool) {
+        if afterFullscreenTransition {
+            slot = nil
+            pendingFullscreenClose = self
+            return
+        }
         allowsClose = true
         window.delegate = nil
         split.windowWillClose()
@@ -769,6 +778,7 @@ final class ShellWindowCoordinator: NSObject, NSWindowDelegate {
     // MARK: - NSWindowDelegate
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
+        if pendingFullscreenClose != nil { return false }
         if allowsClose { return true }
         guard let slot else { return true }
         // A user close of the shell is a window-driven close of the whole
@@ -778,6 +788,7 @@ final class ShellWindowCoordinator: NSObject, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
+        pendingFullscreenClose = nil
         split.windowWillClose()
         slot?.shellDidClose()
     }
@@ -799,23 +810,34 @@ final class ShellWindowCoordinator: NSObject, NSWindowDelegate {
         slot?.shellFullScreenWillChange(isFullScreen: false)
     }
 
+    private func finishFullscreenTransition(failed: Bool = false) {
+        if pendingFullscreenClose != nil {
+            pendingFullscreenClose = nil
+            closeForTeardown(afterFullscreenTransition: false)
+        } else if failed {
+            slot?.shellFullScreenDidFail()
+        } else {
+            slot?.shellFullScreenDidSettle()
+        }
+    }
+
     func windowDidEnterFullScreen(_ notification: Notification) {
-        slot?.shellFullScreenDidSettle()
+        finishFullscreenTransition()
     }
 
     func windowDidExitFullScreen(_ notification: Notification) {
-        slot?.shellFullScreenDidSettle()
+        finishFullscreenTransition()
     }
 
     /// A will-enter that never lands: AppKit cancels or fails the transition
     /// without a will-exit, so the state the will-enter promised is settled
     /// here from the window's actual style mask.
     func windowDidFailToEnterFullScreen(_ window: NSWindow) {
-        slot?.shellFullScreenDidFail()
+        finishFullscreenTransition(failed: true)
     }
 
     func windowDidFailToExitFullScreen(_ window: NSWindow) {
-        slot?.shellFullScreenDidFail()
+        finishFullscreenTransition(failed: true)
     }
 
     func windowDidResize(_ notification: Notification) {

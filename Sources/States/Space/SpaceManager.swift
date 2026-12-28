@@ -10845,7 +10845,8 @@ final class SpaceWindowSlot: ObservableObject {
         discardDormantSessions()
         guard let shell else { return }
         self.shell = nil
-        shell.closeForTeardown()
+        let waitForFullscreen = shellClose != nil && shellFullScreenTransitionTarget != nil
+        shell.closeForTeardown(afterFullscreenTransition: waitForFullscreen)
     }
 
     /// Hosted counterpart of the window-centric tail of `registerWindow`:

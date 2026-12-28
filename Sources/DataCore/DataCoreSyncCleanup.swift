@@ -58,6 +58,11 @@ final class DataCoreCleanupRecord: @unchecked Sendable {
         var receipts: [String] = []
         /// `SyncCleanupMode` of the work to send again, while it is pending.
         var pending: Int?
+        /// `SyncCleanupMode` of a cleanup that the core named as open when
+        /// another one was sent (`otherPending`) and that this app has no
+        /// record of having sent. Offered with its confirmation, never sent
+        /// by itself: the store can have come with an imported backup.
+        var named: Int?
     }
 
     struct Barrier: Codable, Equatable {
@@ -408,13 +413,21 @@ struct DataCoreCleanupWork {
         (try? record.read())?.pending.flatMap(Phi_Host_V1_SyncCleanupMode.init(rawValue:))
     }
 
+    /// The cleanup that the core named as open and that nobody confirmed in
+    /// this app; nil when none.
+    var namedMode: Phi_Host_V1_SyncCleanupMode? {
+        (try? record.read())?.named.flatMap(Phi_Host_V1_SyncCleanupMode.init(rawValue:))
+    }
+
     /// Sends `mode` with `send` and keeps a `pending` answer's mode in the
     /// record only where the core began the cleanup (`unbegun`); any other
-    /// answer of that mode clears it. A removal or a reset that answers
-    /// `pending` without that evidence keeps nothing, so nothing is ever sent
-    /// again without a new confirmation: it is `.deviceKeyUnavailable` when
-    /// the app answered a device-key effect unavailable meanwhile (which only
-    /// chooses the message), otherwise `.unavailable`.
+    /// answer of that mode clears it. The mode of an `otherPending` answer is
+    /// kept as named, unless it is the one that the record keeps to be sent.
+    /// A removal or a reset that answers `pending` without that evidence keeps
+    /// nothing, so nothing is ever sent again without a new confirmation: it
+    /// is `.deviceKeyUnavailable` when the app answered a device-key effect
+    /// unavailable meanwhile (which only chooses the message), otherwise
+    /// `.unavailable`.
     func run(_ mode: Phi_Host_V1_SyncCleanupMode,
              send: (Phi_Host_V1_SyncCleanupMode) async throws -> Phi_Host_V1_SyncCleanup) async
         -> Result<Phi_Host_V1_SyncCleanup, DataCoreCleanupFailure> {
@@ -432,13 +445,15 @@ struct DataCoreCleanupWork {
             let keychain = after.deviceKeyUnavailable > before.deviceKeyUnavailable
             return .failure(keychain ? .deviceKeyUnavailable : .unavailable)
         }
-        let pending: Int? = switch answer.outcome {
-        case .pending: answer.mode.rawValue
-        case .otherPending: answer.mode.rawValue
-        case .busy: (try? record.read())?.pending
-        default: nil
+        try? record.update {
+            switch answer.outcome {
+            case .busy: break
+            case .pending: ($0.pending, $0.named) = (answer.mode.rawValue, nil)
+            case .otherPending where $0.pending == answer.mode.rawValue: $0.named = nil
+            case .otherPending: ($0.pending, $0.named) = (nil, answer.mode.rawValue)
+            default: ($0.pending, $0.named) = (nil, nil)
+            }
         }
-        try? record.update { $0.pending = pending }
         return .success(answer)
     }
 

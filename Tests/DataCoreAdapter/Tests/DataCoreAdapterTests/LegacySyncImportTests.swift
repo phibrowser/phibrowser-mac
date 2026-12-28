@@ -1268,6 +1268,50 @@ final class LegacySyncImportTests: XCTestCase {
         await second.close()
     }
 
+    /// A store with a reset under way and no record of it, as a crafted
+    /// backup can bring one: no mount sends the reset by itself, neither the
+    /// core nor the app, also not after the core named it to another cleanup
+    /// of the user. It is offered, and only its own confirmation sends it.
+    @MainActor
+    func testAResetThatOnlyTheStoreHoldsWaitsForItsConfirmation() async throws {
+        let service = try await serviceAccount()
+        let (account, _) = try importedAccount(.paired, service: service)
+        let first = try await Mounted(account, key: service.key)
+        _ = try await first.mountWork()
+        await first.waitFor(.ready)
+        FakeKeyService.dropNext("/keys/v1/reset-operations")
+        let begun = await first.cleanup(.resetAccountSyncData)
+        XCTAssertEqual(try begun.get().outcome, .pending)
+        await first.close()
+        let record = account.directory.appendingPathComponent("core/sync-cleanup.json")
+        try FileManager.default.removeItem(at: record)
+        func resets() -> Int { FakeKeyService.requests.filter { $0.contains("reset-operations") }.count }
+        let sent = resets()
+
+        let second = try await Mounted(account, key: service.key)
+        let unasked = try await second.mountWork()
+        XCTAssertNil(unasked)
+        try await Task.sleep(for: .seconds(1))
+        XCTAssertNil(second.work.namedMode)
+        let other = await second.cleanup(.removeThisDevice)
+        XCTAssertEqual(try other.get().outcome, .otherPending)
+        XCTAssertNil(second.work.pendingMode)
+        XCTAssertEqual(second.work.namedMode, .resetAccountSyncData)
+        await second.close()
+
+        let third = try await Mounted(account, key: service.key)
+        let still = try await third.mountWork()
+        XCTAssertNil(still)
+        XCTAssertEqual(third.work.namedMode, .resetAccountSyncData, "the pane's button names it")
+        XCTAssertEqual(resets(), sent, "\(FakeKeyService.requests)")
+        XCTAssertTrue(FakeKeyService.revokedIDs.isEmpty)
+        let confirmed = await third.cleanup(.resetAccountSyncData)
+        XCTAssertEqual(try confirmed.get().outcome, .accountSyncDataDeleted)
+        XCTAssertNil(third.work.pendingMode)
+        XCTAssertNil(third.work.namedMode)
+        await third.close()
+    }
+
     /// A mount that closes while a removal's PUT is outstanding: the core
     /// began the cleanup, so it is kept and the next mount finishes it.
     @MainActor
@@ -1306,6 +1350,27 @@ final class LegacySyncImportTests: XCTestCase {
         XCTAssertEqual(DataCoreCleanupText.continueTitle(.resetAccountSyncData), "Continue Reset")
         XCTAssertEqual(DataCoreCleanupText.continueTitle(.reconfigure), "Continue Setting Up Again")
         XCTAssertEqual(DataCoreCleanupText.message(.deviceKeyUnavailable), Self.keychainNothingChanged)
+    }
+
+    /// A cleanup that the user confirmed here stays the one to send again
+    /// when the core names it to another one.
+    func testAnotherCleanupDoesNotTakeAConfirmedOneBack() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let record = DataCoreCleanupRecord(fileURL: directory.appendingPathComponent(DataCoreCleanupRecord.fileName))
+        let work = DataCoreCleanupWork(record: record, tally: DataCoreEffectTally())
+        try record.update { $0.pending = Phi_Host_V1_SyncCleanupMode.removeThisDevice.rawValue }
+        for named in [Phi_Host_V1_SyncCleanupMode.removeThisDevice, .resetAccountSyncData] {
+            _ = await work.run(.reconfigure) { _ in
+                .with { ($0.mode, $0.outcome) = (named, .otherPending) }
+            }
+            // The core holds one cleanup at a time: another one than the
+            // record's is not the confirmed one.
+            XCTAssertEqual(work.pendingMode, named == .removeThisDevice ? named : nil)
+            XCTAssertEqual(work.namedMode, named == .removeThisDevice ? nil : named)
+        }
+        _ = await work.run(.reconfigure) { _ in .with { $0.outcome = .busy } }
+        XCTAssertEqual(work.namedMode, .resetAccountSyncData)
     }
 
     /// The rule that keeps a pending removal or reset only on evidence that

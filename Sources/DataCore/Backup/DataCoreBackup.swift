@@ -34,11 +34,19 @@ enum DataCoreFolderRest {
     /// The mere file is not the proof for two of them: `sync-cleanup.json`
     /// stays after a finished removal (its barrier holds until this device
     /// is set up again) and `profile-deletions.json` stays with no entry.
+    ///
+    /// An unpacked archive is asked the same (`DataCoreBackupArchive`): what
+    /// these records order is done at the next launch or mount without a
+    /// question.
     static func recorded(dataRoot: URL, fileManager: FileManager = .default) -> Busy? {
         let users = dataRoot.appendingPathComponent("users", isDirectory: true)
         for entry in (try? fileManager.contentsOfDirectory(atPath: users.path)) ?? [] {
             // Beside the account's directory, which may be gone already.
             if entry.hasSuffix(DataCoreAccountRemovalMarker.suffix) { return .unfinished }
+            // Looked up as a mount does it: the volume may take another
+            // spelling of the name for the same file.
+            if DataCoreAccountRemovalMarker(accountDirectory: users.appendingPathComponent(entry, isDirectory: true))
+                .isRecorded { return .unfinished }
             let core = users.appendingPathComponent(entry, isDirectory: true)
                 .appendingPathComponent(DataCoreAdmission.directoryName, isDirectory: true)
             guard fileManager.fileExists(atPath: core.path) else { continue }
@@ -57,7 +65,7 @@ enum DataCoreFolderRest {
     /// while its barrier holds without the receipt of the artifact removal,
     /// which the core needs before it can finish.
     static func unfinished(_ cleanup: DataCoreCleanupRecord.Contents) -> Bool {
-        if cleanup.pending != nil { return true }
+        if cleanup.pending != nil || cleanup.named != nil { return true }
         guard let barrier = cleanup.barrier else { return false }
         return !cleanup.receipts.contains(barrier.reference)
     }
@@ -306,12 +314,20 @@ enum DataCoreBackupArchive: Equatable {
     /// file is opened, the whole tree must hold only regular files and real
     /// directories: a link would let the restored folder reach outside
     /// itself.
+    ///
+    /// A folder with a record of unfinished work is refused. A backup never
+    /// holds one (`DataCoreFolderRest`), and the app would carry the work out
+    /// by itself: remove this device, reset the account, delete Profiles, an
+    /// account's directory or the local data.
     static func inspect(_ directory: URL, dataSchema: UInt32, bundleIdentifier: String,
                         fileManager: FileManager = .default) throws -> DataCoreBackupArchive {
         guard measure(directory).onlyFiles else { throw Refusal.damaged }
         let folder = directory.appendingPathComponent(folderName, isDirectory: true)
         guard isDirectory(folder) else { throw Refusal.noDataFolder }
         guard isDirectory(folder.appendingPathComponent("users", isDirectory: true)) else { throw Refusal.damaged }
+        guard DataCoreFolderRest.recorded(dataRoot: folder, fileManager: fileManager) == nil else {
+            throw Refusal.damaged
+        }
         let manifestURL = directory.appendingPathComponent(DataCoreBackupManifest.fileName)
         guard fileManager.fileExists(atPath: manifestURL.path) else {
             // A backup of a version with the core always has its manifest.
@@ -332,6 +348,34 @@ enum DataCoreBackupArchive: Equatable {
         guard storesAreWhole(folder, fileManager) else { throw Refusal.damaged }
         return .core(manifest)
     }
+
+    /// Removes from the unpacked folder what the app would go on with by
+    /// itself and a genuine backup can hold, so that it is no reason to
+    /// refuse one. Throws when something of it stays.
+    ///
+    /// - The feedback reports and the archivings of a deleted Profile's
+    ///   conversations that were not delivered yet. A launch sends them to
+    ///   the service, a report with whatever files its manifest names; and
+    ///   what was delivered after the backup would be sent again.
+    /// - In an archive from before the core, `core/` of an account that has
+    ///   no claim: a version with the core tried to import the account and
+    ///   could not, and the user went back to the version that made the
+    ///   backup. The import starts anew from the legacy data beside it, and
+    ///   goes on with no store that the archive brought.
+    func removeResumableWork(from folder: URL, fileManager: FileManager = .default) throws {
+        let users = folder.appendingPathComponent("users", isDirectory: true)
+        let names = Self.deliveries + (self == .legacy ? [DataCoreAdmission.directoryName] : [])
+        for entry in try fileManager.contentsOfDirectory(atPath: users.path) {
+            for name in names {
+                let url = users.appendingPathComponent(entry).appendingPathComponent(name)
+                guard fileManager.fileExists(atPath: url.path) else { continue }
+                try fileManager.removeItem(at: url)
+            }
+        }
+    }
+
+    /// `FeedbackOutbox` and `ProfileManager.chatArchiveJournal`.
+    private static let deliveries = ["feedbackOutbox", "chat-profile-archive"]
 
     /// The size of all files under `directory`, and whether it holds nothing
     /// but regular files and directories that can be read. Follows no link.

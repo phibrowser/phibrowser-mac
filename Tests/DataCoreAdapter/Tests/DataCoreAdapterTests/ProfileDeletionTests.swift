@@ -112,32 +112,41 @@ final class ProfileDeletionFlowTests: XCTestCase {
         XCTAssertNotEqual(works.sent[2].operation, works.sent[0].operation)
     }
 
-    func testTheResumeSendsTheRecordsWorkAndTheListedOperations() async throws {
+    func testTheResumeSendsTheRecordsWorkAndNothingElseThatIsListed() async throws {
         let record = deletionRecord()
         let kept = UUID()
         try record.put(.init(profile: "Profile 5", operation: kept, spaces: ["s1"]))
+        try record.put(.init(profile: "Profile 8", operation: UUID(), spaces: []))
         let works = ScriptedDeletionWorks()
         let listedOperation = UUID()
-        var prepared = Phi_Host_V1_OpenProfileDeletion()
-        prepared.profile = "Profile 6"
-        prepared.operation = withUnsafeBytes(of: listedOperation.uuid) { Data($0) }
-        prepared.stage = .prepared
+        func listed(_ profile: String, _ stage: Phi_Host_V1_OpenProfileDeletionStage) -> Phi_Host_V1_OpenProfileDeletion {
+            var open = Phi_Host_V1_OpenProfileDeletion()
+            open.profile = profile
+            open.operation = withUnsafeBytes(of: listedOperation.uuid) { Data($0) }
+            open.stage = stage
+            return open
+        }
+        // The store's own word is no confirmation: the record has neither.
+        let prepared = listed("Profile 6", .prepared)
+        let dispatched = listed("Profile 9", .dispatched)
         // A Space phase that the record does not keep: not sent.
         var spaces = Phi_Host_V1_OpenProfileDeletion()
         spaces.profile = "Profile 7"
         spaces.stage = .spaces
         spaces.spacesLeft = 1
-        works.listed = [prepared, spaces]
+        works.listed = [prepared, dispatched, spaces, listed("Profile 8", .prepared)]
         works.answers = [ScriptedDeletionWorks.answer(.deleted), ScriptedDeletionWorks.answer(.deleted)]
         let deletions = DataCoreProfileDeletions(record: record)
         let answers = await deletions.resume(works: works)
-        XCTAssertEqual(answers, ["Profile 5": .deleted, "Profile 6": .deleted])
+        XCTAssertEqual(answers, ["Profile 5": .deleted, "Profile 8": .deleted])
         XCTAssertEqual(works.sent.map(\.operation), [kept, listedOperation])
         XCTAssertEqual(works.sent.first?.spaces, ["s1"])
-        // The record's work ended; the scripted listing still names Profiles
-        // 6 and 7, which are shown as being deleted.
-        XCTAssertNil(try record.entry("Profile 5"))
-        XCTAssertEqual(deletions.open, ["Profile 6", "Profile 7"])
+        // The record's works ended; what the scripted listing still names is
+        // shown as being deleted, and the user's Delete continues it.
+        XCTAssertEqual(try record.read().entries, [])
+        XCTAssertEqual(deletions.open, ["Profile 6", "Profile 7", "Profile 8", "Profile 9"])
+        XCTAssertEqual(try DataCoreProfileDeletions.operation(for: "Profile 6", record: record, open: prepared),
+                       listedOperation)
     }
 
     func testTheConfirmationListsEachSpaceWithWhatItHolds() {
@@ -359,6 +368,15 @@ final class ProfileDeletionSessionTests: XCTestCase {
         let again = try await SyncDevice(names: [], key: Curve25519.KeyAgreement.PrivateKey(), reopening: device)
         let listed = try await again.session.listProfileDeletions()
         XCTAssertEqual(listed.first?.stage, .dispatched, "\(listed)")
+        // A store whose record is not here, as in a crafted backup: neither
+        // the app nor the core goes on with the deletion by itself.
+        let stranger = DataCoreProfileDeletions(record: deletionRecord())
+        let calls = again.fake.calls
+        let unasked = await stranger.resume(works: again.session)
+        XCTAssertEqual(unasked, [:])
+        XCTAssertEqual(stranger.open, ["Profile 5"])
+        try await Task.sleep(for: .seconds(1))
+        XCTAssertEqual(again.fake.calls.filter { $0 == "delete" }, calls.filter { $0 == "delete" })
         let resumed = await DataCoreProfileDeletions(record: deletionRecord(in: recordURL)).resume(works: again.session)
         XCTAssertEqual(resumed["Profile 5"], .deleted)
         // One native deletion in all: the resume looked it up.

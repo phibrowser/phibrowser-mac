@@ -832,6 +832,7 @@ extension AppController {
                     throw PhiUserDataFolderFailure.archive(refusal)
                 }
                 let folder = staging.appendingPathComponent(DataCoreBackupArchive.folderName, isDirectory: true)
+                try archive.removeResumableWork(from: folder)
                 try DataCoreDeviceDefaultsSeal.distrust(restored: folder, running: running,
                                                         persistentDomain: DataCoreDeviceDefaultsSeal.appPersistentDomain)
                 switch archive {

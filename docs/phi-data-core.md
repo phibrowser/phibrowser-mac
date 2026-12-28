@@ -686,7 +686,7 @@ run again. The records are read before the stores close and again after.
 | An import of legacy data or of another browser's data runs | `AccountDataCore`'s import turn, `ImportTargetLock` |
 | The setup sheet of Settings → Sync is open, on any page: its flow keeps the session that a backup closes | `AccountDataCore.setupOnScreen`, which the sheet's model sets |
 | A sync setup, a join, an approval or a start-over is under way in a mounted store | The core's `InspectSetup`: `busy`, or a stage other than not begun, join required, revoked or paired |
-| A removal of this device, a reset or a new setup has not finished, in any account | `sync-cleanup.json` keeps a work to send again, or its barrier has no receipt. The file alone proves nothing: it stays after a finished removal until this Mac is set up again |
+| A removal of this device, a reset or a new setup has not finished, in any account | `sync-cleanup.json` keeps a work to send again or one that the core named as open, or its barrier has no receipt. The file alone proves nothing: it stays after a finished removal until this Mac is set up again |
 | A replace of the local data has not finished | `pairing-replace.json` exists |
 | A deletion of a Profile has not finished | `profile-deletions.json` has an entry (the file stays with none) |
 | An account's deletion has not finished | `users/<ID>.core-removal.json` exists |
@@ -741,10 +741,11 @@ stores that the folder kept.
    | --- | --- |
    | A name that is absolute or holds `..`, or that comes twice; a symbolic link or anything else that is neither a file nor a directory, anywhere in it; more than 64 GiB unpacked or 1,000,000 entries | Refused as damaged or incomplete |
    | Unpacking would leave less than 1 GiB free on the volume | Refused with the system's message for a full disk |
-   | It does not unpack; no `Phi/users`; the manifest is unreadable; core files without a manifest; one of a store's two files without the other | Refused as damaged or incomplete (without a `Phi` folder, with the message for that) |
+   | It does not unpack; no `Phi/users`; the manifest is unreadable; a core store in use without a manifest; one of a store's two files without the other | Refused as damaged or incomplete (without a `Phi` folder, with the message for that) |
+   | A record of unfinished work of the table in "At rest", in any account, also one that cannot be read | Refused as damaged or incomplete: a backup never holds one, and a launch or a mount would carry the work out ("What an archive may order") |
    | The manifest's format or data schema is newer than this version knows | Refused: update first |
    | The manifest names another bundle identifier | Refused: another edition |
-   | No manifest and no core files | An archive from before the core |
+   | No manifest and no core store in use (no `core/claim.json`) | An archive from before the core |
    | Otherwise | A core archive; the core migrates an older data schema at the mount |
 
 2. The Profiles are compared ("Native Profiles" below): a core archive of other Profiles is
@@ -766,6 +767,34 @@ stores that the folder kept.
 
 "Clear data" and the uninstaller remove the safety copy with the directory that holds it. An
 interrupted backup or restore leaves only a working directory, which the next launch removes.
+
+**What an archive may order.** To import a backup is to trust it as one's own data: a crafted
+store can hold any bookmark, setting or deletion, and in a syncing account it is published like an
+edit made on this Mac. What an import must not do is start a destructive action that the user did not
+ask for on this Mac. The app keeps such actions in records and goes on with them at a launch or a
+mount without a question, so an archive brings none:
+
+| In the archive | What it would do by itself | Answer |
+| --- | --- | --- |
+| `sync-cleanup.json` with a work to send again, or a barrier without its receipt | Remove this device from the account, delete everything the account holds for sync, or clear the sync setup | Refused |
+| `pairing-replace.json` | Replace the local data and delete native Profiles | Refused |
+| `profile-deletions.json` with an entry | Delete Profiles with their Spaces, here and in the account | Refused |
+| `users/<ID>.core-removal.json` | Delete the account's directory | Refused |
+| `users/<ID>/feedbackOutbox`, `users/<ID>/chat-profile-archive` | Send feedback reports, with any file of this Mac that the crafted report names, or archive the conversations of a Profile ID | Left out of the restored folder (`removeResumableWork`): a genuine backup holds them when a delivery waited, and what was delivered since would be sent again |
+| `users/<ID>/core` without a claim, in an archive from before the core | Go on with the import that it describes | Left out: a genuine backup holds it when a version with the core could not import the account and the user went back. The import starts anew |
+| `phi-restored-profiles.json` | Rename native Profiles | Written anew, or removed in an archive from before the core |
+| `guestDataMigration/pending.json` | Nothing on this branch ("The data folder guards (G)") | Kept |
+
+The store's own journals cannot be read by the app. The core goes on with a removal, a reset, a
+reconfiguration, a replace, an account's deletion, the user's deletion of a Profile and a request to
+start over only when the app sends the work, so for them the app's rule decides: it sends by itself
+only what its own record says the user confirmed. A cleanup that only the store holds is kept as
+`named` when the core names it, and a Profile deletion that only the store holds stays listed; each
+waits for its own confirmation ("Device management (step A7b)", "The user's deletion of a Profile
+(R5)"). What the app cannot hold back is what the core does in an ordinary round with a store that
+opens with this Mac's sync key: it publishes the deletions that the store holds as not yet published,
+and it asks the app to delete a native Profile that the store holds as deleted in the account by
+another device. Neither differs, for the app, from the same step in a genuine store.
 
 **Sync after a restore of a core archive.** Nothing of sync is reset. The data file and the
 control file go back together, so the core resumes from the position of the backup: the account's
@@ -862,9 +891,12 @@ An archive from before the core is not bound to physical Profiles, and its store
 The device's sync key is not in a backup: on another Mac a restored syncing account asks to be set
 up again.
 
-Hostless witnesses: `BackupRestoreTests`, `RestoredProfilesTests` (on the real core), and
-`LegacySyncImportTests.testARestoredLegacyFolderNeverProvesTheRunningInstallationsSettings`.
-Compiled only: the hold in `AccountDataCore`, the panels and alerts, the making, renaming and
+Hostless witnesses: `BackupRestoreTests` (with a crafted archive for each record that is refused),
+`RestoredProfilesTests` (on the real core), `ProfileDeletionTests` and, in `LegacySyncImportTests`,
+`testARestoredLegacyFolderNeverProvesTheRunningInstallationsSettings` and
+`testAResetThatOnlyTheStoreHoldsWaitsForItsConfirmation` (a store with a reset under way and no
+record sends nothing at a mount). Compiled only: the confirmation that the pane shows for a cleanup
+kept as `named`, the hold in `AccountDataCore`, the panels and alerts, the making, renaming and
 counting of native Profiles in Chromium, the call before a mount, the restart, and what a syncing
 account does with a name that went back.
 
@@ -1050,7 +1082,7 @@ this Mac (`DataCoreDevicesCard`, `DataCoreSyncPaneView.swift`).
 | Requests to join (core ABI 1.60, 2026-12-04) | While the pane is open the model reads `AccountDataCore.listJoinRequests` every 3 seconds, as the legacy pane polls, and only while this Mac's sync is ready (none otherwise); no poll runs while the setup sheet shows, whose steps it would meet. Each row shows, as the legacy pane does, the name and platform, "Expires: …" and "Verify this code matches the other device: XXXX-XXXX", with Approve and Deny; the text is not selectable, because the poll can remove a row mid-drag. Approve sends the row's code, which the core compares with the request it reads again before it seals the account key inside the core; a legacy asking device and one on the core alike. `DataCoreJoinRequestText` says what an outcome needs (expired, changed, not ready, not an approver, signed out, unavailable); approved, denied and resolved elsewhere need no words |
 | The cleanup's note | The message of the last cleanup stays under the list until a setup pairs this Mac again; `setupPaired` clears it (before 2026-11-25 "This Mac was removed…" stayed beside the three actions of a Mac that syncs again) |
 | The actions | "Remove This Mac…", "Reset…" and "Set Up Again…", shown while sync is ready (since 2026-12-03 Remove and Reset also at "This Mac’s sync key is missing" and at "Sync is off" on a Mac that the account's list shows active, never at "needs join": "The sync state of a synced account (M6-4, Mac half)"), each after the app's own alert. The removal's alert says that this Mac can sync again after a setup with approval from another device or the saved recovery code. The reset's alert says that it deletes everything the account holds for sync at the service, for every device, works only when this Mac is the last device that syncs, and cannot be undone. `AccountDataCore.runCleanup` sends the work; every `SyncCleanup` outcome has a message (`DataCoreCleanupText`) |
-| Pending | A cleanup is kept as pending in the app's record (`core/sync-cleanup.json`, `DataCoreCleanupRecord.pending`) only when the core began it (`DataCoreCleanupWork`, `DataCoreSyncCleanup.swift`): an `otherPending` answer (the core read a journaled cleanup of the named kind), a `pending` reconfiguration (journaled before its first effect), a `pending` resend of the work that the record keeps, and a `pending` removal or reset during which the app was handed one of its journaled steps. Those steps (`DataCoreEffectTally.isCleanupStep`, counted when the effect is handed to the app, before anything answers it) are the operation-bound `PUT /keys/v1/revoke-operations/{operation_uuid}` or `PUT /keys/v1/reset-operations/{operation_uuid}` that the protocol documents for `RemoveThisDevice` and `ResetAccountSyncData` (`DataCoreEffectTally.cleanupStepPaths`), and the `quiesceSync`, `syncArtifacts` and `deviceKeyRotation` effects; the core issues them only after it journaled the cleanup, and the setup's works run one at a time. The kept work is sent again at every mount (`AccountDataCore.install` → `resumePendingCleanup`) and by the pane's continue button; while it is pending the pane offers nothing else (no actions, no setup). Its message is "This didn’t finish yet. Phi continues it the next time it starts, or now with the button below. Sync stays off until it finishes.", and its button says what it continues ("Continue Removing This Mac", "Continue Reset", "Continue Setting Up Again", `DataCoreCleanupText.continueTitle`), so that it is never taken for the unlock's Try Again. `AccountDataCore.runCleanupResult` and `resumePendingCleanup` go through `DataCoreCleanupWork` |
+| Pending | A cleanup is kept as pending in the app's record (`core/sync-cleanup.json`, `DataCoreCleanupRecord.pending`) only when the core began it (`DataCoreCleanupWork`, `DataCoreSyncCleanup.swift`): a `pending` reconfiguration (journaled before its first effect), a `pending` resend of the work that the record keeps, and a `pending` removal or reset during which the app was handed one of its journaled steps. Those steps (`DataCoreEffectTally.isCleanupStep`, counted when the effect is handed to the app, before anything answers it) are the operation-bound `PUT /keys/v1/revoke-operations/{operation_uuid}` or `PUT /keys/v1/reset-operations/{operation_uuid}` that the protocol documents for `RemoveThisDevice` and `ResetAccountSyncData` (`DataCoreEffectTally.cleanupStepPaths`), and the `quiesceSync`, `syncArtifacts` and `deviceKeyRotation` effects; the core issues them only after it journaled the cleanup, and the setup's works run one at a time. A cleanup that the core names in an `otherPending` answer (it read a journaled one of that kind) and that the record does not keep was not confirmed in this app; it is kept as `named`, offered by the same button, which then asks the action's own confirmation first, and never sent by itself: the store can have come with an imported backup. The kept work is sent again at every mount (`AccountDataCore.install` → `resumePendingCleanup`) and by the pane's continue button; while it is pending the pane offers nothing else (no actions, no setup). Its message is "This didn’t finish yet. Phi continues it the next time it starts, or now with the button below. Sync stays off until it finishes.", and its button says what it continues ("Continue Removing This Mac", "Continue Reset", "Continue Setting Up Again", `DataCoreCleanupText.continueTitle`), so that it is never taken for the unlock's Try Again. `AccountDataCore.runCleanupResult` and `resumePendingCleanup` go through `DataCoreCleanupWork` |
 | A removal or reset that the core never began | The core answers `pending` also for a removal or reset cut off before its journal, with nothing staged, replaced or sent and the old key kept: its key check waits for the Keychain or finds it unreadable (core ABI 1.67, the app answered `deviceKeyUnavailable`), the device list of an imported enrollment whose key the store does not know gets no answer, or the mount closes (a sign-out, a quit) while either waits. The answer is the same `pending` as for a journaled work, so `DataCoreCleanupWork.unbegun` decides by the evidence above: a removal or a reset that the user started (not a resend) and that answered `pending` without a journaled step is kept nowhere and never sent again by the app. The pane says "Phi can’t read this Mac’s sync key right now, so nothing was changed. Unlock your keychain and try again." when the app answered a device-key effect unavailable meanwhile (counted before the answer is completed), otherwise "Couldn’t connect to sync. Check your connection and try again."; it offers the actions as before, each with its confirmation. Sync was not stopped and nothing says that it was; Sync Now runs. Before this, such a work was kept as pending, and a later mount with a readable Keychain sent it again: a reset deleted the account's synced data without a new confirmation (an unreadable Keychain, a close while the Keychain's answer was outstanding, an unanswered device list). The rule fails towards sending nothing without the user: were the evidence ever missed for a journaled cleanup, the journal stays in the core and holds sync, and the user's next removal or reset of that kind continues it after its confirmation. Only a distinct outcome of the core would make the rule exact |
 | The barrier (`quiesceSync`) | `DataCoreCleanupEffects` records `{reference, epoch}` in the record first, then drops the Chromium passphrases (`chromiumKeys.dropAll()`, which tells Chromium) and closes the invalidation stream of the mount. While the record holds a barrier — also after a relaunch, and also when the record cannot be read — `refreshChromiumKeys` and `requestSync` do nothing, so no passphrase is held and the app asks for no round. The barrier ends when a new enrollment's unlock reaches `ready`. The core asks the barrier again after a restart; a repeat only rewrites it. A record that cannot be written answers "not quiesced", which ends the work as `pending` |
 | Artifacts (`syncArtifacts`) | Lookup answers which listed artifacts are absent, whether the barrier of the same reference and epoch holds, and whether the app's receipt exists. Removal needs that barrier, removes this branch's instances, then writes the receipt in the record |
@@ -1425,9 +1457,9 @@ open joins it, and a new attempt after `NOT_DELETED` (whose operation the core k
 same) takes a new operation. At every mount (`AccountDataCore.install`, also the guest's and the
 open-source build's: the deletion is local work) `DataCoreProfileDeletions.resume` lists the open
 deletions and sends again every work of the record (with the listed operation where the core lists
-one) and every listed prepared or dispatched deletion under its operation. A deletion in its Space
-phase that the record does not keep is not sent without the user (its Spaces need a confirmation):
-it stays listed, and the next Delete of the Profile continues it. A Profile with an open deletion is
+one). A listed deletion that the record does not keep, in any phase, is not sent without the user:
+the record is written before the work, so nobody confirmed it in this app, and its store can have
+come with an imported backup. It stays listed, and the next Delete of the Profile continues it. A Profile with an open deletion is
 shown "Being deleted" in Settings and "— being deleted" in the menu (`profileDeletions.open`, read
 when those views draw; the Settings row draws again with the next change of the Profile or Space
 lists).
@@ -1449,8 +1481,8 @@ deleted, Chromium directory included). The next round publishes the deletion (co
 
 **Hostless witnesses** (`ProfileDeletionTests.swift`): `ProfileDeletionFlowTests` — each answer's
 message and record, the fifteen refusals' messages all different, the operation kept until the
-answer and a new one after `NOT_DELETED`, the resume of the record's work and the listed
-operations (and not of a Space phase without a record), the confirmation's lines.
+answer and a new one after `NOT_DELETED`, the resume of the record's work with the
+listed operation (and of nothing that only the store lists), the confirmation's lines.
 `ProfileDeletionSessionTests` on real stores with the app's executors: the preview's Spaces and
 bookmark counts, then a deletion to its end (both Spaces hidden through the Space effects, the fake
 native list loses the Profile by the effect, the read model loses both Spaces and the Profile,
@@ -1459,8 +1491,8 @@ agent and an unconfirmed Space refused at the start with nothing changed; a fail
 (`UNRESOLVED`, record kept) and a declined native deletion (`NOT_DELETED`, the Profile listed in its
 Space phase, a new operation deletes it); a relaunch in the Space phase resumed from the record; a
 second request joining the open deletion, another operation refused `DELETION_OPEN`, and a relaunch
-before `DeleteProfile` answered, resumed from the listing as a lookup with one native deletion in
-all. `LAST_PROFILE`, `NO_OTHER_SPACE` and the sync refusals are witnessed by their messages only
+before `DeleteProfile` answered, which goes on only with the record, as a lookup with one native
+deletion in all. `LAST_PROFILE`, `NO_OTHER_SPACE` and the sync refusals are witnessed by their messages only
 (the core's own tests produce them).
 
 **Needs a real run:** the alerts on screen, the windows' retreat and close with real slots, the

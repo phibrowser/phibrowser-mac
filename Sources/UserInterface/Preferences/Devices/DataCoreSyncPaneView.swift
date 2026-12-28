@@ -264,15 +264,25 @@ final class DataCoreSyncPaneModel: ObservableObject {
         case .success(let answer): cleanupMessage = DataCoreCleanupText.message(answer)
         case .failure(let failure): cleanupMessage = DataCoreCleanupText.message(failure)
         }
-        pendingCleanup = core.cleanupWork.pendingMode
+        pendingCleanup = Self.openCleanup(core.cleanupWork)
         await refreshDevices()
     }
 
+    /// The cleanup that the continue button names.
+    private static func openCleanup(_ work: DataCoreCleanupWork) -> Phi_Host_V1_SyncCleanupMode? {
+        work.pendingMode ?? work.namedMode
+    }
+
     /// The continue button of a pending cleanup: the same work as the record
-    /// keeps.
+    /// keeps. One that the core only named was never confirmed in this app,
+    /// so its confirmation comes first.
     func retryPendingCleanup() async {
-        guard let core = boundCore, let mode = core.cleanupWork.pendingMode else { return }
-        await runCleanup(mode)
+        guard let core = boundCore else { return }
+        if let mode = core.cleanupWork.pendingMode {
+            await runCleanup(mode)
+        } else {
+            confirming = core.cleanupWork.namedMode
+        }
     }
 
     /// Reads what the store holds again and shows its line (step M8).
@@ -331,7 +341,7 @@ final class DataCoreSyncPaneModel: ObservableObject {
         boundCore = signedIn.dataCore
         work.works = signedIn.dataCore.keyServiceWorks
         startOverObservation = startOver?.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }
-        pendingCleanup = signedIn.dataCore.cleanupWork.pendingMode
+        pendingCleanup = Self.openCleanup(signedIn.dataCore.cleanupWork)
         Task { await refreshDevices() }
         // On the main thread already (`AccountDataCore.startOverNotices`).
         noticeObservation = signedIn.dataCore.startOverNotices.sink { [weak self] in

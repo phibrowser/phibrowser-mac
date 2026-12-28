@@ -214,6 +214,7 @@ enum FeedbackOutbox {
     static let zipPlanningBytes: Int64 = maxAttachmentBytes - 512 * 1024
     static let maxJobRetryCount = 5
     static let archiveStrategyVersion = 7
+    /// An import of a backup leaves it out by this name (`DataCoreBackupArchive`).
     private static let directoryName = "feedbackOutbox"
     private static let manifestFilename = "manifest.json"
     private static let systemLogsFilename = "system_logs.txt"

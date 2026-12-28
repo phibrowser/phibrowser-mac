@@ -108,7 +108,9 @@ final class BackupRestoreTests: XCTestCase {
         XCTAssertNil(DataCoreFolderRest.recorded(dataRoot: root))
         try cleanup.update { $0.pending = 1 }
         XCTAssertEqual(DataCoreFolderRest.recorded(dataRoot: root), .unfinished)
-        try cleanup.update { $0.pending = nil }
+        try cleanup.update { ($0.pending, $0.named) = (nil, 1) }
+        XCTAssertEqual(DataCoreFolderRest.recorded(dataRoot: root), .unfinished)
+        try cleanup.update { $0.named = nil }
         XCTAssertNil(DataCoreFolderRest.recorded(dataRoot: root))
 
         // A replace, before and after the core's answer.
@@ -467,6 +469,99 @@ final class BackupRestoreTests: XCTestCase {
         let used = try unpack(zip([good]))
         XCTAssertThrowsError(try DataCoreBackupUnpacker.unpack(zip([good]), into: used)) {
             XCTAssertEqual(($0 as? CocoaError)?.code, .fileWriteFileExists)
+        }
+    }
+
+    /// A crafted archive with a record of work that a launch or a mount
+    /// carries out by itself, for both kinds of archive.
+    func testAnArchiveThatOrdersWorkIsRefused() throws {
+        let store: [CraftedZip.Entry] = [
+            .init("Phi/users/a/core/claim.json", "{}"), .init("Phi/users/a/core/store/data.sqlite", "data"),
+            .init("Phi/users/a/core/store/control.sqlite", "control"),
+        ]
+        let legacy = [CraftedZip.Entry("Phi/users/a/localDB/LocalStore.sqlite", "legacy")]
+        func json(_ value: some Encodable) throws -> String {
+            String(decoding: try JSONEncoder().encode(value), as: UTF8.self)
+        }
+        func unpacked(_ entries: [CraftedZip.Entry], core: Bool) throws -> URL {
+            let staging = try unpack(zip((core ? store : legacy) + entries))
+            if core { try manifest().write(to: staging) }
+            return staging
+        }
+        let barrier = DataCoreCleanupRecord.Barrier(reference: "r", epoch: 3)
+        let cleanup = "Phi/users/a/core/" + DataCoreCleanupRecord.fileName
+        let replace = "Phi/users/a/core/" + DataCoreReplaceRecord.fileName
+        let deletions = "Phi/users/a/core/" + DataCoreProfileDeletionRecord.fileName
+        let removal = "Phi/users/a" + DataCoreAccountRemovalMarker.suffix
+        let modes: [Phi_Host_V1_SyncCleanupMode] = [.removeThisDevice, .resetAccountSyncData, .reconfigure]
+        let orders: [(String, String)] = try modes.flatMap { mode in
+            [(cleanup, try json(DataCoreCleanupRecord.Contents(pending: mode.rawValue))),
+             (cleanup, try json(DataCoreCleanupRecord.Contents(named: mode.rawValue)))]
+        } + [
+            (cleanup, try json(DataCoreCleanupRecord.Contents(barrier: barrier))),
+            (cleanup, "torn"),
+            (replace, try json(DataCoreReplaceRecord.Contents(operation: UUID(), profiles: ["Default"], replaced: false))),
+            (replace, try json(DataCoreReplaceRecord.Contents(operation: UUID(), profiles: [], replaced: true))),
+            (deletions, try json(DataCoreProfileDeletionRecord.Contents(
+                entries: [.init(profile: "Profile 1", operation: UUID(), spaces: ["s"])]))),
+            (deletions, "torn"),
+            (removal, "{\"reference\":\"r\"}"),
+            // Another account's, and the marker of one with no directory.
+            ("Phi/users/b/core/" + DataCoreCleanupRecord.fileName, try json(DataCoreCleanupRecord.Contents(pending: 2))),
+            ("Phi/users/gone" + DataCoreAccountRemovalMarker.suffix, "{}"),
+        ]
+        for core in [true, false] {
+            _ = try inspect(unpacked([], core: core))
+            for (path, contents) in orders {
+                XCTAssertThrowsError(try inspect(unpacked([.init(path, contents)], core: core)), "\(path) \(contents)") {
+                    XCTAssertEqual($0 as? DataCoreBackupArchive.Refusal, .damaged)
+                }
+            }
+        }
+        // What a genuine backup holds after its work ended.
+        let finished = try unpacked([
+            .init(cleanup, json(DataCoreCleanupRecord.Contents(barrier: barrier, receipts: ["r"]))),
+            .init(deletions, json(DataCoreProfileDeletionRecord.Contents())),
+        ], core: true)
+        XCTAssertEqual(try inspect(finished), .core(manifest()))
+    }
+
+    /// Where the volume takes another spelling of a name for the same file,
+    /// the app finds the marker under it, and so does the inspection.
+    func testAnotherSpellingOfARemovalMarkerIsTheMarker() throws {
+        for name in ["users/a.CORE-REMOVAL.JSON", "users/a.core-removal.j\u{17F}on"] {
+            let archive = root.appendingPathComponent(UUID().uuidString, isDirectory: true)
+            try write("legacy", "Phi/users/a/localDB/LocalStore.sqlite", in: archive)
+            XCTAssertEqual(try inspect(archive), .legacy)
+            try write("{}", "Phi/" + name, in: archive)
+            let account = archive.appendingPathComponent("Phi/users/a", isDirectory: true)
+            try XCTSkipUnless(DataCoreAccountRemovalMarker(accountDirectory: account).isRecorded, name)
+            assertRefused(archive, .damaged)
+        }
+    }
+
+    /// What a genuine backup can hold and an import must not go on with.
+    func testAnImportBringsNoUnfinishedDelivery() throws {
+        for core in [true, false] {
+            let archive = root.appendingPathComponent("archive-\(core)", isDirectory: true)
+            let phi = archive.appendingPathComponent("Phi", isDirectory: true)
+            try write("legacy", "users/a/localDB/LocalStore.sqlite", in: phi)
+            try write("{}", "users/a/feedbackOutbox/job/manifest.json", in: phi)
+            try write("[]", "users/b/chat-profile-archive/pending.json", in: phi)
+            try write("{}", "users/b/defaults/site_memory.json", in: phi)
+            try write("note", "users/note", in: phi)
+            // An import that a version with the core could not finish.
+            try write("{}", "users/a/core/migration/marker.json", in: phi)
+            try write("data", "users/a/core/store/data.sqlite", in: phi)
+            try write("control", "users/a/core/store/control.sqlite", in: phi)
+            if core { try manifest().write(to: archive) }
+            try inspect(archive).removeResumableWork(from: phi)
+            XCTAssertNil(text("users/a/feedbackOutbox/job/manifest.json", in: phi))
+            XCTAssertNil(text("users/b/chat-profile-archive/pending.json", in: phi))
+            XCTAssertEqual(text("users/a/localDB/LocalStore.sqlite", in: phi), "legacy")
+            XCTAssertEqual(text("users/b/defaults/site_memory.json", in: phi), "{}")
+            XCTAssertEqual(text("users/note", in: phi), "note")
+            XCTAssertEqual(files.fileExists(atPath: phi.appendingPathComponent("users/a/core").path), core)
         }
     }
 

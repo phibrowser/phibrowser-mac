@@ -159,11 +159,12 @@ final class DataCoreProfileDeletions: ObservableObject {
     }
 
     /// At a mount: every work that the record keeps is sent again (with the
-    /// core's listed operation when the core lists another one), and every
-    /// listed deletion that is prepared or dispatched under an operation is
-    /// sent with it. A deletion in its Space phase that the record does not
-    /// keep stays open until the user deletes the Profile again (its Spaces
-    /// need the user's confirmation). Answers what each resumed work answered.
+    /// core's listed operation when the core lists another one). A listed
+    /// deletion that the record does not keep stays open until the user
+    /// deletes the Profile again: the record is written before a deletion is
+    /// sent, so one without it was not confirmed in this app; its store can
+    /// have come with an imported backup. Answers what each resumed work
+    /// answered.
     @discardableResult
     func resume(works: DataCoreProfileDeletionWorks) async -> [String: DataCoreProfileDeletionAnswer] {
         let listed: [Phi_Host_V1_OpenProfileDeletion]
@@ -175,12 +176,9 @@ final class DataCoreProfileDeletions: ObservableObject {
         }
         var entries = (try? record.read().entries) ?? []
         for open in listed {
-            guard let operation = Self.uuid(open.operation) else { continue }
-            if let index = entries.firstIndex(where: { $0.profile == open.profile }) {
-                entries[index].operation = operation
-            } else {
-                entries.append(.init(profile: open.profile, operation: operation, spaces: []))
-            }
+            guard let operation = Self.uuid(open.operation),
+                  let index = entries.firstIndex(where: { $0.profile == open.profile }) else { continue }
+            entries[index].operation = operation
         }
         var answers: [String: DataCoreProfileDeletionAnswer] = [:]
         for entry in entries {

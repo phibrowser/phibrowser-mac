@@ -77,7 +77,7 @@ final class DataCoreSyncPaneModel: ObservableObject {
     var cleanupPending: Bool { pendingCleanup != nil }
     /// The setup that the pane shows in a sheet, while it shows it.
     @Published var setup: DataCoreSetupFlow? {
-        didSet { startOver?.setupOnScreen = setup != nil }
+        didSet { boundCore?.setupOnScreen = setup != nil }
     }
     private var observation: DataCoreSyncStatusObservation?
     private var accountObserver: NSObjectProtocol?
@@ -111,7 +111,7 @@ final class DataCoreSyncPaneModel: ObservableObject {
         storeObservation = nil
         noticeObservation = nil
         startOverObservation = nil
-        startOver?.setupOnScreen = false
+        boundCore?.setupOnScreen = false
         if let accountObserver { NotificationCenter.default.removeObserver(accountObserver) }
         accountObserver = nil
     }

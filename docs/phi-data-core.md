@@ -683,6 +683,7 @@ run again. The records are read before the stores close and again after.
 | Refused while | Read from |
 | --- | --- |
 | An import of legacy data or of another browser's data runs | `AccountDataCore`'s import turn, `ImportTargetLock` |
+| The setup sheet of Settings → Sync is open, on any page: its flow keeps the session that a backup closes | `AccountDataCore.setupOnScreen`, which the sheet's model sets |
 | A sync setup, a join, an approval or a start-over is under way in a mounted store | The core's `InspectSetup`: `busy`, or a stage other than not begun, join required, revoked or paired |
 | A removal of this device, a reset or a new setup has not finished, in any account | `sync-cleanup.json` keeps a work to send again, or its barrier has no receipt. The file alone proves nothing: it stays after a finished removal until this Mac is set up again |
 | A replace of the local data has not finished | `pairing-replace.json` exists |

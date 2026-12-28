@@ -228,6 +228,12 @@ final class AccountDataCore: @unchecked Sendable {
         return made
     }
     @MainActor private var madeStartOverRequests: DataCoreStartOverCenter?
+    /// Whether the setup sheet of Settings → Sync shows for this account, on
+    /// any page. Its flow keeps the mount's session, so the folder is not at
+    /// rest (`workOnFolder`), and no start-over alert covers it.
+    @MainActor var setupOnScreen = false {
+        didSet { startOverRequests?.setupOnScreen = setupOnScreen }
+    }
     /// Feed it from the sync status and the ends of the rounds.
     private var startOverFollow: [DataCoreSyncStatusObservation] = []
     /// Asks for the passphrases again when the unlock reaches `ready`.
@@ -1261,12 +1267,14 @@ final class AccountDataCore: @unchecked Sendable {
 
     /// Whether a mount or an import of this process has work on the data
     /// folder that a copy or a replacement must not cut (`DataCoreFolderRest`):
-    /// an import that runs, or a setup that is under way in a mounted store.
-    /// It throws when a mounted store does not say how its setup stands.
+    /// an import that runs, an open setup sheet, or a setup that is under way
+    /// in a mounted store. It throws when a mounted store does not say how its
+    /// setup stands.
     static func workOnFolder() async throws -> DataCoreFolderRest.Busy? {
         for core in registryLock.withLock({ Array(registry.values) }) {
             let (importing, mount) = core.lock.withLock { (core.importTurn.runs, core.opening) }
             if importing { return .importing }
+            if await core.setupOnScreen { return .settingUp }
             // A store that does not open has no setup that runs.
             guard core.syncAllowed, let session = try? await mount?.value else { continue }
             if DataCoreFolderRest.settingUp(try await session.inspectSetup()) { return .settingUp }

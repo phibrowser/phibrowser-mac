@@ -6,7 +6,30 @@ import Foundation
 
 /// Phi commands offered in the V2 omnibox. Chromium ranks them by title and
 /// keywords and forwards the chosen raw value back for execution.
+/// Command mode lists them in declaration order.
 enum OmniboxCommand: String, CaseIterable {
+    case copyURL
+    case sharePage
+    case captureFullPage
+    case captureArea
+    case saveToFolio
+    case toggleReaderView
+    case duplicateTab
+    case muteSite
+    case reopenClosedTab
+    case newIncognitoWindow
+    case newIncognitoSpace
+    case newKioskWindow
+    case organizeTabs
+    case clearAllTabs
+    case toggleChat
+    case newConversation
+    case openLibrary
+    case openHistory
+    case openDownloads
+    case openBookmarkManager
+    case openSettings
+    case clearBrowsingData
     case manageExtensions
     case newSplitView
     case addVerticalSplitView
@@ -21,6 +44,72 @@ enum OmniboxCommand: String, CaseIterable {
 
     var title: String {
         switch self {
+        case .copyURL:
+            return NSLocalizedString("omnibox.command.copyURL", value: "Copy URL",
+                comment: "Omnibox commands - Copies the current page's URL")
+        case .sharePage:
+            return NSLocalizedString("omnibox.command.sharePage", value: "Share page",
+                comment: "Omnibox commands - Opens the system share menu for the current page")
+        case .captureFullPage:
+            return NSLocalizedString("omnibox.command.captureFullPage", value: "Capture full page",
+                comment: "Omnibox commands - Takes a screenshot of the entire current page")
+        case .captureArea:
+            return NSLocalizedString("omnibox.command.captureArea", value: "Capture area",
+                comment: "Omnibox commands - Selects an area of the current page for a screenshot")
+        case .saveToFolio:
+            return NSLocalizedString("omnibox.command.saveToFolio", value: "Save to Folio",
+                comment: "Omnibox commands - Saves the current page to Folio")
+        case .toggleReaderView:
+            return NSLocalizedString("omnibox.command.toggleReaderView", value: "Toggle reader view",
+                comment: "Omnibox commands - Opens or closes Reader for the current page")
+        case .duplicateTab:
+            return NSLocalizedString("omnibox.command.duplicateTab", value: "Duplicate tab",
+                comment: "Omnibox commands - Opens a copy of the current tab")
+        case .muteSite:
+            return NSLocalizedString("omnibox.command.muteSite", value: "Mute site",
+                comment: "Omnibox commands - Mutes or unmutes the current site")
+        case .reopenClosedTab:
+            return NSLocalizedString("omnibox.command.reopenClosedTab", value: "Reopen closed tab",
+                comment: "Omnibox commands - Reopens the most recently closed tab")
+        case .newIncognitoWindow:
+            return NSLocalizedString("omnibox.command.newIncognitoWindow", value: "New Incognito window",
+                comment: "Omnibox commands - Opens a new Incognito window")
+        case .newIncognitoSpace:
+            return NSLocalizedString("omnibox.command.newIncognitoSpace", value: "New Incognito Space",
+                comment: "Omnibox commands - Creates a new Incognito Space")
+        case .newKioskWindow:
+            return NSLocalizedString("omnibox.command.newKioskWindow", value: "New Kiosk window",
+                comment: "Omnibox commands - Asks for a page and opens it in a new Kiosk window")
+        case .organizeTabs:
+            return NSLocalizedString("omnibox.command.organizeTabs", value: "Organize tabs with AI",
+                comment: "Omnibox commands - Groups the open tabs with AI")
+        case .clearAllTabs:
+            return NSLocalizedString("omnibox.command.clearAllTabs", value: "Clear all tabs",
+                comment: "Omnibox commands - Closes ordinary tabs that are not currently displayed")
+        case .toggleChat:
+            return NSLocalizedString("omnibox.command.toggleChat", value: "Toggle chat",
+                comment: "Omnibox commands - Shows or hides the chat panel")
+        case .newConversation:
+            return NSLocalizedString("omnibox.command.newConversation", value: "New conversation",
+                comment: "Omnibox commands - Starts a new conversation in the chat panel")
+        case .openLibrary:
+            return NSLocalizedString("omnibox.command.openLibrary", value: "Library",
+                comment: "Omnibox commands - Shows Library")
+        case .openHistory:
+            return NSLocalizedString("omnibox.command.openHistory", value: "History",
+                comment: "Omnibox commands - Opens the browsing history page")
+        case .openDownloads:
+            return NSLocalizedString("omnibox.command.openDownloads", value: "Downloads",
+                comment: "Omnibox commands - Opens the downloads page")
+        case .openBookmarkManager:
+            return NSLocalizedString("omnibox.command.openBookmarkManager", value: "Bookmark manager",
+                comment: "Omnibox commands - Opens the bookmark manager page")
+        case .openSettings:
+            return NSLocalizedString("omnibox.command.openSettings", value: "Settings",
+                comment: "Omnibox commands - Opens the Settings window")
+        case .clearBrowsingData:
+            return NSLocalizedString("omnibox.command.clearBrowsingData", value: "Clear browsing data",
+                comment: "Omnibox commands - Opens the page for choosing which browsing data to clear")
         case .switchToBalancedMode:
             return NSLocalizedString("omnibox.command.switchToBalancedMode", value: "Switch to balanced mode",
                 comment: "Omnibox commands - Sets the browser layout preference to balanced mode")
@@ -60,6 +149,28 @@ enum OmniboxCommand: String, CaseIterable {
     /// English, so they also match when the title is localized.
     var keywords: [String] {
         switch self {
+        case .copyURL: return ["link", "clipboard"]
+        case .sharePage: return ["send", "airdrop", "link"]
+        case .captureFullPage: return ["screenshot", "image"]
+        case .captureArea: return ["screenshot", "image", "region"]
+        case .saveToFolio: return ["read", "later", "markdown"]
+        case .toggleReaderView: return ["reading", "article"]
+        case .duplicateTab: return ["copy", "clone"]
+        case .muteSite: return ["unmute", "sound", "audio"]
+        case .reopenClosedTab: return ["restore", "undo"]
+        case .newIncognitoWindow: return ["private"]
+        case .newIncognitoSpace: return ["private"]
+        case .newKioskWindow: return ["popup"]
+        case .organizeTabs: return ["group", "tidy", "clean"]
+        case .clearAllTabs: return ["close", "clean"]
+        case .toggleChat: return ["ai", "assistant", "sidebar"]
+        case .newConversation: return ["ai", "chat", "assistant"]
+        case .openLibrary: return ["media", "archive", "spaces"]
+        case .openHistory: return ["visited", "recent"]
+        case .openDownloads: return ["files"]
+        case .openBookmarkManager: return ["bookmarks", "favorites"]
+        case .openSettings: return ["preferences", "options"]
+        case .clearBrowsingData: return ["cookies", "cache", "history", "privacy", "delete"]
         case .switchToBalancedMode: return ["switch", "balanced", "mode", "layout"]
         case .switchToPerformanceMode: return ["switch", "performance", "mode", "layout"]
         case .switchToComfortableMode: return ["switch", "comfortable", "mode", "layout"]
@@ -76,6 +187,28 @@ enum OmniboxCommand: String, CaseIterable {
 
     var symbolName: String {
         switch self {
+        case .copyURL: return "link"
+        case .sharePage: return "square.and.arrow.up"
+        case .captureFullPage: return "camera.viewfinder"
+        case .captureArea: return "rectangle.dashed"
+        case .saveToFolio: return "tray.and.arrow.down"
+        case .toggleReaderView: return "doc.plaintext"
+        case .duplicateTab: return "plus.square.on.square"
+        case .muteSite: return "speaker.slash"
+        case .reopenClosedTab: return "arrow.uturn.backward"
+        case .newIncognitoWindow: return "eyeglasses"
+        case .newIncognitoSpace: return "eyeglasses"
+        case .newKioskWindow: return "macwindow"
+        case .organizeTabs: return "wand.and.stars"
+        case .clearAllTabs: return "xmark.square"
+        case .toggleChat: return "bubble.left.and.bubble.right"
+        case .newConversation: return "square.and.pencil"
+        case .openLibrary: return "books.vertical"
+        case .openHistory: return "clock"
+        case .openDownloads: return "arrow.down.circle"
+        case .openBookmarkManager: return "bookmark"
+        case .openSettings: return "gearshape"
+        case .clearBrowsingData: return "trash"
         case .switchToBalancedMode, .switchToPerformanceMode, .switchToComfortableMode:
             return "rectangle.3.group"
         case .switchToLightMode: return "sun.max"
@@ -86,19 +219,112 @@ enum OmniboxCommand: String, CaseIterable {
         case .addVerticalSplitView, .addTopSplit: return "rectangle.split.1x2"
         }
     }
+
+    /// The action in Settings > Shortcuts this command runs, if it is one.
+    var shortcut: CommandWrapper? {
+        switch self {
+        case .copyURL: return .PHI_COPY_URL
+        case .sharePage: return .PHI_SHARE_PAGE
+        case .captureFullPage: return .PHI_CAPTURE_FULL_PAGE
+        case .captureArea: return .PHI_CAPTURE_AREA
+        case .saveToFolio: return .PHI_SAVE_FOR_LATER
+        case .toggleReaderView: return .PHI_TOGGLE_READER
+        case .duplicateTab: return .IDC_DUPLICATE_TAB
+        case .muteSite: return .IDC_WINDOW_MUTE_SITE
+        case .reopenClosedTab: return .IDC_RESTORE_TAB
+        case .newIncognitoWindow: return .IDC_NEW_INCOGNITO_WINDOW
+        case .newIncognitoSpace: return .PHI_NEW_INCOGNITO_SPACE
+        case .newKioskWindow: return .PHI_NEW_KIOSK_WINDOW
+        case .organizeTabs: return .PHI_FARRINGDON_TOGGLE
+        case .clearAllTabs: return .PHI_CLEAR_ALL_TABS
+        case .toggleChat: return .PHI_TOGGLE_CHATBAR
+        case .newConversation: return .PHI_NEW_CONVERSATION
+        case .openLibrary: return .PHI_TOGGLE_LIBRARY
+        case .openHistory: return .IDC_SHOW_HISTORY
+        case .openDownloads: return .IDC_SHOW_DOWNLOADS
+        case .openBookmarkManager: return .IDC_SHOW_BOOKMARK_MANAGER
+        case .openSettings: return .IDC_OPTIONS
+        case .clearBrowsingData: return .IDC_CLEAR_BROWSING_DATA
+        default: return nil
+        }
+    }
+
+    fileprivate var titleWords: [String] {
+        var words: [String] = []
+        title.enumerateSubstrings(in: title.startIndex..., options: .byWords) { word, _, _, _ in
+            if let word { words.append(word) }
+        }
+        return words
+    }
 }
 
 extension BrowserState {
     @MainActor
     func omniboxCommandCatalog() -> OmniboxNativeCommandSnapshot {
-        .init(status: .complete, entities: OmniboxCommand.allCases
-            .filter { canPerformOmniboxCommand($0) }
+        .init(status: .complete, entities: availableOmniboxCommands
             .map { .init(commandID: $0.rawValue, title: $0.title, keywords: $0.keywords) })
     }
 
     @MainActor
+    private var availableOmniboxCommands: [OmniboxCommand] {
+        OmniboxCommand.allCases.filter { canPerformOmniboxCommand($0) }
+    }
+
+    /// Available commands where every term of `query` starts a title word or
+    /// keyword. Title matches come first; an empty query returns them all.
+    @MainActor
+    func omniboxCommands(matching query: String) -> [OmniboxCommand] {
+        let terms = query.split(whereSeparator: \.isWhitespace)
+        func matches(_ words: [String]) -> Bool {
+            terms.allSatisfy { term in
+                words.contains {
+                    $0.range(of: term, options: [.anchored, .caseInsensitive, .diacriticInsensitive, .widthInsensitive]) != nil
+                }
+            }
+        }
+        let candidates = availableOmniboxCommands.map { (command: $0, titleWords: $0.titleWords) }
+        let titleMatches = candidates.filter { matches($0.titleWords) }
+        let keywordMatches = candidates.filter {
+            !matches($0.titleWords) && matches($0.titleWords + $0.command.keywords)
+        }
+        return (titleMatches + keywordMatches).map(\.command)
+    }
+
+    @MainActor
     func canPerformOmniboxCommand(_ command: OmniboxCommand) -> Bool {
+        if isKioskWindow, command.shortcut?.isUnavailableInKiosk == true { return false }
         switch command {
+        case .copyURL:
+            return omniboxCommandPage != nil && hasCopyableSelectedTabURLs
+        case .sharePage:
+            return PageSharingPresenter.canShare(tab: omniboxCommandPage)
+        case .captureFullPage, .captureArea:
+            return omniboxCommandPage != nil
+                && PageScreenshotService.shared.canCapture(in: self, area: command == .captureArea)
+        case .saveToFolio:
+            return SaveForLaterService.canSave(omniboxCommandPage, in: self)
+        case .toggleReaderView:
+            return omniboxCommandPage != nil
+        case .duplicateTab, .muteSite:
+            return omniboxCommandPage != nil && isChromiumCommandEnabled(command.shortcut)
+        case .reopenClosedTab, .newIncognitoWindow, .clearBrowsingData:
+            return isChromiumCommandEnabled(command.shortcut)
+        case .newIncognitoSpace:
+            return PhiPreferences.GeneralSettings.spacesFeatureEnabled.loadValue()
+        case .newKioskWindow:
+            return ApplicationState.shared.canOpenExternalLinksInKiosk
+        case .organizeTabs:
+            return FarringdonOrganizer.canOrganizeTabs(in: self)
+        case .clearAllTabs:
+            return canClearAllTabs
+        case .toggleChat, .newConversation:
+            return PhiPreferences.AISettings.phiAIEnabled.loadValue() && !isIncognito
+                && !isInPlaceholderMode && groupOverviewState == nil
+                && focusingTab?.aiChatEnabled == true
+        case .openBookmarkManager:
+            return !isIncognito && !isKioskWindow
+        case .openLibrary, .openHistory, .openDownloads, .openSettings:
+            return true
         case .removeSplitView:
             guard !isKioskWindow, !isInPlaceholderMode, groupOverviewState == nil,
                   pendingSplitPreview == nil, let tab = focusingTab,
@@ -112,6 +338,28 @@ extension BrowserState {
         case .addVerticalSplitView, .addTopSplit:
             return canAddOmniboxSplitPane(layout: .horizontal)
         }
+    }
+
+    /// The page a page command acts on; nil on a new tab page.
+    @MainActor
+    private var omniboxCommandPage: Tab? {
+        guard !isInPlaceholderMode, groupOverviewState == nil, let tab = pageCommandTarget,
+              !tab.isNTP, !tab.isShowingNativeNTP else { return nil }
+        return tab
+    }
+
+    @MainActor
+    private func isChromiumCommandEnabled(_ command: CommandWrapper?) -> Bool {
+        guard let command, let bridge = ChromiumLauncher.sharedInstance().bridge else { return false }
+        return bridge.isCommandEnabled(Int32(command.rawValue), windowId: Int64(windowId))
+    }
+
+    /// Runs `command` as its menu item does: Phi's handler first, then Chromium's.
+    @MainActor
+    private func performShortcutCommand(_ command: CommandWrapper) {
+        guard let window = windowController?.window,
+              !CommandDispatcher.dispatchCommand(Int32(command.rawValue), window: window) else { return }
+        ChromiumLauncher.sharedInstance().bridge?.executeCommand(Int32(command.rawValue), windowId: Int64(windowId))
     }
 
     /// A pane joining the focused tab's split takes that split's layout, so
@@ -145,6 +393,19 @@ extension BrowserState {
         }
         AppLogInfo("[OmniboxNative] perform command=\(command.rawValue)")
         switch command {
+        case .openSettings:
+            AppController.shared?.showPreferences(nil)
+        case .toggleChat:
+            toggleAIChat(trigger: .shortcut)
+        case .newConversation:
+            // A panel opened for the first time already starts a new conversation.
+            if focusingTab?.aiChatCollapsed == true { toggleAIChat(false, trigger: .shortcut) }
+            AppController.shared?.newConversation(nil)
+        case .copyURL, .sharePage, .captureFullPage, .captureArea, .saveToFolio, .toggleReaderView,
+             .duplicateTab, .muteSite, .reopenClosedTab, .newIncognitoWindow, .newIncognitoSpace,
+             .newKioskWindow, .organizeTabs, .clearAllTabs, .openLibrary, .openHistory, .openDownloads,
+             .openBookmarkManager, .clearBrowsingData:
+            if let shortcut = command.shortcut { performShortcutCommand(shortcut) }
         case .switchToBalancedMode:
             PhiPreferences.GeneralSettings.saveLayoutMode(.balanced)
         case .switchToPerformanceMode:

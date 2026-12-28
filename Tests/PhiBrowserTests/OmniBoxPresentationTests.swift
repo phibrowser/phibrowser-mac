@@ -73,6 +73,39 @@ final class OmniBoxPresentationTests: XCTestCase {
         try FileManager.default.removeItem(at: directory)
     }
 
+    func testEscapeLeavesAModeBeforeItClosesTheOmnibox() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let store = LocalStore(account: Account(userID: UUID().uuidString), storeDirectoryURL: directory)
+        let state = BrowserState(windowId: UUID().hashValue, localStore: store, profileId: "Default")
+        let container = OmniBoxContainerViewController(browserState: state)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView?.addSubview(container.view)
+        container.view.frame = try XCTUnwrap(window.contentView).bounds
+        await drainUpdates()
+
+        container.showOmniBox(fromAddressBar: false)
+        let omnibox = try XCTUnwrap(container.omniBoxController)
+        let editor = try XCTUnwrap(window.firstResponder as? NSTextView)
+        let escape = try keyEvent(window: window)
+        editor.doCommand(by: #selector(NSTextView.insertTab(_:)))
+        XCTAssertTrue(omnibox.fieldTakesEscape)
+        XCTAssertTrue(container.handleKeyboardEvent(escape) === escape, "The field leaves the mode")
+        XCTAssertTrue(container.hasShown)
+
+        editor.keyDown(with: escape)
+        XCTAssertFalse(omnibox.fieldTakesEscape)
+        XCTAssertTrue(container.hasShown)
+        XCTAssertNil(container.handleKeyboardEvent(escape))
+        XCTAssertFalse(container.hasShown)
+
+        window.close()
+        try await store.closeForAccountDirectoryRemoval()
+        try FileManager.default.removeItem(at: directory)
+    }
+
     private func keyEvent(window: NSWindow, type: NSEvent.EventType = .keyDown,
                           keyCode: UInt16 = 53, characters: String = "\u{1b}",
                           modifiers: NSEvent.ModifierFlags = [], isRepeat: Bool = false) throws -> NSEvent {

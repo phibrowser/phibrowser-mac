@@ -125,6 +125,7 @@ protocol OmniBoxTextFieldDelegate: AnyObject {
     func omniBoxTextFieldDidReceiveEnterEvent(_ textField: OmniBoxTextField, commandKeyPressed: Bool) -> Bool
     func omniBoxTextFieldDidReceiveTabEvent(_ textField: OmniBoxTextField) -> Bool
     func omniBoxTextFieldDidReceiveEmptyBackspaceEvent(_ textField: OmniBoxTextField) -> Bool
+    func omniBoxTextFieldDidReceiveEscapeEvent(_ textField: OmniBoxTextField) -> Bool
 }
 
 class OmniBoxTextField: NSView {
@@ -433,6 +434,10 @@ extension OmniBoxTextField: NSTextFieldDelegate {
         }
         if commandSelector == #selector(NSTextView.deleteBackward(_:)), textView.string.isEmpty,
            omniBoxDelegate?.omniBoxTextFieldDidReceiveEmptyBackspaceEvent(self) == true {
+            return true
+        }
+        if commandSelector == #selector(NSResponder.cancelOperation(_:)),
+           omniBoxDelegate?.omniBoxTextFieldDidReceiveEscapeEvent(self) == true {
             return true
         }
         

@@ -21,6 +21,10 @@ enum Tinker {
         case compactPinnedTabs = "tinkerCompactPinnedTabs"
         case balancedBookmarkBar = "tinkerBalancedBookmarkBar"
         case balancedAlwaysShowBookmarkBar = "tinkerBalancedAlwaysShowBookmarkBar"
+        case glassWindow = "tinkerGlassWindow"
+        case glassWindowStyle = "tinkerGlassWindowStyle"
+        case glassWindowThemeOpacity = "tinkerGlassWindowThemeOpacity"
+        case glassOmnibox = "tinkerGlassOmnibox"
         case hiddenBalancedHeaderItems = "tinkerHiddenBalancedHeaderItems"
         case balancedHeaderOrder = "tinkerBalancedHeaderOrder"
         case hiddenComfortableHeaderItems = "tinkerHiddenComfortableHeaderItems"
@@ -32,6 +36,8 @@ enum Tinker {
     static let pageMarginRange = 0...16
     static let pageCornerRadiusRange = 0...20
     static let pinnedTabColumnsRange = 3...8
+    /// In percent.
+    static let glassWindowThemeOpacityRange = 0...100
     private static let textSizeKeys: Set<Key> = [.sidebarTextSize, .addressBarTextSize, .omniboxTextSize]
 
     /// Stores `value`, or goes back to the default when it is nil.
@@ -96,6 +102,31 @@ enum Tinker {
 
     static func balancedBookmarkBar(from defaults: UserDefaults = .standard) -> Bool {
         defaults.bool(forKey: Key.balancedBookmarkBar.rawValue)
+    }
+
+    enum GlassStyle: String, CaseIterable {
+        case clear, regular
+    }
+
+    /// Liquid Glass behind the whole browser window, floating sidebar included.
+    struct WindowGlass: Equatable {
+        var style = GlassStyle.clear
+        /// How opaque the theme's color is over the glass, 0...1. Nil keeps
+        /// the theme's own opacity.
+        var themeOpacity: CGFloat?
+    }
+
+    static func windowGlass(from defaults: UserDefaults = .standard) -> WindowGlass? {
+        guard defaults.bool(forKey: Key.glassWindow.rawValue) else { return nil }
+        return WindowGlass(
+            style: defaults.string(forKey: Key.glassWindowStyle.rawValue).flatMap(GlassStyle.init) ?? .clear,
+            themeOpacity: integer(.glassWindowThemeOpacity, in: glassWindowThemeOpacityRange, from: defaults)
+                .map { CGFloat($0) / 100 }
+        )
+    }
+
+    static func glassOmnibox(from defaults: UserDefaults = .standard) -> Bool {
+        defaults.bool(forKey: Key.glassOmnibox.rawValue)
     }
 
     /// The layouts whose page header Tinker arranges, each on its own.

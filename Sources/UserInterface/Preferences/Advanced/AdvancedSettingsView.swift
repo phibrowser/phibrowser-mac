@@ -451,7 +451,7 @@ struct AdvancedSettingsView: View {
                 }
                 Spacer(minLength: 12)
                 Button(NSLocalizedString("settings.advanced.tinker.openButton", value: "Open", comment: "Advanced settings - Button that opens the Tinker panel")) {
-                    TinkerPanelPresenter.shared.show()
+                    DispatchQueue.main.async { TinkerPanelPresenter.shared.show() }
                 }
                 .accessibilityIdentifier("settings.tinker.open")
             }

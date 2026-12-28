@@ -154701,6 +154701,102 @@
         }
       }
     },
+    "tinker.glass.omnibox" : {
+      "comment" : "Tinker panel - Switch that gives the Omnibox a Liquid Glass background",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Omnibox"
+          }
+        }
+      }
+    },
+    "tinker.glass.sectionTitle" : {
+      "comment" : "Tinker panel - Title of the section that chooses which parts of the browser use Apple's Liquid Glass material; keep Apple's name for it",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Liquid Glass"
+          }
+        }
+      }
+    },
+    "tinker.glass.style.clear" : {
+      "comment" : "Tinker panel - Liquid Glass style option: Apple's clear glass, which shows most of what is behind it",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Clear"
+          }
+        }
+      }
+    },
+    "tinker.glass.style.regular" : {
+      "comment" : "Tinker panel - Liquid Glass style option: Apple's regular glass, which blurs what is behind it more",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Regular"
+          }
+        }
+      }
+    },
+    "tinker.glass.window" : {
+      "comment" : "Tinker panel - Switch that makes the browser window's background, behind the sidebar and around the page, Liquid Glass",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Window background"
+          }
+        }
+      }
+    },
+    "tinker.glass.windowOffNote" : {
+      "comment" : "Tinker panel - Tooltip of the dimmed glass style menu and theme color slider while the Window background switch above them is off",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Turn on Liquid Glass for the window background first."
+          }
+        }
+      }
+    },
+    "tinker.glass.windowStyle" : {
+      "comment" : "Tinker panel - Menu for which of Apple's two Liquid Glass styles the window background uses",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Window glass style"
+          }
+        }
+      }
+    },
+    "tinker.glass.windowThemeColor" : {
+      "comment" : "Tinker panel - Slider for how strongly the Space's theme color shows over the window's Liquid Glass, in percent; 0% is glass with no color",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Window theme color"
+          }
+        }
+      }
+    },
     "tinker.header.alwaysShownCaption" : {
       "comment" : "Tinker panel - Caption naming the part of the page header under the pointer when it can be moved but not hidden; %@ is its name, such as Address bar",
       "extractionState" : "extracted_with_value",

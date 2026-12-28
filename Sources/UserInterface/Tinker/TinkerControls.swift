@@ -6,7 +6,7 @@
 import AppKit
 import SwiftUI
 
-/// Slider over whole points. It snaps to each one with a light tap and marks
+/// Slider over whole steps. It snaps to each one with a light tap and marks
 /// the default. Drawn here because a system slider turns gray whenever the
 /// browser window, whose changes the user is watching, is the key window.
 struct TinkerSlider: View {
@@ -18,6 +18,7 @@ struct TinkerSlider: View {
     let value: Int
     let defaultValue: Int
     let range: ClosedRange<Int>
+    var step = 1
     let valueText: String
     let onChange: (Int) -> Void
 
@@ -65,7 +66,7 @@ struct TinkerSlider: View {
                         isFocused = true
                         let position = (drag.location.x - Self.thumbDiameter / 2) / travel
                         let span = CGFloat(range.upperBound - range.lowerBound)
-                        change(to: range.lowerBound + Int((position * span).rounded()))
+                        change(to: range.lowerBound + Int((position * span / CGFloat(step)).rounded()) * step)
                     }
             )
         }
@@ -74,13 +75,13 @@ struct TinkerSlider: View {
         .focusable()
         .focused($isFocused)
         .focusEffectDisabled()
-        .onKeyPress(.leftArrow) { change(to: value - 1); return .handled }
-        .onKeyPress(.rightArrow) { change(to: value + 1); return .handled }
+        .onKeyPress(.leftArrow) { change(to: value - step); return .handled }
+        .onKeyPress(.rightArrow) { change(to: value + step); return .handled }
         .accessibilityRepresentation {
             Slider(
                 value: Binding(get: { Double(value) }, set: { change(to: Int($0.rounded())) }),
                 in: Double(range.lowerBound)...Double(range.upperBound),
-                step: 1
+                step: Double(step)
             ) {
                 Text(title)
             }

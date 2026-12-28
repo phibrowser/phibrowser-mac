@@ -46,14 +46,18 @@ final class TinkerPanelPresenter {
 
     private var panel: NSPanel?
 
+    /// Closes Settings, so a control in it calls this on the next run loop
+    /// turn.
     func show() {
+        // The page whose changes the user is about to watch: its window is the
+        // main one from here on, as the panel never is, and looks active.
+        let browserWindow = BrowserWindowControllersManager.shared.activeWindowController?.window
+        browserWindow?.makeKeyAndOrderFront(nil)
+        AppController.shared.settingsWindowController?.close()
         if let panel, panel.isVisible {
             panel.makeKeyAndOrderFront(nil)
             return
         }
-        // Settings would cover the page whose changes the user is about to watch.
-        let browserWindow = BrowserWindowControllersManager.shared.activeWindowController?.window
-        browserWindow?.orderFront(nil)
         let panel = makePanel()
         if !panel.setFrameUsingName(Self.frameName),
            let visibleFrame = (browserWindow?.screen ?? NSScreen.main)?.visibleFrame {
@@ -62,6 +66,9 @@ final class TinkerPanelPresenter {
                 y: visibleFrame.maxY - 24
             ))
         }
+        if let visibleFrame = (panel.screen ?? browserWindow?.screen ?? NSScreen.main)?.visibleFrame {
+            panel.setFrame(Self.fitting(panel.frame, in: visibleFrame), display: false)
+        }
         panel.setFrameAutosaveName(Self.frameName)
         self.panel = panel
         panel.makeKeyAndOrderFront(nil)
@@ -69,10 +76,17 @@ final class TinkerPanelPresenter {
         panel.makeFirstResponder(nil)
     }
 
+    /// `frame`, shortened from its bottom to stay within `visibleFrame`.
+    static func fitting(_ frame: NSRect, in visibleFrame: NSRect) -> NSRect {
+        let top = min(frame.maxY, visibleFrame.maxY)
+        let height = min(frame.height, max(top - visibleFrame.minY, TinkerView.minHeight))
+        return NSRect(x: frame.minX, y: top - height, width: frame.width, height: height)
+    }
+
     func makePanel() -> NSPanel {
         let panel = TinkerPanel(
             contentRect: .zero,
-            styleMask: [.titled, .closable, .fullSizeContentView],
+            styleMask: [.titled, .closable, .resizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )

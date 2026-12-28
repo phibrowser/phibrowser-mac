@@ -26,6 +26,12 @@ struct TinkerView: View {
     @AppStorage(Tinker.Key.pinnedTabColumns.rawValue) private var pinnedTabColumns: Int?
     @AppStorage(Tinker.Key.compactPinnedTabs.rawValue) private var compactPinnedTabs = false
     @AppStorage(Tinker.Key.balancedBookmarkBar.rawValue) private var balancedBookmarkBar = false
+    @AppStorage(Tinker.Key.glassWindow.rawValue) private var glassWindow = false
+    @AppStorage(Tinker.Key.glassWindowStyle.rawValue) private var glassWindowStyle = Tinker.GlassStyle.clear
+    @AppStorage(Tinker.Key.glassWindowThemeOpacity.rawValue) private var glassWindowThemeOpacity: Int?
+    @AppStorage(Tinker.Key.glassOmnibox.rawValue) private var glassOmnibox = false
+    @Environment(\.phiTheme) private var theme
+    @Environment(\.phiAppearance) private var appearance
     @State private var headers = Self.loadHeaders()
     @State private var headerLayout = Self.headerLayout(for: PhiPreferences.GeneralSettings.loadLayoutMode())
 
@@ -41,7 +47,35 @@ struct TinkerView: View {
         return NSLocalizedString("tinker.sidebar.comfortableNote", value: "The Comfortable layout has no sidebar.", comment: "Tinker panel - Tooltip of the dimmed adjustments that only affect the sidebar while the Comfortable layout, which has no sidebar, is in use")
     }
 
+    static let minHeight: CGFloat = 240
+    @State private var contentHeight: CGFloat?
+
     var body: some View {
+        ScrollView {
+            content
+                .onGeometryChange(for: CGFloat.self, of: \.size.height) { contentHeight = $0 }
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .frame(width: 460)
+        .frame(minHeight: Self.minHeight, maxHeight: contentHeight ?? .infinity)
+        // Off the title bar's edge, or the content would scroll under the title.
+        .padding(.top, 1)
+        .background {
+            Color.clear
+                .themedBackground(PhiPreferences.fixedWindowBackground)
+                .ignoresSafeArea()
+        }
+        // The tab strip's menu changes some of Comfortable's buttons too.
+        .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
+            .receive(on: DispatchQueue.main)) { _ in
+            headers = Self.loadHeaders()
+        }
+        .onChange(of: layoutModeRawValue) {
+            headerLayout = Self.headerLayout(for: PhiPreferences.GeneralSettings.loadLayoutMode())
+        }
+    }
+
+    private var content: some View {
         VStack(alignment: .leading, spacing: 16) {
             section(NSLocalizedString("tinker.page.sectionTitle", value: "Page", comment: "Tinker panel - Title of the section that adjusts the margin and corners of the web page area")) {
                 sliderRow(
@@ -130,6 +164,48 @@ struct TinkerView: View {
                 )
             }
 
+            if #available(macOS 26.0, *) {
+                section(NSLocalizedString("tinker.glass.sectionTitle", value: "Liquid Glass", comment: "Tinker panel - Title of the section that chooses which parts of the browser use Apple's Liquid Glass material; keep Apple's name for it")) {
+                    switchRow(
+                        NSLocalizedString("tinker.glass.window", value: "Window background", comment: "Tinker panel - Switch that makes the browser window's background, behind the sidebar and around the page, Liquid Glass"),
+                        key: .glassWindow, isOn: glassWindow
+                    )
+                    Divider()
+                    row(
+                        NSLocalizedString("tinker.glass.windowStyle", value: "Window glass style", comment: "Tinker panel - Menu for which of Apple's two Liquid Glass styles the window background uses"),
+                        resets: .glassWindowStyle, isChanged: glassWindowStyle != .clear,
+                        unavailableNote: windowGlassUnavailableNote
+                    ) { title in
+                        Picker(title, selection: Binding(
+                            get: { glassWindowStyle },
+                            set: { Tinker.set($0 == .clear ? nil : $0.rawValue, for: .glassWindowStyle) }
+                        )) {
+                            Text(NSLocalizedString("tinker.glass.style.clear", value: "Clear", comment: "Tinker panel - Liquid Glass style option: Apple's clear glass, which shows most of what is behind it"))
+                                .tag(Tinker.GlassStyle.clear)
+                            Text(NSLocalizedString("tinker.glass.style.regular", value: "Regular", comment: "Tinker panel - Liquid Glass style option: Apple's regular glass, which blurs what is behind it more"))
+                                .tag(Tinker.GlassStyle.regular)
+                        }
+                        .labelsHidden()
+                        .pickerStyle(.menu)
+                        .fixedSize()
+                    }
+                    Divider()
+                    sliderRow(
+                        NSLocalizedString("tinker.glass.windowThemeColor", value: "Window theme color", comment: "Tinker panel - Slider for how strongly the Space's theme color shows over the window's Liquid Glass, in percent; 0% is glass with no color"),
+                        key: .glassWindowThemeOpacity, stored: glassWindowThemeOpacity,
+                        fallback: Int((theme.windowOverlayOpacity(for: appearance) * 100).rounded()),
+                        range: Tinker.glassWindowThemeOpacityRange, step: 5,
+                        valueText: { (Double($0) / 100).formatted(.percent.precision(.fractionLength(0))) },
+                        unavailableNote: windowGlassUnavailableNote
+                    )
+                    Divider()
+                    switchRow(
+                        NSLocalizedString("tinker.glass.omnibox", value: "Omnibox", comment: "Tinker panel - Switch that gives the Omnibox a Liquid Glass background"),
+                        key: .glassOmnibox, isOn: glassOmnibox
+                    )
+                }
+            }
+
             section(
                 NSLocalizedString("tinker.header.sectionTitle", value: "Header buttons", comment: "Tinker panel - Title of the section that chooses which buttons the page header shows, and in what order; tabs beside it switch between the layouts"),
                 accessory: HStack(spacing: 8) {
@@ -145,23 +221,8 @@ struct TinkerView: View {
             footer
         }
         .padding(.horizontal, 20)
-        .padding(.top, 8)
+        .padding(.top, 7)
         .padding(.bottom, 20)
-        .frame(width: 460)
-        .fixedSize(horizontal: false, vertical: true)
-        .background {
-            Color.clear
-                .themedBackground(PhiPreferences.fixedWindowBackground)
-                .ignoresSafeArea()
-        }
-        // The tab strip's menu changes some of Comfortable's buttons too.
-        .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
-            .receive(on: DispatchQueue.main)) { _ in
-            headers = Self.loadHeaders()
-        }
-        .onChange(of: layoutModeRawValue) {
-            headerLayout = Self.headerLayout(for: PhiPreferences.GeneralSettings.loadLayoutMode())
-        }
     }
 
     // MARK: Header buttons
@@ -209,10 +270,16 @@ struct TinkerView: View {
         }
     }
 
+    private var windowGlassUnavailableNote: String? {
+        glassWindow ? nil
+            : NSLocalizedString("tinker.glass.windowOffNote", value: "Turn on Liquid Glass for the window background first.", comment: "Tinker panel - Tooltip of the dimmed glass style menu and theme color slider while the Window background switch above them is off")
+    }
+
     private var hasChanges: Bool {
         pageMargin != nil || fullScreenWithoutMargin || pageCornerRadius != nil
             || sidebarTextSize != nil || addressBarTextSize != nil || omniboxTextSize != nil
             || pinnedTabColumns != nil || compactPinnedTabs || balancedBookmarkBar
+            || glassWindow || glassWindowStyle != .clear || glassWindowThemeOpacity != nil || glassOmnibox
             || headers.contains { $0.value != .standard(in: $0.key) }
     }
 
@@ -281,16 +348,15 @@ struct TinkerView: View {
         stored: Int?,
         fallback: Int,
         range: ClosedRange<Int>,
+        step: Int = 1,
+        valueText: (Int) -> String = pointText,
         unavailableNote: String? = nil
     ) -> some View {
         let value = min(max(stored ?? fallback, range.lowerBound), range.upperBound)
-        let valueText = String(
-            format: NSLocalizedString("tinker.pointValue", value: "%lld pt", comment: "Tinker panel - A size in points beside its slider; %lld is a whole number"),
-            value
-        )
+        let valueText = valueText(value)
         return row(title, resets: key, isChanged: stored != nil, unavailableNote: unavailableNote) { title in
             TinkerSlider(
-                title: title, value: value, defaultValue: fallback, range: range, valueText: valueText
+                title: title, value: value, defaultValue: fallback, range: range, step: step, valueText: valueText
             ) {
                 // Back at the default there is nothing left to override.
                 Tinker.set($0 == fallback ? nil : $0, for: key)
@@ -302,6 +368,13 @@ struct TinkerView: View {
                 .frame(width: 36, alignment: .trailing)
                 .accessibilityHidden(true)
         }
+    }
+
+    private static func pointText(_ value: Int) -> String {
+        String(
+            format: NSLocalizedString("tinker.pointValue", value: "%lld pt", comment: "Tinker panel - A size in points beside its slider; %lld is a whole number"),
+            value
+        )
     }
 
     private func resetButton(isChanged: Bool, reset: @escaping () -> Void) -> some View {

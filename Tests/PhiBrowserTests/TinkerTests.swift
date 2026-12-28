@@ -74,6 +74,74 @@ final class TinkerTests: XCTestCase {
         XCTAssertTrue(PhiPreferences.GeneralSettings.edgeToEdgeWebContent.loadValue(from: defaults))
     }
 
+    func testASeeThroughBackdropFillsItsHostAndTakesTheFillBack() throws {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: .borderless, backing: .buffered, defer: true)
+        let content = try XCTUnwrap(window.contentView)
+        let host = NSView(frame: content.bounds)
+        let backdrop = ColoredVisualEffectView(frame: NSRect(x: 100, y: 0, width: 300, height: 300))
+        backdrop.setStaticFill(.red, paletteColors: [NSColor.red.withAlphaComponent(0.8)])
+        content.addSubview(host)
+        content.addSubview(backdrop)
+        let subviews = backdrop.subviews
+
+        backdrop.seeThrough(fillingInstead: host, opacity: 0.3)
+        XCTAssertNotNil(backdrop.maskImage, "the material is hidden")
+        XCTAssertEqual(host.subviews.map(\.frame), [host.bounds])
+        XCTAssertEqual(try XCTUnwrap(backdrop.presentedFillColor).alpha, 0.3, accuracy: 0.001)
+        backdrop.seeThrough(fillingInstead: host)
+        XCTAssertEqual(try XCTUnwrap(backdrop.presentedFillColor).alpha, 0.8, accuracy: 0.001, "the theme's own")
+        backdrop.removeFromSuperview()
+        content.addSubview(backdrop)
+        XCTAssertEqual(host.subviews.count, 1, "moving the backdrop leaves its fill there")
+
+        backdrop.endSeeThrough()
+        XCTAssertNil(backdrop.maskImage)
+        XCTAssertTrue(host.subviews.isEmpty)
+        XCTAssertEqual(backdrop.subviews, subviews)
+        XCTAssertEqual(try XCTUnwrap(backdrop.presentedFillColor).alpha, 0.8, accuracy: 0.001)
+    }
+
+    func testThePanelScrollsWhereItDoesNotFit() throws {
+        let screen = NSRect(x: 0, y: 0, width: 1440, height: 800)
+        XCTAssertEqual(TinkerPanelPresenter.fitting(NSRect(x: 900, y: -120, width: 460, height: 896), in: screen),
+                       NSRect(x: 900, y: 0, width: 460, height: 776))
+        let fits = NSRect(x: 900, y: 100, width: 460, height: 500)
+        XCTAssertEqual(TinkerPanelPresenter.fitting(fits, in: screen), fits)
+
+        let panel = TinkerPanelPresenter.shared.makePanel()
+        panel.alphaValue = 0
+        panel.orderFront(nil)
+        defer { panel.close() }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+        let full = panel.frame.size
+        XCTAssertEqual(full.width, 460)
+        XCTAssertGreaterThan(full.height, 700, "opens showing everything")
+        panel.setContentSize(NSSize(width: 600, height: full.height + 300))
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        XCTAssertEqual(panel.frame.size, full, "no wider, and no taller than its content")
+        panel.setContentSize(NSSize(width: 460, height: 420))
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        XCTAssertEqual(panel.frame.height, 420)
+    }
+
+    func testWindowGlass() {
+        Tinker.set(30, for: .glassWindowThemeOpacity, in: defaults)
+        Tinker.set("regular", for: .glassWindowStyle, in: defaults)
+        XCTAssertNil(Tinker.windowGlass(from: defaults), "only with the switch on")
+        Tinker.set(true, for: .glassWindow, in: defaults)
+        XCTAssertEqual(Tinker.windowGlass(from: defaults), .init(style: .regular, themeOpacity: 0.3))
+        Tinker.set(nil, for: .glassWindowThemeOpacity, in: defaults)
+        Tinker.set(nil, for: .glassWindowStyle, in: defaults)
+        XCTAssertEqual(Tinker.windowGlass(from: defaults), .init(style: .clear, themeOpacity: nil))
+        Tinker.set(0, for: .glassWindowThemeOpacity, in: defaults)
+        XCTAssertEqual(Tinker.windowGlass(from: defaults)?.themeOpacity, 0, "no color is not the default")
+
+        let fill = [NSColor.red.withAlphaComponent(0.8), NSColor.blue.withAlphaComponent(0.4)]
+        let alphas = ColoredVisualEffectView.glassFill(fill, opacity: 0.3).map(\.alphaComponent)
+        XCTAssertEqual(alphas[0], 0.3, accuracy: 0.001)
+        XCTAssertEqual(alphas[1], 0.15, accuracy: 0.001, "the accent stays half as strong")
+    }
+
     func testTextSizeChangesPostTheSharedNotification() {
         let posted = expectation(forNotification: InterfaceTextSize.didChangeNotification, object: nil)
         posted.expectedFulfillmentCount = 3

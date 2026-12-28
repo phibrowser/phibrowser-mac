@@ -157,6 +157,60 @@ class ColoredVisualEffectView: NSVisualEffectView {
         didSet { updateColor() }
     }
 
+    private var isSeeThrough = false
+    private var glassFillOpacity: CGFloat?
+
+    /// Where the fill is drawn: here, or over the Liquid Glass behind the
+    /// window's content.
+    private weak var fillHost: NSView?
+
+    /// Leaves this view clear, for the window's Liquid Glass to show through.
+    /// Its fill goes on filling `host` instead, at `opacity` if there is one;
+    /// with no host it is not drawn at all.
+    func seeThrough(fillingInstead host: NSView? = nil, opacity: CGFloat? = nil) {
+        // Only an empty mask hides the material and not the subviews too.
+        if !isSeeThrough { maskImage = Self.emptyMask }
+        isSeeThrough = true
+        glassFillOpacity = opacity
+        colorView.isHidden = host == nil
+        placeFill(in: host ?? self)
+        updateColor()
+    }
+
+    func endSeeThrough() {
+        guard isSeeThrough else { return }
+        isSeeThrough = false
+        maskImage = nil
+        glassFillOpacity = nil
+        colorView.isHidden = false
+        placeFill(in: self)
+        updateColor()
+    }
+
+    private func placeFill(in host: NSView) {
+        guard colorView.superview !== host else { return }
+        fillHost = host === self ? nil : host
+        colorView.frame = host.bounds
+        host.addSubview(colorView, positioned: host === self ? .below : .above, relativeTo: nil)
+        needsLayout = true
+    }
+
+    /// `colors` with the first one, the fill's base, at `opacity` and the
+    /// accents as strong beside it as before.
+    static func glassFill(_ colors: [NSColor], opacity: CGFloat) -> [NSColor] {
+        let base = colors.first?.alphaComponent ?? 0
+        return colors.map { $0.withAlphaComponent(base > 0 ? opacity * min($0.alphaComponent / base, 1) : opacity) }
+    }
+
+    private static let emptyMask: NSImage = {
+        // With caps AppKit stretches the mask; without, it renders it again at
+        // the view's full size on every resize.
+        let image = NSImage(size: NSSize(width: 3, height: 3), flipped: false) { _ in true }
+        image.capInsets = NSEdgeInsets(top: 1, left: 1, bottom: 1, right: 1)
+        image.resizingMode = .stretch
+        return image
+    }()
+
     /// Align split navigation backdrops to one continuous palette.
     weak var paletteCoordinateView: NSView? {
         didSet { needsLayout = true }
@@ -222,7 +276,7 @@ class ColoredVisualEffectView: NSVisualEffectView {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         // Keep the color view behind all visual-effect content.
-        if colorView.superview != self {
+        if fillHost == nil, colorView.superview != self {
             addSubview(colorView, positioned: .below, relativeTo: nil)
         }
         if themedBackgroundColor != nil {
@@ -296,9 +350,10 @@ class ColoredVisualEffectView: NSVisualEffectView {
             : staticPaletteColors ?? (noise > 0 ? [makeBackgroundColor()] : nil)
         if let navigationColors {
             colorView.layer?.backgroundColor = nil
-            let colors = navigationColors.map {
+            var colors = navigationColors.map {
                 $0.withAlphaComponent(colorAlphaComponent ?? $0.alphaComponent)
             }
+            if let glassFillOpacity { colors = Self.glassFill(colors, opacity: glassFillOpacity) }
             if colors != renderedPaletteColors {
                 paletteLayer.setColors(colors)
                 renderedPaletteColors = colors

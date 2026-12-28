@@ -131,10 +131,58 @@ final class ShellSplitViewController: NSViewController {
             .store(in: &cancellables)
         updateLayoutForHorizontalTabs()
         floatingSidebarHost.install(in: self)
+        updateWindowGlass()
+        NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
+            .map { _ in Tinker.windowGlass() }
+            .removeDuplicates()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.updateWindowGlass() }
+            .store(in: &cancellables)
         contentHost.view.postsFrameChangedNotifications = true
         NotificationCenter.default.publisher(for: NSView.frameDidChangeNotification, object: contentHost.view)
             .sink { [weak self] _ in self?.scheduleToastOverlayInsetsUpdate() }
             .store(in: &cancellables)
+    }
+
+    override func viewWillAppear() {
+        super.viewWillAppear()
+        updateWindowGlass()
+    }
+
+    /// Liquid Glass (Tinker) with the theme's fill on it, behind everything in
+    /// the window. One piece: glass per pane would show its rim between them,
+    /// and two fills would add up where the panes overlap during a toggle.
+    private var windowGlass: NSView?
+
+    private func updateWindowGlass() {
+        guard #available(macOS 26.0, *) else { return }
+        let settings = Tinker.windowGlass()
+        if let settings {
+            let host = windowGlass ?? NSView(frame: view.bounds)
+            let glass = host.subviews.first as? NSGlassEffectView ?? NSGlassEffectView(frame: host.bounds)
+            glass.style = settings.style == .clear ? .clear : .regular
+            if windowGlass == nil {
+                glass.cornerRadius = 0
+                glass.autoresizingMask = [.width, .height]
+                host.addSubview(glass)
+                host.autoresizingMask = [.width, .height]
+                view.addSubview(host, positioned: .below, relativeTo: splitView)
+                windowGlass = host
+            }
+            sidebarHost.backdrop.seeThrough()
+            contentHost.backdrop.seeThrough(fillingInstead: host, opacity: settings.themeOpacity)
+        } else {
+            sidebarHost.backdrop.endSeeThrough()
+            contentHost.backdrop.endSeeThrough()
+            windowGlass?.removeFromSuperview()
+            windowGlass = nil
+        }
+        library?.pane.paintsBackdrop = settings == nil
+        // The material looks through the window's own background to what is
+        // behind the window; glass shows that background instead.
+        guard let window = view.window, window.isOpaque == (settings != nil) else { return }
+        window.isOpaque = settings == nil
+        window.backgroundColor = settings == nil ? .windowBackgroundColor : .clear
     }
 
     /// The window's one toast overlay, over the split and below the floating
@@ -676,7 +724,7 @@ final class ShellSplitViewController: NSViewController {
             : LibrarySlide.Position(pageEdge: width, paneOffset: 0)
         let showsTabs = overTabs && !transitions.isCollapsed
         contentHost.setPageBackdropPaintsPageBackground(true)
-        splitView.movingPageBackdrop = movesPage ? splitView.movingPageBackdrop ?? makeBackdrop(matching: state.pane) : nil
+        splitView.movingPageBackdrop = movesPage && windowGlass == nil ? splitView.movingPageBackdrop ?? makeBackdrop(matching: state.pane) : nil
         librarySlide.run(.init(container: splitView, onRight: sidebarOnRight, pane: state.pane,
                                column: showsTabs ? sidebarHost.view : nil, tabs: showsTabs ? sidebar?.view : nil,
                                page: movesPage ? contentHost.view : nil,
@@ -960,7 +1008,7 @@ extension ShellSplitViewController: LibraryHost {
             start = nil
         }
         let movesPage = pushesPage || librarySlide.movesPage
-        pane.paintsBackdrop = true
+        pane.paintsBackdrop = windowGlass == nil
         library = LibraryState(pane: pane, width: width, pushedPageInset: pushesPage ? pageEdgeWithoutLibrary : nil)
         splitView.libraryPane = pane
         floatingSidebarHost.setLibraryOpen(true)

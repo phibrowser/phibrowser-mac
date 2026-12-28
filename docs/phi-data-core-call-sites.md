@@ -563,7 +563,7 @@ The open-source build uses the core like the other builds ([the integration page
 
 | Site | Before | Now |
 | --- | --- | --- |
-| The setup sheet's way for keys that another device made (`DataCoreSetupFlow`) | A stop page (A3) | The pre-release notice, the account's recovery code (`joinWithRecovery`), the registration, the review, the pairing pages (`evaluatePairing`, `confirmPairing` with the rows' choices) |
+| The setup sheet's way for keys that another device made (`DataCoreSetupFlow`) | A stop page (A3) | The join choice, the account's recovery code (`joinWithRecovery`), the registration, the review, the pairing pages (`evaluatePairing`, `confirmPairing` with the rows' choices) |
 | The setup sheet's Cancel | Closed the sheet | With a staged join: `cancelPairing`, then `cancelJoin`, and the page says whether this Mac stays in the account's devices; without one it closes |
 | Stages `joined`, `pairingStaged` | A stop page | Resumed: registration, review, the pairing pages |
 | `previewReplace`, `replaceLocalData` | — | Not called: "use your account's data" waits for a core slice (the coordinator's decisions of 2026-11-22 on the three points, [Joining an account](phi-data-core.md#joining-an-account-step-a5)). Called since X-Mac, below |

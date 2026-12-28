@@ -137271,30 +137271,6 @@
         }
       }
     },
-    "sync.core.join.notice.message" : {
-      "comment" : "Sync setup - notice before this Mac joins an account; removed at the release",
-      "extractionState" : "extracted_with_value",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "Your account is already set up for sync on another device. This version of Phi is a pre-release: use it only with a test account, not with the account that holds your everyday data."
-          }
-        }
-      }
-    },
-    "sync.core.join.notice.title" : {
-      "comment" : "Sync setup - title of the notice before this Mac joins an account",
-      "extractionState" : "extracted_with_value",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "This is a pre-release version"
-          }
-        }
-      }
-    },
     "sync.core.pairing.addSpaceAsNew" : {
       "comment" : "Sync setup Space matching - a Space of this Mac becomes a new Space of the account",
       "extractionState" : "extracted_with_value",

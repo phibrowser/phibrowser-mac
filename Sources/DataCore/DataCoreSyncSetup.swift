@@ -118,7 +118,7 @@ enum DataCoreSetupProblem: Equatable, Sendable {
     /// the join ran first, or the store holds a way into the account that has
     /// not ended. Also a registration that answers `revoked` after a join
     /// attempt. Said on its own page, so that the join does not go back to
-    /// the notice without a word (the coordinator's ruling of 2026-12-03).
+    /// the join choice without a word (the coordinator's ruling of 2026-12-03).
     case notJoinable
     /// The request to start sync over was not made, or not as asked
     /// (`CONFLICT`, `DEVICE_KNOWN`, `NOT_OFFERED`).
@@ -173,9 +173,6 @@ enum DataCoreSetupPage: Equatable, Sendable {
     /// The code of new keys typed again. `wrongCode` after a code that opens
     /// nothing; `canShowAgain` while the core still holds the code.
     case confirmCode(wrongCode: Bool, canShowAgain: Bool)
-    /// The account's keys were made by another device: the notice of this
-    /// pre-release version, once before each join attempt sends anything.
-    case joinNotice
     /// The account's recovery code, to join it. `wrongCode` after a code that
     /// opens nothing.
     case joinCode(wrongCode: Bool)
@@ -231,7 +228,6 @@ enum DataCoreSetupPage: Equatable, Sendable {
         case .introduction: "introduction"
         case .recoveryCode: "recoveryCode"
         case .confirmCode(let wrong, _): wrong ? "confirmCode(wrong)" : "confirmCode"
-        case .joinNotice: "joinNotice"
         case .joinCode(let wrong): wrong ? "joinCode(wrong)" : "joinCode"
         case .joinMethod: "joinMethod"
         case .waitingForApproval: "waitingForApproval"
@@ -486,7 +482,7 @@ final class DataCoreSetupFlow: ObservableObject {
             case .keysConfirmed, .joined, .pairingStaged: await finish()
             // An enrollment that ended (this Mac must join again, or the
             // service revoked it): the core reads the account first. One with
-            // keys answers `joinRequired`, and the notice shows as before
+            // keys answers `joinRequired`, and the join choice shows
             // (the core's join runs the cleanup it needs, core M6-4 fix A);
             // for one without keys the core runs the reconfiguration and
             // hands out the code of new keys (core open point 63, the
@@ -535,7 +531,7 @@ final class DataCoreSetupFlow: ObservableObject {
                 await finish()
             case .wrongCode: show(.confirmCode(wrongCode: true, canShowAgain: canShowAgain))
             case .nothingToConfirm: await start()
-            case .joinRequired: show(.joinNotice)
+            case .joinRequired: show(.joinMethod)
             case .notSignedIn: show(.problem(.notSignedIn))
             case .unavailable: show(.problem(.unavailable))
             case .deviceKeyMissing: show(.problem(.deviceKeyMissing))
@@ -549,12 +545,6 @@ final class DataCoreSetupFlow: ObservableObject {
         } catch {
             fail(error)
         }
-    }
-
-    /// The notice's Continue: the choice of how this Mac joins.
-    func noticeAccepted() {
-        guard page == .joinNotice else { return }
-        show(.joinMethod)
     }
 
     /// "Enter a recovery code" on the method page or after a request ended.
@@ -683,7 +673,7 @@ final class DataCoreSetupFlow: ObservableObject {
             // (the introduction of new keys).
             case .noAccountKeys: await start()
             // Before the core's M6-4 fix A this went to `start()` and, over
-            // an enrollment that ended, back to the notice without a message.
+            // an enrollment that ended, back to the join choice without a message.
             case .notJoinable: show(.problem(.notJoinable))
             case .notSignedIn: show(.problem(.notSignedIn))
             case .unavailable: show(.problem(.unavailable))
@@ -1178,7 +1168,7 @@ final class DataCoreSetupFlow: ObservableObject {
                 show(.recoveryCode(code))
             case .confirmRecovery: show(.confirmCode(wrongCode: false, canShowAgain: false))
             case .confirmed: await finish()
-            case .joinRequired: show(.joinNotice)
+            case .joinRequired: show(.joinMethod)
             case .notSignedIn: show(.problem(.notSignedIn))
             case .unavailable: show(.problem(.unavailable))
             case .deviceKeyMissing: show(.problem(.deviceKeyMissing))
@@ -1201,8 +1191,8 @@ final class DataCoreSetupFlow: ObservableObject {
             switch try await works.registerDevice(name: deviceName, platform: platform) {
             case .registered: break
             case .nothingToRegister, .confirmRecovery: return await start()
-            case .joinRequired: return show(.joinNotice)
-            // After a join attempt: not the notice again, which would loop
+            case .joinRequired: return show(.joinMethod)
+            // After a join attempt: not the choice again, which would loop
             // without a word (the coordinator's ruling of 2026-12-03).
             case .revoked: return show(.problem(.notJoinable))
             case .notSignedIn: return show(.problem(.notSignedIn))

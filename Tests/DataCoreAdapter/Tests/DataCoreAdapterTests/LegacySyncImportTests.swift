@@ -1335,7 +1335,7 @@ final class LegacySyncImportTests: XCTestCase {
         }
     }
 
-    /// The setup over the imported store: the flow offers the notice and the
+    /// The setup over the imported store: the flow offers the join choice and the
     /// join by recovery code, the join is admitted and pairs.
     @MainActor
     private func joins(_ mounted: Mounted, code: String) async throws {
@@ -1343,7 +1343,7 @@ final class LegacySyncImportTests: XCTestCase {
         XCTAssertEqual(page, .done, "\(notes)")
     }
 
-    /// The setup's notice and the join by recovery code over the imported
+    /// The setup's join choice and the join by recovery code over the imported
     /// store, through the pairing pages: the page it ends on, and the pages
     /// that the flow logged.
     @MainActor
@@ -1352,8 +1352,7 @@ final class LegacySyncImportTests: XCTestCase {
         let flow = DataCoreSetupFlow(works: mounted.session, deviceName: "Imported Mac", note: { notes.add($0) })
         await flow.start()
         if flow.page == .introduction { await flow.begin() }
-        XCTAssertEqual(flow.page, .joinNotice)
-        flow.noticeAccepted()
+        XCTAssertEqual(flow.page, .joinMethod)
         flow.chooseRecoveryCode()
         await flow.join(code)
         for _ in 0..<6 {

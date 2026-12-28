@@ -327,7 +327,7 @@ final class DeviceManagementTests: XCTestCase {
 
     /// Ruling R5 with the account then reset: the setup asks the core's keys
     /// first, the core reconfigures (no request but the read of the account)
-    /// and hands out the code; no notice and no problem page on the way, and
+    /// and hands out the code; no join page and no problem page on the way, and
     /// the setup ends set up and syncing with the same key.
     @MainActor
     func testARevokedMacOverAnAccountWithoutKeysGoesStraightToTheCode() async throws {
@@ -346,25 +346,25 @@ final class DeviceManagementTests: XCTestCase {
         await setup.confirm(code)
         XCTAssertEqual(setup.page, .done, "\(notes.all)")
         XCTAssertEqual(device.keys.activeKey?.rawRepresentation, key.rawRepresentation)
-        XCTAssertFalse(pages(notes).contains { $0.hasPrefix("problem") || $0 == "joinNotice" }, "\(pages(notes))")
+        XCTAssertFalse(pages(notes).contains { $0.hasPrefix("problem") || $0 == "joinMethod" }, "\(pages(notes))")
         try await unlocks(device, until: .ready)
         await device.close()
     }
 
-    /// Ruling R5 with an account that has keys: the notice, after the read of
+    /// Ruling R5 with an account that has keys: the join choice, after the read of
     /// the account alone; no code and no problem page flash first, nothing is
     /// created or cleaned up, and the account's keys stay.
     @MainActor
-    func testARevokedMacOverAnAccountWithKeysGetsTheNoticeWithoutADetour() async throws {
+    func testARevokedMacOverAnAccountWithKeysGetsTheJoinChoiceWithoutADetour() async throws {
         FakeKeyService.reset()
         let device = try await revokedDevice()
         let notes = CleanupNotes()
         let setup = DataCoreSetupFlow(works: device.session, deviceName: "Synthetic Mac", note: { notes.add($0) })
         let before = FakeKeyService.requests.count
         await setup.start()
-        XCTAssertEqual(setup.page, .joinNotice, "\(notes.all)")
+        XCTAssertEqual(setup.page, .joinMethod, "\(notes.all)")
         XCTAssertEqual(keyRequests(since: before), ["GET /keys/v1/account"])
-        XCTAssertEqual(pages(notes), ["checking", "working", "joinNotice"])
+        XCTAssertEqual(pages(notes), ["checking", "working", "joinMethod"])
         XCTAssertTrue(FakeKeyService.holdsAccountKeys)
         let state = try await device.session.inspectSetup()
         XCTAssertEqual(state.stage, .revoked)

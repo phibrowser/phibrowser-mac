@@ -384,7 +384,6 @@ final class ReplaceSessionTests: XCTestCase {
     private func methodPage(_ flow: DataCoreSetupFlow, code: String) async throws -> DataCoreReplaceOffer {
         await flow.start()
         await flow.begin()
-        flow.noticeAccepted()
         flow.chooseRecoveryCode()
         await flow.join(code)
         guard case .method(let offer) = flow.page else {

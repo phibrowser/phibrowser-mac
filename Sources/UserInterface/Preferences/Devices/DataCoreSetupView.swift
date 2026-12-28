@@ -135,17 +135,6 @@ struct DataCoreSetupView: View {
             recoveryCodePage(code)
         case .confirmCode(let wrongCode, let canShowAgain):
             confirmPage(wrongCode: wrongCode, canShowAgain: canShowAgain)
-        case .joinNotice:
-            page(NSLocalizedString("sync.core.join.notice.title", value: "This is a pre-release version",
-                                   comment: "Sync setup - title of the notice before this Mac joins an account"),
-                 NSLocalizedString("sync.core.join.notice.message",
-                                   value: "Your account is already set up for sync on another device. This version of Phi is a pre-release: use it only with a test account, not with the account that holds your everyday data.",
-                                   comment: "Sync setup - notice before this Mac joins an account; removed at the release")) {
-                Button(NSLocalizedString("sync.setup.continue", value: "Continue", comment: "Start sync setup")) {
-                    flow.noticeAccepted()
-                }
-                .buttonStyle(.borderedProminent)
-            }
         case .joinCode(let wrongCode):
             joinPage(wrongCode: wrongCode)
         case .joinMethod:

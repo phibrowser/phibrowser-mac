@@ -665,10 +665,10 @@ final class SyncSetupFlowTests: XCTestCase {
         XCTAssertFalse(kept(setup).contains(works.code))
     }
 
-    /// Step A5: keys that another device made lead to the notice, before any
+    /// Step A5: keys that another device made lead to the join choice, before any
     /// join is sent; the account's code joins, a wrong one stays on its page;
     /// the pairing with choices sends exactly the rows.
-    func testAnAccountOfAnotherDeviceIsJoinedAfterTheNoticeAndPairedWithTheChosenRows() async throws {
+    func testAnAccountOfAnotherDeviceIsJoinedByItsCodeAndPairedWithTheChosenRows() async throws {
         let works = ScriptedSetupWorks()
         works.keys = .joinRequired
         works.reviews = [ScriptedSetupWorks.review(.choicesRequired, view: ScriptedSetupWorks.view)]
@@ -677,12 +677,11 @@ final class SyncSetupFlowTests: XCTestCase {
         let setup = flow(works, notes: notes, paired: { pairedCount += 1 })
         await setup.start()
         await setup.begin()
-        XCTAssertEqual(setup.page, .joinNotice)
+        XCTAssertEqual(setup.page, .joinMethod)
         XCTAssertFalse(works.calls.contains("join"))
-        // The code page is not reached past the notice.
+        // The code page is reached through the choice only.
         await setup.join(works.joinCode)
         XCTAssertFalse(works.calls.contains("join"))
-        setup.noticeAccepted()
         setup.chooseRecoveryCode()
         XCTAssertEqual(setup.page, .joinCode(wrongCode: false))
         await setup.join("WRONG")
@@ -727,7 +726,6 @@ final class SyncSetupFlowTests: XCTestCase {
         let setup = flow(works)
         await setup.start()
         await setup.begin()
-        setup.noticeAccepted()
         setup.chooseRecoveryCode()
         await setup.join(works.joinCode)
         XCTAssertEqual(setup.page, .pairing(.profiles, note: nil))
@@ -793,9 +791,9 @@ final class SyncSetupFlowTests: XCTestCase {
             XCTAssertFalse(closes)
             XCTAssertEqual(setup.page, .cancelled(deviceStays: stays))
             XCTAssertEqual(Array(works.calls.suffix(3)), ["inspect", "cancelPairing", "cancelJoin"])
-            // The next start is a new attempt: the notice again.
+            // The next start is a new attempt: the choice again.
             await setup.start()
-            XCTAssertEqual(setup.page, .joinNotice)
+            XCTAssertEqual(setup.page, .joinMethod)
         }
         // Without a join, Cancel only closes.
         let works = ScriptedSetupWorks()
@@ -807,8 +805,8 @@ final class SyncSetupFlowTests: XCTestCase {
     }
 
     /// An interrupted join or pairing goes on where the core says it stands,
-    /// without the notice again (it was shown before the join was sent).
-    func testAnInterruptedJoinResumesWithoutTheNotice() async {
+    /// without the join choice again (it was made before the join was sent).
+    func testAnInterruptedJoinResumesWithoutTheChoice() async {
         for stage in [Phi_Host_V1_SetupStage.joined, .pairingStaged] {
             let works = ScriptedSetupWorks()
             works.stage = stage
@@ -827,9 +825,9 @@ final class SyncSetupFlowTests: XCTestCase {
             (.confirmRecovery, .confirmCode(wrongCode: false, canShowAgain: false)),
             (.keysConfirmed, .done), (.pairingStaged, .done), (.paired, .done), (.joined, .done),
             // An ended enrollment asks the core's keys first (core open point
-            // 63, ruling R5): an account with keys gives the notice, and a
+            // 63, ruling R5): an account with keys gives the choice, and a
             // revoked Mac joins again (the core's join runs the removal first).
-            (.joinRequired, .joinNotice), (.revoked, .joinNotice),
+            (.joinRequired, .joinMethod), (.revoked, .joinMethod),
             (.unspecified, .problem(.failed)),
         ]
         for (stage, page) in cases {
@@ -841,7 +839,7 @@ final class SyncSetupFlowTests: XCTestCase {
             XCTAssertEqual(setup.page, page, "\(stage)")
         }
         // An ended enrollment over an account without keys: the core hands
-        // out the code of new keys, and the notice is never shown.
+        // out the code of new keys, and the join choice is never shown.
         for stage in [Phi_Host_V1_SetupStage.joinRequired, .revoked] {
             let works = ScriptedSetupWorks()
             works.stage = stage
@@ -850,7 +848,7 @@ final class SyncSetupFlowTests: XCTestCase {
             await setup.start()
             XCTAssertEqual(setup.page, .recoveryCode(works.code), "\(stage)")
             XCTAssertEqual(works.calls, ["inspect", "createKeys"], "\(stage)")
-            XCTAssertFalse(notes.all.contains { $0.contains("joinNotice") }, "\(notes.all)")
+            XCTAssertFalse(notes.all.contains { $0.contains("joinMethod") }, "\(notes.all)")
         }
         let busy = ScriptedSetupWorks()
         busy.busy = true
@@ -874,7 +872,7 @@ final class SyncSetupFlowTests: XCTestCase {
         }
         let keys: [(Phi_Host_V1_AccountKeysState, DataCoreSetupPage)] = [
             (.confirmRecovery, .confirmCode(wrongCode: false, canShowAgain: false)), (.confirmed, .done),
-            (.joinRequired, .joinNotice), (.notSignedIn, .problem(.notSignedIn)),
+            (.joinRequired, .joinMethod), (.notSignedIn, .problem(.notSignedIn)),
             (.unavailable, .problem(.unavailable)), (.deviceKeyMissing, .problem(.deviceKeyMissing)),
             (.busy, .problem(.busy)), (.unspecified, .problem(.failed)),
             (.deviceKeyUnavailable, .problem(.deviceKeyUnavailable)),
@@ -884,7 +882,7 @@ final class SyncSetupFlowTests: XCTestCase {
             XCTAssertEqual(result, page, "keys \(state)")
         }
         let recovery: [(Phi_Host_V1_RecoveryOutcome, DataCoreSetupPage)] = [
-            (.joinRequired, .joinNotice), (.notSignedIn, .problem(.notSignedIn)),
+            (.joinRequired, .joinMethod), (.notSignedIn, .problem(.notSignedIn)),
             (.unavailable, .problem(.unavailable)), (.deviceKeyMissing, .problem(.deviceKeyMissing)),
             (.deviceKeyChanged, .problem(.deviceKeyChanged)), (.busy, .problem(.busy)),
             (.unspecified, .problem(.failed)), (.deviceKeyUnavailable, .problem(.deviceKeyUnavailable)),
@@ -895,8 +893,8 @@ final class SyncSetupFlowTests: XCTestCase {
         }
         let registration: [(Phi_Host_V1_DeviceRegistrationOutcome, DataCoreSetupPage)] = [
             // A revoked registration says so instead of sending the user to
-            // the notice again.
-            (.joinRequired, .joinNotice), (.revoked, .problem(.notJoinable)),
+            // the choice again.
+            (.joinRequired, .joinMethod), (.revoked, .problem(.notJoinable)),
             (.notSignedIn, .problem(.notSignedIn)), (.unavailable, .problem(.unavailable)),
             (.deviceKeyMissing, .problem(.deviceKeyMissing)), (.deviceKeyChanged, .problem(.deviceKeyChanged)),
             (.busy, .problem(.busy)), (.unspecified, .problem(.failed)),
@@ -929,10 +927,10 @@ final class SyncSetupFlowTests: XCTestCase {
             let result = await begun { $0.pairings = [outcome] }
             XCTAssertEqual(result, page, "pairing \(outcome)")
         }
-        // The join's answers, past the notice.
+        // The join's answers, after the choice.
         let joins: [(Phi_Host_V1_JoinOutcome, DataCoreSetupPage)] = [
-            // Not back to the notice without a word (core M6-4 fix A).
-            (.noAccountKeys, .joinNotice), (.notJoinable, .problem(.notJoinable)),
+            // Not back to the choice without a word (core M6-4 fix A).
+            (.noAccountKeys, .joinMethod), (.notJoinable, .problem(.notJoinable)),
             (.notSignedIn, .problem(.notSignedIn)), (.unavailable, .problem(.unavailable)),
             (.deviceKeyMissing, .problem(.deviceKeyMissing)), (.deviceKeyChanged, .problem(.deviceKeyChanged)),
             (.busy, .problem(.busy)), (.unspecified, .problem(.failed)),
@@ -945,22 +943,20 @@ final class SyncSetupFlowTests: XCTestCase {
             works.joinAnswer = outcome
             let setup = flow(works)
             await setup.start()
-            setup.noticeAccepted()
             setup.chooseRecoveryCode()
             await setup.join(works.joinCode)
             XCTAssertEqual(setup.page, page, "join \(outcome)")
         }
-        // A revoked Mac: the notice and the join; a registration that still
+        // A revoked Mac: the choice and the join; a registration that still
         // answers `revoked` after the join shows the problem page, not the
-        // notice again (the coordinator's ruling of 2026-12-03).
+        // choice again (the coordinator's ruling of 2026-12-03).
         let revoked = ScriptedSetupWorks()
         revoked.stage = .revoked
         revoked.keys = .joinRequired
         revoked.registration = .revoked
         let again = flow(revoked)
         await again.start()
-        XCTAssertEqual(again.page, .joinNotice)
-        again.noticeAccepted()
+        XCTAssertEqual(again.page, .joinMethod)
         again.chooseRecoveryCode()
         await again.join(revoked.joinCode)
         XCTAssertEqual(again.page, .problem(.notJoinable))
@@ -1112,14 +1108,14 @@ final class SyncSetupSessionTests: XCTestCase {
     }
 
     /// Step A5 on real sessions: a first device makes the account with two
-    /// Profiles; a second device sees the notice before anything of the join
+    /// Profiles; a second device sees the join choice before anything of the join
     /// is sent, a wrong code sends nothing that changes the account, the
     /// account's code joins, the review shows both sides, the confirmation
     /// maps its default Profile and adopts the account's "Work" with its own
     /// "Work", and the second device unlocks to ready. A cancel at the pairing
     /// page and the resume are shown on the way.
     @MainActor
-    func testASecondDeviceJoinsAfterTheNoticeAndPairsWithOneProfileMappedAndOneAdopted() async throws {
+    func testASecondDeviceJoinsByTheCodeAndPairsWithOneProfileMappedAndOneAdopted() async throws {
         FakeKeyService.reset()
         let first = try await SyncDevice(names: [("Default", "Person 1"), ("Profile 1", "Work")],
                                          key: Curve25519.KeyAgreement.PrivateKey())
@@ -1142,10 +1138,9 @@ final class SyncSetupSessionTests: XCTestCase {
         XCTAssertEqual(join.page, .introduction)
         let before = FakeKeyService.requests.count
         await join.begin()
-        XCTAssertEqual(join.page, .joinNotice)
+        XCTAssertEqual(join.page, .joinMethod)
         // Only the read that found the account's keys.
         XCTAssertEqual(Array(FakeKeyService.requests.dropFirst(before)), ["GET /keys/v1/account"])
-        join.noticeAccepted()
         join.chooseRecoveryCode()
         let beforeWrong = FakeKeyService.requests.count
         await join.join("not the code")
@@ -1165,10 +1160,9 @@ final class SyncSetupSessionTests: XCTestCase {
         let closes = await join.cancel()
         XCTAssertFalse(closes)
         XCTAssertEqual(join.page, .cancelled(deviceStays: true))
-        // A new attempt: the notice again, then the join.
+        // A new attempt: the choice again, then the join.
         await join.start()
-        XCTAssertEqual(join.page, .joinNotice)
-        join.noticeAccepted()
+        XCTAssertEqual(join.page, .joinMethod)
         join.chooseRecoveryCode()
         await join.join(code)
         XCTAssertEqual(join.page, .pairing(.profiles, note: nil))
@@ -1226,7 +1220,7 @@ final class SyncSetupSessionTests: XCTestCase {
 }
 
 /// The asking side of the join by approval (ABI 1.59) over scripted works:
-/// the method page after the notice, the waiting page with its code, the
+/// the method page, the waiting page with its code, the
 /// 3-second reads, approval, denial, expiry, the request that the core holds
 /// at a new start, and the withdrawal.
 @MainActor
@@ -1245,8 +1239,6 @@ final class JoinByApprovalSetupTests: XCTestCase {
         let setup = flow(works, paired: { pairedCount += 1 })
         await setup.start()
         await setup.begin()
-        XCTAssertEqual(setup.page, .joinNotice)
-        setup.noticeAccepted()
         XCTAssertEqual(setup.page, .joinMethod)
         await setup.requestApproval()
         XCTAssertEqual(setup.page, .waitingForApproval(code: "K7QP-3M2A", expiresMs: 1_796_379_972_345))
@@ -1268,7 +1260,6 @@ final class JoinByApprovalSetupTests: XCTestCase {
             let setup = flow(works)
             await setup.start()
             await setup.begin()
-            setup.noticeAccepted()
             await setup.requestApproval()
             await waitUntil(seconds: 5) { setup.page == page }
             XCTAssertEqual(setup.page, page, "\(outcome)")
@@ -1284,7 +1275,6 @@ final class JoinByApprovalSetupTests: XCTestCase {
         let setup = flow(works)
         await setup.start()
         await setup.begin()
-        setup.noticeAccepted()
         await setup.requestApproval()
         XCTAssertEqual(setup.page, .problem(.tooManyPending))
     }
@@ -1369,8 +1359,6 @@ final class JoinByApprovalSessionTests: XCTestCase {
         let flow = DataCoreSetupFlow(works: second.session, deviceName: "Second Mac", approvalInterval: .milliseconds(50))
         await flow.start()
         await flow.begin()
-        XCTAssertEqual(flow.page, .joinNotice)
-        flow.noticeAccepted()
         XCTAssertEqual(flow.page, .joinMethod)
         await flow.requestApproval()
         return (second, flow)
@@ -1427,7 +1415,6 @@ final class JoinByApprovalSessionTests: XCTestCase {
         let flow = DataCoreSetupFlow(works: second.session, deviceName: "Second Mac", approvalInterval: .milliseconds(50))
         await flow.start()
         await flow.begin()
-        flow.noticeAccepted()
         XCTAssertEqual(flow.page, .joinMethod)
         await flow.requestApproval()
         let denied = try XCTUnwrap(FakeKeyService.joinRequests.last?["request_id"] as? String)
@@ -1600,7 +1587,6 @@ final class StartOverSetupTests: XCTestCase {
     private func joinMethod(_ setup: DataCoreSetupFlow) async {
         await setup.start()
         await setup.begin()
-        setup.noticeAccepted()
     }
 
     func testWithoutTheOfferNothingChanges() async {
@@ -1964,7 +1950,6 @@ final class DeviceKeyUnavailableSetupTests: XCTestCase {
         let setup = flow(works)
         await setup.start()
         await setup.begin()
-        setup.noticeAccepted()
         await setup.requestApproval()
         XCTAssertEqual(setup.page, .problem(.deviceKeyUnavailable))
         // While the request waits: no further reads after the problem.
@@ -2006,7 +1991,6 @@ final class DeviceKeyUnavailableSetupTests: XCTestCase {
         let ask = flow(asking, request)
         await ask.start()
         await ask.begin()
-        ask.noticeAccepted()
         ask.showStartOver()
         await ask.continueStartOver()
         XCTAssertEqual(ask.page, .problem(.deviceKeyUnavailable))

@@ -697,7 +697,7 @@ allowlist, and by the compiler, which fails on every removed legacy type and wri
 | `ProfileManager.swift` (the deletion's archive cleanup) | `performBackgroundWriteAndWaitThrowing` with `deleteTabArchiveData(profileId:in:)` | `LocalStore.deleteTabArchiveData(profileId:)` in `LocalStore+TabArchive.swift`: the store's own device-local rows, whose writes the legacy-format shell keeps once the core claimed the account (`DataCoreDataGuards.shellKeepsWrites`) |
 | `ProfileManager.swift`, `AgentSpaceManager.swift`, `AgentSpaceRouter+Management.swift`, `DataCoreChromiumProfiles.swift` (agent-only Profiles) | `createProfile(agentOnly:)` on the device, `PhiAgentOnlyProfileIds` | Kept: an agent-only Profile is made on the device and marked device-only for the core (`isAgentProfile`); a user Profile still goes through `addProfile` |
 | `SpaceManager.userSpaceCountForAnalytics`, `PhiChromiumCoordinator.initApplication` | The sync-hidden Spaces of `PhiSpaceSyncState` | No hidden set: the read model lists only the Spaces the account shows, and the legacy sync state is not built |
-| `AccountDeletionLocalDataRemoval.swift` | Deletes the shared device item | Not carried with the shared device item |
+| `AccountDeletionLocalDataRemoval.swift` | Deletes the shared device item | Carried since 2026-12-27: `removeSharedSyncDeviceItem`, through `AccountDataCore.removeSharedDeviceItem`, right after the device key |
 | `SpaceManager.coreHarmony` | (No change; dev added `ThemePalette.Harmony.analogousThree`) | Sent as `analogous`: the core's palette has no such harmony |
 
 ### The merge of the dev line at `f7025995` (2026-12-10)

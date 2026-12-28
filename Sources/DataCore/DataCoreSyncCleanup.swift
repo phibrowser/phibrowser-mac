@@ -367,6 +367,32 @@ final class DataCoreEffectTally: @unchecked Sendable {
     func answeredDeviceKeyUnavailable() { lock.withLock { current.deviceKeyUnavailable += 1 } }
 }
 
+/// A step of a journaled cleanup, as the shared device item needs it
+/// (`DataCoreSharedDevice`, docs/sync.md, "Shared device item").
+enum DataCoreCleanupStep: Equatable, Sendable {
+    /// The core handed the app a step (`DataCoreEffectTally.isCleanupStep`);
+    /// the app has not begun it: a request has not gone out.
+    case begins
+    /// The same for `quiesceSync`: the core retires the enrollment next.
+    case retiresEnrollment
+    /// The new device key is the active one; the core has not heard it yet.
+    case keyReplaced
+
+    /// The step that `effect` begins; nil when it is none of a cleanup.
+    init?(beginning effect: Phi_Host_V1_Effect) {
+        guard DataCoreEffectTally.isCleanupStep(effect) else { return nil }
+        if case .quiesceSync? = effect.kind { self = .retiresEnrollment } else { self = .begins }
+    }
+
+    /// `keyReplaced` when `completion` says that `effect` activated the key.
+    init?(ending effect: Phi_Host_V1_Effect, with completion: Phi_Host_V1_EffectCompletion) {
+        guard case .deviceKeyRotation(let ask)? = effect.kind, ask.step == .activate,
+              case .deviceKeyRotation(let state)? = completion.result, state.hasCurrent_p,
+              state.current == ask.candidate else { return nil }
+        self = .keyReplaced
+    }
+}
+
 /// Sends a removal, a reset or a reconfiguration (ABI 1.43) and keeps the
 /// app's record of a `pending` work, which the next mount and the pane's
 /// continue button send again (docs/phi-data-core.md, "Device management

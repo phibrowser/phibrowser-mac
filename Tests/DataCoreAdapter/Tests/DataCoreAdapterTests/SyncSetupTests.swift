@@ -995,7 +995,8 @@ final class SyncDevice {
     /// store, native Profiles, records and key, mounted anew without first
     /// rows.
     init(names: [(String, String)], key: Curve25519.KeyAgreement.PrivateKey,
-         reopening earlier: SyncDevice? = nil) async throws {
+         reopening earlier: SyncDevice? = nil,
+         cleanupStep: (@Sendable (DataCoreCleanupStep) async -> Void)? = nil) async throws {
         directory = earlier?.directory ?? FileManager.default.temporaryDirectory
             .appendingPathComponent("data-core-sync-device-\(UUID().uuidString)", isDirectory: true)
         let store = directory.appendingPathComponent("store", isDirectory: true)
@@ -1031,7 +1032,8 @@ final class SyncDevice {
                                   deletion: DataCoreAccountDeletionEffects(
                                       keys: keys,
                                       marker: DataCoreAccountRemovalMarker(accountDirectory: directory),
-                                      note: { notes.add($0) }))
+                                      note: { notes.add($0) }),
+                                  cleanupStep: cleanupStep)
         relay.attach { [effects] in effects.handle($0) }
         guard earlier == nil else { return }
         let natives = (await fake.profiles() ?? []).map { native -> Phi_Host_V1_NativeProfile in

@@ -41,6 +41,7 @@ final class DataCoreEffects: @unchecked Sendable {
     private let cleanup: DataCoreCleanupEffects?
     private let deletion: DataCoreAccountDeletionEffects?
     private let tally: DataCoreEffectTally?
+    private let cleanupStep: (@Sendable (DataCoreCleanupStep) async -> Void)?
     private let note: (@Sendable (String) -> Void)?
 
     /// Without `profiles` the Profile effects are declined, without `spaces`
@@ -48,7 +49,10 @@ final class DataCoreEffects: @unchecked Sendable {
     /// removal, the reset and the reconfiguration (ABI 1.43), and without
     /// `deletion` the two effects of the account deletion (ABI 1.50).
     /// `tally` counts the cleanup steps handed to the app and the device-key
-    /// effects answered unavailable (`DataCoreCleanupWork`).
+    /// effects answered unavailable (`DataCoreCleanupWork`). `cleanupStep`
+    /// hears of each cleanup step before the app begins it, and of a replaced
+    /// device key before the core does (`DataCoreCleanupStep`); the step goes
+    /// on when it returns, whatever it did.
     init(answers: DataCoreEffectAnswers,
          endpoint: DataCoreEndpoint,
          transport: DataCoreHTTPTransport,
@@ -59,6 +63,7 @@ final class DataCoreEffects: @unchecked Sendable {
          cleanup: DataCoreCleanupEffects? = nil,
          deletion: DataCoreAccountDeletionEffects? = nil,
          tally: DataCoreEffectTally? = nil,
+         cleanupStep: (@Sendable (DataCoreCleanupStep) async -> Void)? = nil,
          note: (@Sendable (String) -> Void)? = nil) {
         self.answers = answers
         self.endpoint = endpoint
@@ -69,6 +74,7 @@ final class DataCoreEffects: @unchecked Sendable {
         self.cleanup = cleanup
         self.deletion = deletion
         self.tally = tally
+        self.cleanupStep = cleanupStep
         self.note = note
         streams = DataCoreStreams(answers: answers, endpoint: endpoint, transport: streamTransport)
     }
@@ -80,11 +86,14 @@ final class DataCoreEffects: @unchecked Sendable {
         let asked = DispatchTime.now()
         // Before anything answers it, so that the work that issued it sees it.
         tally?.handed(effect)
+        let cleanupStep = cleanupStep
+        let beginning = DataCoreCleanupStep(beginning: effect)
         switch effect.kind {
         case .http?:
             let endpoint = endpoint
             let transport = transport
             Task.detached {
+                if let beginning { await cleanupStep?(beginning) }
                 let completion = await DataCoreHTTP.answer(effect, endpoint: endpoint, transport: transport,
                                                            note: note)
                 try? answers.completeEffect(completion)
@@ -134,7 +143,10 @@ final class DataCoreEffects: @unchecked Sendable {
                 return
             }
             Task.detached {
-                try? answers.completeEffect(cleanup.answer(effect))
+                if let beginning { await cleanupStep?(beginning) }
+                let completion = cleanup.answer(effect)
+                if let ending = DataCoreCleanupStep(ending: effect, with: completion) { await cleanupStep?(ending) }
+                try? answers.completeEffect(completion)
             }
         case _ where DataCoreAccountDeletionEffects.handles(effect):
             guard let deletion else {

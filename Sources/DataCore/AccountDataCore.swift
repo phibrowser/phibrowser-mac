@@ -162,6 +162,32 @@ final class AccountDataCore: @unchecked Sendable {
     let chromiumKeys = DataCoreChromiumKeys(
         notify: { DispatchQueue.main.async { ChromiumLauncher.sharedInstance().bridge?.notifyPhiSyncKeysChanged?() } },
         note: { AppLogInfo($0) })
+    /// The shared device item that Athena reads (docs/sync.md, "Shared device
+    /// item"); nil for a store that never syncs, and in a process that hosts
+    /// XCTest, which must not write the user's Keychain.
+    @MainActor var sharedDevice: DataCoreSharedDevice? {
+        if let madeSharedDevice { return madeSharedDevice }
+        guard syncAllowed, !DataCoreTestIsolation.isHostingTests else { return nil }
+        let accountID = accountID
+        // The signed-in account's own defaults, where the earlier versions
+        // kept the epoch: another `Account` object of the same user would
+        // write its own copy of the file.
+        let signedIn = { () -> Account? in
+            AccountController.shared.account.flatMap { $0.userID == accountID ? $0 : nil }
+        }
+        let made = DataCoreSharedDevice(
+            store: SharedDeviceItemStore(accountId: accountID, failureLog: .app),
+            keys: DataCoreKeychainDeviceKeys(accountID: accountID),
+            readEpoch: { signedIn()?.userDefaults.data(forKey: SharedDeviceEpoch.defaultsKey) },
+            writeEpoch: { signedIn()?.userDefaults.set($0, forKey: SharedDeviceEpoch.defaultsKey) ?? false },
+            isCurrentAccount: { signedIn() != nil },
+            failureLog: .app)
+        madeSharedDevice = made
+        return made
+    }
+    @MainActor private var madeSharedDevice: DataCoreSharedDevice?
+    /// Feed the item from the sync status and the sync report.
+    private var sharedDeviceFollow: [DataCoreSyncStatusObservation] = []
     /// Asks for the passphrases again when the unlock reaches `ready`.
     private var keysOnReady: DataCoreSyncStatusObservation?
     /// What the current mount's store holds (step M8): read again after each
@@ -243,6 +269,17 @@ final class AccountDataCore: @unchecked Sendable {
                 MainActor.assumeIsolated { self?.storeProblemChanged(problem) }
             }
         }
+        // On the main queue, in the order of the core's events.
+        sharedDeviceFollow = [
+            syncStatus.observe { [weak self] state in
+                guard state != .notStarted else { return }
+                DispatchQueue.main.async { MainActor.assumeIsolated { self?.sharedDevice?.take(state) } }
+            },
+            syncReport.observe { [weak self] report in
+                guard let report else { return }
+                DispatchQueue.main.async { MainActor.assumeIsolated { self?.sharedDevice?.take(report) } }
+            },
+        ]
         launchMirror = syncStatus.observe { state in
             if let paired = DataCoreLaunchAnalytics.paired(state) { DataCoreLaunchAnalytics.record(paired: paired) }
         }
@@ -318,11 +355,12 @@ final class AccountDataCore: @unchecked Sendable {
     func startSync(reason: String) {
         guard syncAllowed, let session = readModel?.session else { return }
         let accountID = accountID
-        Task.detached {
+        Task.detached { [weak self] in
             do {
                 let start = try await session.unlockSync()
                 AppLogInfo("[PhiDataCore] account \(accountID) unlock (\(reason)): \(start)")
                 if let paired = DataCoreLaunchAnalytics.paired(start) { DataCoreLaunchAnalytics.record(paired: paired) }
+                await self?.followSharedDevice(of: session) { $0.take(start) }
             } catch {
                 AppLogWarn("[PhiDataCore] account \(accountID) could not ask to unlock (\(reason)): \(error)")
             }
@@ -395,6 +433,7 @@ final class AccountDataCore: @unchecked Sendable {
         switch result {
         case .success(let answer):
             AppLogInfo("[PhiDataCore] account \(accountID) cleanup \(mode): \(answer.outcome)")
+            await followSharedDevice(of: session) { $0.take(answer.outcome) }
         case .failure(.deviceKeyUnavailable):
             AppLogWarn("[PhiDataCore] account \(accountID) cleanup \(mode): the Keychain could not be read; nothing kept")
         case .failure(.unavailable):
@@ -430,6 +469,33 @@ final class AccountDataCore: @unchecked Sendable {
     static func deleteAccountData(accountID: String) async -> Phi_Host_V1_AccountDataDeletionOutcome? {
         guard let core = registryLock.withLock({ registry[accountID] }) else { return nil }
         return await core.deleteAccountData()
+    }
+
+    /// An answer of `session` for the shared device item; not of a mount that
+    /// closed meanwhile.
+    @MainActor
+    private func followSharedDevice(of session: AccountSession, _ take: @MainActor (DataCoreSharedDevice) -> Void) {
+        guard readModel?.session === session, let sharedDevice else { return }
+        take(sharedDevice)
+    }
+
+    /// A cleanup step of mount `number` for the shared device item.
+    @MainActor
+    private func followSharedDevice(_ step: DataCoreCleanupStep, mount number: Int) {
+        guard lock.withLock({ liveMount == number }) else { return }
+        sharedDevice?.take(step)
+    }
+
+    /// Deletes the shared device item of the deleted account `accountID` and
+    /// keeps this process from writing it again. The account deletion's
+    /// finalize calls it with the removal of the device key that it mirrors.
+    @MainActor
+    static func removeSharedDeviceItem(accountID: String) {
+        if let mirror = registryLock.withLock({ registry[accountID] })?.sharedDevice {
+            mirror.retire()
+        } else {
+            SharedDeviceItemStore(accountId: accountID, failureLog: .app).delete()
+        }
     }
 
     /// Reads what the mount's store holds (core ABI 1.47) and keeps the
@@ -672,6 +738,9 @@ final class AccountDataCore: @unchecked Sendable {
                 let profiles = DataCoreProfiles(record: DataCoreChromiumProfiles.record,
                                                 bridge: DataCoreChromiumProfiles(accountID: accountID),
                                                 store: session.mounted.store)
+                let followCleanup: @Sendable (DataCoreCleanupStep) async -> Void = { [weak self] step in
+                    await self?.followSharedDevice(step, mount: number)
+                }
                 let effects = DataCoreEffects(answers: session,
                                               endpoint: owner.endpoint { Self.endpoint(accountID: accountID) },
                                               transport: DataCoreURLSessionTransport(),
@@ -694,6 +763,7 @@ final class AccountDataCore: @unchecked Sendable {
                                                   marker: removalMarker,
                                                   note: { AppLogInfo($0) }) : nil,
                                               tally: effectTally,
+                                              cleanupStep: owner.syncs ? followCleanup : nil,
                                               note: { AppLogInfo("[PhiDataCore] account \(accountID): \($0)") })
                 relay.attach { effects.handle($0) }
                 let syncStatus = syncStatus
@@ -970,7 +1040,15 @@ final class AccountDataCore: @unchecked Sendable {
         }
         guard let problem else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
-            MainActor.assumeIsolated { self?.presentStoreProblem(problem, tries: 5) }
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                // Not while an import runs, and not for a store that is
+                // already open again.
+                if problem != .importing, self.storeProblem.problem == problem {
+                    self.sharedDevice?.storeCannotBeUsed()
+                }
+                self.presentStoreProblem(problem, tries: 5)
+            }
         }
     }
 
@@ -1045,6 +1123,9 @@ final class AccountDataCore: @unchecked Sendable {
         readModels.send(nil)
         syncStatus.end()
         syncReport.end()
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated { self?.madeSharedDevice?.mountEnded() }
+        }
         heldInput.set(nil)
         // Step A6: no passphrase outlives its mount.
         chromiumKeys.dropAll()
@@ -1331,6 +1412,11 @@ struct DataCoreKeychainDeviceKeys: DataCoreDeviceKeyStore {
         for account in rotation { try delete(account) }
         return rotation.count
     }
+}
+
+extension SharedDeviceFailureLog {
+    /// One per process, so each kind of failure is logged once per launch.
+    static let app = SharedDeviceFailureLog(sink: { AppLogWarn($0) })
 }
 
 extension Account {

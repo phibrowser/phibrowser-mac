@@ -25,6 +25,23 @@ python3 "$task_root/scripts/test_check_phi_data_core.py"
 # The download of the pinned release (scripts/download_phi_data_core.sh) against
 # a local repository and asset: no network, and the real core is not touched.
 python3 "$task_root/scripts/test_download_phi_data_core.py"
+# The shared device item's store alone, once per channel: it needs Foundation
+# and Security only, and each channel has its own Keychain group and signal
+# (docs/sync.md, "Shared device item"). Prints two names; no Keychain call.
+task_shared="$(mktemp -d "${TMPDIR:-/tmp}/phi-shared-device.XXXXXX")"
+trap 'rm -rf "$task_shared"' EXIT
+echo 'print(SharedDeviceItemStore.accessGroup, SharedDeviceItemStore.changeNotification)' > "$task_shared/main.swift"
+for task_channel in "" canary.; do
+  task_define=(); [[ -z "$task_channel" ]] || task_define=(-D NIGHTLY_BUILD)
+  xcrun swiftc -swift-version 5 -module-cache-path "$task_shared/modules" ${task_define[@]+"${task_define[@]}"} \
+    "$task_root/Sources/DataCore/SharedDeviceItemStore.swift" "$task_shared/main.swift" -o "$task_shared/names"
+  task_names="$("$task_shared/names")"
+  task_expected="87DQ3HMK5G.com.phibrowser.${task_channel}sync com.phibrowser.${task_channel}sync.shared-device.changed"
+  if [[ "$task_names" != "$task_expected" ]]; then
+    echo "The shared device item's names are '$task_names', not '$task_expected'." >&2
+    exit 1
+  fi
+done
 if [[ ! -d "$task_binding/PhiCore.xcframework" ]]; then
   echo "The core binding at $task_binding has no PhiCore.xcframework; run scripts/download_phi_data_core.sh." >&2
   exit 1

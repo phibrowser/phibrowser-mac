@@ -48,6 +48,8 @@ import WebKit
 ///    source that other accounts on this Mac may still copy from. No sync
 ///    server call is made here. Skipped, with a warning, when the subject
 ///    could not be read before the credential clear.
+///    The shared device item that Athena reads, a mirror of this key, goes
+///    right after it (`removeSharedSyncDeviceItem`).
 ///
 /// The "Phi Safe Storage" keychain item — Chromium's profile encryption
 /// key — is deliberately NOT removed. Once the profiles are gone it
@@ -112,6 +114,7 @@ enum AccountDeletionLocalDataRemoval {
         // removeSafeStorageKeychainItem()
         BitwardenSessionStore.clear()
         removeSyncDeviceKey(auth0Sub: auth0Sub)
+        removeSharedSyncDeviceItem(auth0Sub: auth0Sub)
         UserDefaults.standard.removePersistentDomain(forName: targets.preferencesDomain)
     }
 
@@ -192,6 +195,16 @@ enum AccountDeletionLocalDataRemoval {
         // The candidate and replaced keys that an interrupted rotation of the
         // data core left (step A7b) go too, by the same store type.
         removeRotationKeys(DataCoreKeychainDeviceKeys(accountID: auth0Sub))
+    }
+
+    /// Deletes the account's shared device item (docs/sync.md, "Shared device item"), the mirror of
+    /// the device key removed just above, so Athena is not left holding a copy of a key whose
+    /// device row the account purge removes. Its failures are logged once inside the store and
+    /// never stop the finalize. Separate from `removeSyncDeviceKey` so that function's tests,
+    /// which point at a throwaway service, never reach the shared group.
+    private static func removeSharedSyncDeviceItem(auth0Sub: String?) {
+        guard let auth0Sub, !auth0Sub.isEmpty else { return }
+        AccountDataCore.removeSharedDeviceItem(accountID: auth0Sub)
     }
 
     /// Deletes the rotation items of `store`'s account; a failure is logged

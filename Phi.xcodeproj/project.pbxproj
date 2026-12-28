@@ -786,6 +786,9 @@
 		DC0A00000000000000000070 /* DataCoreHeldInput.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC0A0000000000000000006F /* DataCoreHeldInput.swift */; };
 		DC0A00000000000000000074 /* DataCoreMigrationDriver.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC0A00000000000000000073 /* DataCoreMigrationDriver.swift */; };
 		DC0A000000000000000000F2 /* DataCoreImportReport.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC0A000000000000000000F1 /* DataCoreImportReport.swift */; };
+		DC0A000000000000000000F4 /* DataCoreSharedDevice.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC0A000000000000000000F3 /* DataCoreSharedDevice.swift */; };
+		DC0A000000000000000000F6 /* SharedDeviceItemPublisher.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC0A000000000000000000F5 /* SharedDeviceItemPublisher.swift */; };
+		DC0A000000000000000000F8 /* SharedDeviceItemStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC0A000000000000000000F7 /* SharedDeviceItemStore.swift */; };
 		DC0A00000000000000000077 /* DataCoreArchiveCarryOver.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC0A00000000000000000076 /* DataCoreArchiveCarryOver.swift */; };
 		DC0A00000000000000000069 /* LegacySplitLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC0A00000000000000000068 /* LegacySplitLayout.swift */; };
 		DC0A00000000000000000053 /* DataCoreSetupView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC0A00000000000000000052 /* DataCoreSetupView.swift */; };
@@ -1715,6 +1718,9 @@
 		DC0A0000000000000000006F /* DataCoreHeldInput.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DataCoreHeldInput.swift; sourceTree = "<group>"; };
 		DC0A00000000000000000073 /* DataCoreMigrationDriver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DataCoreMigrationDriver.swift; sourceTree = "<group>"; };
 		DC0A000000000000000000F1 /* DataCoreImportReport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DataCoreImportReport.swift; sourceTree = "<group>"; };
+		DC0A000000000000000000F3 /* DataCoreSharedDevice.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DataCoreSharedDevice.swift; sourceTree = "<group>"; };
+		DC0A000000000000000000F5 /* SharedDeviceItemPublisher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharedDeviceItemPublisher.swift; sourceTree = "<group>"; };
+		DC0A000000000000000000F7 /* SharedDeviceItemStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharedDeviceItemStore.swift; sourceTree = "<group>"; };
 		DC0A00000000000000000076 /* DataCoreArchiveCarryOver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DataCoreArchiveCarryOver.swift; sourceTree = "<group>"; };
 		DC0A00000000000000000068 /* LegacySplitLayout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LegacySplitLayout.swift; sourceTree = "<group>"; };
 		DC0A00000000000000000052 /* DataCoreSetupView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DataCoreSetupView.swift; sourceTree = "<group>"; };
@@ -3497,6 +3503,9 @@
 				DC0A00000000000000000054 /* DataCoreLaunchAnalytics.swift */,
 				DC0A00000000000000000056 /* DataCoreChromiumKeys.swift */,
 				DC0A00000000000000000058 /* DataCoreSyncReport.swift */,
+				DC0A000000000000000000F3 /* DataCoreSharedDevice.swift */,
+				DC0A000000000000000000F5 /* SharedDeviceItemPublisher.swift */,
+				DC0A000000000000000000F7 /* SharedDeviceItemStore.swift */,
 				DC0A0000000000000000005A /* DataCoreDataGuards.swift */,
 				DC0A0000000000000000005C /* DataCoreTestIsolation.swift */,
 				DC0A0000000000000000005E /* DataCoreSyncCleanup.swift */,
@@ -4393,6 +4402,9 @@
 				DC0A00000000000000000072 /* DataCoreLegacyExport.swift in Sources */,
 				DC0A00000000000000000074 /* DataCoreMigrationDriver.swift in Sources */,
 				DC0A000000000000000000F2 /* DataCoreImportReport.swift in Sources */,
+				DC0A000000000000000000F4 /* DataCoreSharedDevice.swift in Sources */,
+				DC0A000000000000000000F6 /* SharedDeviceItemPublisher.swift in Sources */,
+				DC0A000000000000000000F8 /* SharedDeviceItemStore.swift in Sources */,
 				DC0A00000000000000000077 /* DataCoreArchiveCarryOver.swift in Sources */,
 				DC0A00000000000000000069 /* LegacySplitLayout.swift in Sources */,
 				DC0A00000000000000000053 /* DataCoreSetupView.swift in Sources */,

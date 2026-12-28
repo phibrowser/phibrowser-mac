@@ -24,6 +24,16 @@ enum DataCoreDeviceKey {
     /// The size of the key that the secret call takes.
     static let keySize = 32
 
+    /// The device's ID at the key service, from its public key: the first 16
+    /// bytes of the SHA-256 in base64url without padding, as the core derives
+    /// it.
+    static func id(of publicKey: Curve25519.KeyAgreement.PublicKey) -> String {
+        Data(SHA256.hash(data: publicKey.rawRepresentation).prefix(16)).base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+    }
+
     /// Answers the effect. `deviceKeyMissing` only when the source read its
     /// store and found no key (nil); `deviceKeyUnavailable` (core ABI 1.67)
     /// whenever it could not tell, because it threw (a locked Keychain, an

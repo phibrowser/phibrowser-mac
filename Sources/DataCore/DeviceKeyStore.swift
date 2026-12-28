@@ -112,13 +112,7 @@ final class DeviceKeyStore {
     }
 
     func deviceKeyId() throws -> String {
-        let key = try loadOrCreatePrivateKey()
-        let digest = SHA256.hash(data: key.publicKey.rawRepresentation)
-        let prefix = Data(digest.prefix(16))
-        return prefix.base64EncodedString()
-            .replacingOccurrences(of: "+", with: "-")
-            .replacingOccurrences(of: "/", with: "_")
-            .replacingOccurrences(of: "=", with: "")
+        DataCoreDeviceKey.id(of: try loadOrCreatePrivateKey().publicKey)
     }
 
     /// Deletes this store's item -- the account-scoped item, or the legacy item

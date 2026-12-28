@@ -3,7 +3,8 @@
 > **This page describes the legacy sync.** The legacy key layer, the pairing UI, the legacy
 > Devices pane and the legacy sync engine are removed, and so are their harnesses; the Rust
 > core syncs instead. This page
-> stays the record of the legacy design. See [Phi data core integration](phi-data-core.md),
+> stays the record of the legacy design, except "Shared device item", which describes the item
+> as the app writes it now. See [Phi data core integration](phi-data-core.md),
 > "The removal of the legacy layers".
 
 Scope: account-scoped native sync, pairing and the public framework bridge.
@@ -1240,6 +1241,10 @@ like an ordinary Profile, and its conflict is logged once per uuid.
 
 ## Shared device item
 
+This section is current: since 2026-12-27 the item is fed by the Rust core's state and no longer
+by the legacy key layer. The stored format, the names, the epoch and its rules are unchanged, so
+an item and an epoch that an earlier version left go on.
+
 Since 2026-12-01 Phi Browser mirrors this Mac's sync device identity and state
 into one Keychain item that Athena reads, so that Phi Browser and Athena on one
 Mac are one device of the account and share its key (design: athena
@@ -1272,71 +1277,67 @@ The value is one UTF-8 JSON object:
 
 | Field | Written from |
 | --- | --- |
-| `device_key_id`, `x25519_private_key` | `DeviceKeyStore.deviceKeyId()` and a copy of the device key item, standard base64 |
-| `enrolled` | `sync.pairingEnrollment` is complete for this key (`SyncPairingEligibility.isPaired`) and no registration for this key is parked (`phi.sync.pendingDeviceRegistration.<id>`). There is no persisted "registered" flag; completion persists the identity verified after registration, so this is the closest. A device that verified and chose Finish later reads as not enrolled |
-| `setup_complete` | the same complete enrollment, and sync does not have to be set up again by the rule sync itself goes by (`SyncKeyController.requiresReconfiguration`): `marker.json` on disk (`requiresReconfiguration`, or a journaled `resetOperationId`), or the coordinator's runtime state (`nativeSyncRequiresReconfiguration`: an engine paused in memory, or a confirmed cleanup that has not finished) |
-| `epoch` | `sync.sharedDeviceEpoch` in the account defaults (below) |
+| `device_key_id`, `x25519_private_key` | The active device key of the storage that answers the core's `readDeviceKey` (`DataCoreKeychainDeviceKeys`), from one read that never creates a key; standard base64. The ID is derived from the public key (`DataCoreDeviceKey.id(of:)`) |
+| `enrolled` | The store holds an enrollment that the core unlocks: `UnlockSync` answered `started`, or a status of the running unlock came. False after `notEnrolled`, `needsJoin`, `stopped` and `deviceKeyMissing` |
+| `setup_complete` | The same enrollment, the unlock is `ready`, the sync report does not say `setupRequired`, and no removal, reset or reconfiguration runs. While nothing confirms the key and nothing speaks against it (`unlocking`, `resolving`, `waiting`, `notSignedIn`, `deviceKeyUnavailable`), it stays true only if the saved epoch went out ready under this same key and no raise is owed; it never becomes true that way |
+| `epoch` | `sync.sharedDeviceEpoch` in the account defaults of the signed-in account (below) |
 
-`SharedDeviceItem.mirroring` (`Sources/Sync/Keys/SharedDeviceItemPublisher.swift`)
-is the mapping; `SharedDeviceItemStore` (`Sources/Sync/Keys/SharedDeviceItemStore.swift`,
-Foundation and Security only) reads, writes and deletes the item. A write reads
-the item first and does nothing when it already holds the value; otherwise it is
-one `SecItemUpdate`, falling back to `SecItemAdd` only when there is no item
-(never delete-then-add), and then posts the change signal. The item is always
-written from Phi Browser's own state and never read back as state; an item that
-was deleted is written again with the same epoch. The signal is also posted
-without a write (`SharedDeviceItemPublisher.signalChange()`, signed-in account
-only) when this device's envelope was named on the key service (see "Account
-key state"): the item is unchanged, but a reader that makes keys from that
-envelope looks again.
+| Piece | Part |
+| --- | --- |
+| `DataCoreSharedDeviceState` (`Sources/DataCore/DataCoreSharedDevice.swift`) | The mapping: what the core said in the current mount, and what the item says for it |
+| `DataCoreSharedDevice` (same file) | Takes the core's answers, statuses, reports and cleanup steps and publishes after each. `AccountDataCore.sharedDevice` owns it; a store that never syncs (the guest's, a build without sign-in) and a process that hosts XCTest have none |
+| `SharedDeviceItemPublisher` | The rules of the epoch, the signed-in guard, the key read |
+| `SharedDeviceItemStore` (Foundation and Security only) | Reads, writes and deletes the item |
 
-**When it is written.** `SharedDeviceItemPublisher.publish()`, only while its
-account is the signed-in one:
+A write reads the item first and does nothing when it already holds the value; otherwise it is
+one `SecItemUpdate`, falling back to `SecItemAdd` only when there is no item (never
+delete-then-add), and then posts the change signal. The item is written from Phi Browser's own
+state and never read back as state; an item that was deleted is written again with the same
+epoch. One case uses the item's own value, only to take it back: when the device key is gone, or
+cannot be read while sync is not set up, an item that still says "enrolled" or "set up" is
+rewritten with both false and a raised epoch, keeping the key and ID that it holds.
 
-- at the start of sync for a signed-in account and after every enrollment
-  change, through `ProfilePairingGate.pairingObserver`, which the coordinator
-  sets in `buildSyncKeyControllerIfNeeded()` before configuring enrollment
-  (configuration, begin, completion, recovery confirmation, legacy migration).
-  The device key is created or copied from the legacy item at that point too;
-- after a silent unlock that answered `.unlocked`, which may have sent a parked
-  registration or rotated a revoked key;
-- when **Remove this Mac from sync**, **Reset sync** or **Set up sync again**
-  returns, whatever its outcome;
-- when `marker.json` starts or stops requiring that sync be set up again
-  (`PhiSyncMarkerFile.blocksSetup`: `requiresReconfiguration`, or a journaled
-  `resetOperationId`). `FilePhiSyncMarkerStore.onSetupBlockChange` reports the
-  change from the write that made it, and the coordinator publishes on the main
-  actor. This is how the item follows an engine round that pauses on
-  `not_my_birthday`, which changes no enrollment, and how a reset shows as not
-  set up once its operation is journaled, before its request goes out. Added
-  2026-12-01 after review: without it Athena went on reading `setup_complete`
-  true, and kept its key, while Phi Browser was paused.
+**The signal without a write is not sent.** Before, `SharedDeviceItemPublisher.signalChange()`
+also ran when this device's envelope was named on the key service (see "Account key state"), so
+that Athena fetches its key again at once. The core names the envelope by itself and has no event
+that tells the app, so nothing calls the function now. Athena then notices at its own periodic
+retry. It needs a new replaceable event of the core.
 
-  A write that asked for the requirement and could not be saved is reported
-  too, but the store keeps nothing about it: the publisher reads the file and
-  the coordinator's runtime state again. So an engine that paused on
-  `not_my_birthday` and could not save it shows as not set up at once (it is
-  paused in memory), a reset whose journal could not be saved changes nothing
-  (the controller throws before its request and sync keeps running), and a
-  cleanup whose first journal write failed stays not set up through a rebuilt
-  controller and its new marker store, because the coordinator keeps
-  `pendingNativeCleanup` until the cleanup completes. Changed 2026-12-02 after
-  a second review: the store used to remember a failed write as a pause of its
-  own, which stopped Athena for a reset that never started, and a rebuilt
-  controller forgot it while the engine it built was paused.
+**When it is written.** Only while its account is the signed-in one, on the main actor:
+
+- after each answer to `UnlockSync`: at every mount, after a setup paired this Mac, at **Try
+  Again** (`AccountDataCore.startSync`);
+- at every status of the unlock;
+- when the sync report changes what the item says, which is how it follows a reset that another
+  device made (the account's store changed) and the end of a new setup. Other reports, one or
+  more in each round, read no Keychain;
+- at the steps of a removal, a reset or a reconfiguration (`DataCoreCleanupStep`), whichever
+  started it, a join or a first setup included. At the first step that the core hands over the
+  item stops saying "set up", before the request goes out. `DataCoreEffects` waits for the write
+  before it does the step;
+- when a removal, reset or reconfiguration that the user confirmed answered, whatever its outcome;
+- when the account's store cannot be used (refused, not mounted, ended, not imported) and that
+  still stands after a second: both flags are false, because nothing can be told. Not while an
+  import runs.
+
+A launch before the core's first word, a closed mount, a sign-out and a quit write nothing.
+"Unknown" is not written as "not set up" there: it would spend the epoch at each launch, and a
+reader drops its sync state on a new epoch. A refused removal or reset ends with a ready item
+again, under a new epoch. Without a device key no item is made; the legacy layer created the key
+at the start of sync, the core creates it during the setup.
 
 **The epoch** changes after every operation that leaves local sync state no
 longer valid. Its truth is `sync.sharedDeviceEpoch` in the account defaults, a
-JSON record `{v, epoch, deviceKeyID, shownReady}` under its own key:
-`sync.pairingEnrollment` is rebuilt on every write and `marker.json` is deleted
-by the cleanup and on an account switch. `shownReady` says the epoch went out in
+JSON record `{v, epoch, deviceKeyID, shownReady}` under its own key, the same
+one that the versions before the core wrote. `shownReady` says the epoch went out in
 an item with `setup_complete` true, so another app may hold sync state under it.
 Rules:
 
-- Raising is `max(old + 1, now in milliseconds since 1970)`. The shared cleanup
-  (`SyncKeyController.clearLocalSyncState`, behind remove, reset and set up
-  again) raises it right after the device key rotation, synchronously, so it is
-  on disk before the cleanup goes on and bound to the new key.
+- Raising is `max(old + 1, now in milliseconds since 1970)`. A cleanup raises it
+  twice, synchronously: when the core asks to quiesce sync, which every
+  removal, reset and reconfiguration does before the enrollment is retired, and
+  after the new device key became the active one, before the core hears of it.
+  So it is on disk before the cleanup goes on and bound to the new key.
 - A missing record (first run) starts from now. Builds before this one never
   write the key.
 - A record whose `deviceKeyID` is not the current key is raised at the next
@@ -1367,11 +1368,14 @@ only skips a ready item or holds it back. Every failure (a build not signed into
 `-34018`, as local ad-hoc, unsigned Debug and open-source builds do; a locked
 Keychain; an unreadable device key) is logged once per launch with its
 `OSStatus`, never with key material, and otherwise ignored. The private key is
-only in the two Keychain items and in memory for the length of one write.
+only in the two Keychain items and in memory for the length of one write. A
+cleanup step waits for the item's write and goes on whatever became of it.
 
 **Deletion.** Only where Phi Browser deletes its own device key item for the
-account: account deletion (`AccountDeletionLocalDataRemoval`). Self-revoke and
-reset rotate the key, and the next publish writes the new one.
+account: account deletion (`AccountDeletionLocalDataRemoval`, through
+`AccountDataCore.removeSharedDeviceItem`, after which the process does not write
+it again). A removal and a reset rotate the key, and the next publish writes the
+new one.
 
 **Downgrade.** An older build does not write the item, so it goes stale until a
 current build starts again. If the older build rotated the key, Athena holds a

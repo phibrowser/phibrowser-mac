@@ -62,90 +62,83 @@ enum DataCoreFolderSwap {
     }
 }
 
-/// How the native Profiles that a restored folder names stand on this device.
-/// The stores bind a Profile by its native ID alone, and Chromium numbers a
-/// new Profile itself and never gives a number twice, so an ID can be made
-/// again only while its number still lies ahead.
-struct DataCoreRestoreProfiles: Equatable {
-    struct Native: Equatable {
-        var id: String
-        var name: String
-        var birthNanoseconds: Int64?
+/// How the native Profiles that an archive names stand on this device
+/// (docs/phi-data-core.md, "Native Profiles"). The stores bind a Profile by
+/// its native ID, and the core's records name the physical Profile behind it,
+/// so a folder of the core goes back only to the Profiles that it was made
+/// with.
+enum DataCoreRestoreProfiles {
+    typealias Profile = DataCoreBackupManifest.Profile
+
+    /// Why a core archive cannot go back to the Profiles of this device.
+    enum Mismatch: Equatable, Sendable {
+        /// The archive's `Default` is another physical Profile: another Mac,
+        /// or an earlier installation. Nothing else is worth saying then.
+        case otherInstallation
+        /// Deleted here since the backup.
+        case deleted(name: String)
+        /// A user's Profile that was made here since the backup.
+        case created(name: String)
+        /// It was the user's at the backup and is the agents' now, or the
+        /// other way round.
+        case converted(name: String)
+    }
+
+    /// What keeps a core archive with the Profiles `backup` from this device
+    /// with the Profiles `native`; empty when nothing does.
+    ///
+    /// Not a hindrance: another name; an agents' Profile made here since,
+    /// which the store takes in as one of this device only; an agents'
+    /// Profile that is gone here, which the store marks absent.
+    static func mismatches(backup: [Profile], native: [Profile]) -> [Mismatch] {
+        let here = Dictionary(native.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let before = Dictionary(backup.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        func samePlace(_ one: Profile, _ other: Profile) -> Bool {
+            one.birthNanoseconds != nil && one.birthNanoseconds == other.birthNanoseconds
+        }
+        guard let one = before[LocalStore.defaultProfileId], let other = here[LocalStore.defaultProfileId],
+              samePlace(one, other) else { return [.otherInstallation] }
+
+        var found: [Mismatch] = []
+        for profile in backup {
+            guard let now = here[profile.id] else {
+                if !profile.agentOnly { found.append(.deleted(name: shown(profile))) }
+                continue
+            }
+            if !samePlace(profile, now) {
+                found.append(.deleted(name: shown(profile)))
+            } else if profile.agentOnly != now.agentOnly {
+                found.append(.converted(name: shown(now)))
+            }
+        }
+        for profile in native where !profile.agentOnly {
+            if let then = before[profile.id], samePlace(then, profile) { continue }
+            found.append(.created(name: shown(profile)))
+        }
+        return found
+    }
+
+    private static func shown(_ profile: Profile) -> String {
+        let name = profile.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return name.isEmpty ? profile.id : name
     }
 
     struct Taken: Equatable {
-        var expected: DataCoreBackupManifest.Profile
-        var native: Native
+        var expected: Profile
+        var native: Profile
     }
 
-    /// Missing here, in the order in which Chromium numbers them.
-    var missing: [DataCoreBackupManifest.Profile] = []
-    /// The ID belongs to another Profile of this device.
-    var taken: [Taken] = []
-    /// Missing here, and the ID cannot be given again.
-    var unavailable: [DataCoreBackupManifest.Profile] = []
-
-    /// At most this many Profiles are made and deleted again to reach the
-    /// numbers of the missing ones.
-    static let maximumSkipped = 20
-
-    /// `usedIDs` are the IDs that this device gave before, of Profiles that
-    /// may be gone (`DataCoreProfileContents.profiles`).
-    init(expected: [DataCoreBackupManifest.Profile], native: [Native], usedIDs: Set<String>) {
+    /// The Profiles of an archive from before the core whose IDs belong to
+    /// Profiles with other names here. Such an archive knows no directories,
+    /// and a name that it does not know proves nothing.
+    static func taken(expected: [Profile], native: [Profile]) -> [Taken] {
         let here = Dictionary(native.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        var absent: [(number: Int, profile: DataCoreBackupManifest.Profile)] = []
-        for profile in expected {
-            if let found = here[profile.id] {
-                if !Self.same(profile, found) { taken.append(.init(expected: profile, native: found)) }
-            } else if let number = Self.number(profile.id) {
-                absent.append((number, profile))
-            } else {
-                unavailable.append(profile)
-            }
+        return expected.compactMap { profile in
+            guard let found = here[profile.id] else { return nil }
+            let name = profile.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            let same = name.isEmpty || name.caseInsensitiveCompare(
+                found.name.trimmingCharacters(in: .whitespacesAndNewlines)) == .orderedSame
+            return same ? nil : Taken(expected: profile, native: found)
         }
-        var last = usedIDs.union(here.keys).compactMap(Self.number).max() ?? 0
-        var skipped = 0
-        for (number, profile) in absent.sorted(by: { $0.number < $1.number }) {
-            guard number > last, skipped + number - last - 1 <= Self.maximumSkipped else {
-                unavailable.append(profile)
-                continue
-            }
-            skipped += number - last - 1
-            last = number
-            missing.append(profile)
-        }
-    }
-
-    /// Whether the two are one Profile: by when their directories were made
-    /// or, where that is not known (an archive of an earlier version), by
-    /// their names; a name that is not known proves nothing against it.
-    static func same(_ expected: DataCoreBackupManifest.Profile, _ native: Native) -> Bool {
-        if let one = expected.birthNanoseconds, let other = native.birthNanoseconds { return one == other }
-        let name = expected.name.trimmingCharacters(in: .whitespacesAndNewlines)
-        return name.isEmpty || name.caseInsensitiveCompare(
-            native.name.trimmingCharacters(in: .whitespacesAndNewlines)) == .orderedSame
-    }
-
-    /// The number of an ID that Chromium gave ("Profile 3").
-    static func number(_ id: String) -> Int? {
-        let prefix = "Profile "
-        guard id.hasPrefix(prefix), let number = Int(id.dropFirst(prefix.count)), number > 0 else { return nil }
-        return number
-    }
-
-    /// What a Profile that Chromium just made under `created` is while the
-    /// Profile `wanted` is asked for.
-    enum Made: Equatable {
-        case wanted
-        /// A number before it: delete it and make the next one.
-        case tooEarly
-        /// Its number was given already: it cannot be made.
-        case passed
-    }
-
-    static func made(_ created: String, wanted: String) -> Made {
-        if created == wanted { return .wanted }
-        guard let one = number(created), let other = number(wanted), one < other else { return .passed }
-        return .tooEarly
     }
 }

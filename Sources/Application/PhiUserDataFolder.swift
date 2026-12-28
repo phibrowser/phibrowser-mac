@@ -12,6 +12,7 @@ enum PhiUserDataFolderFailure: LocalizedError {
     case busy(DataCoreFolderRest.Busy)
     case notClosed
     case archive(DataCoreBackupArchive.Refusal)
+    case profiles([DataCoreRestoreProfiles.Mismatch])
 
     var errorDescription: String? {
         switch self {
@@ -45,8 +46,35 @@ enum PhiUserDataFolderFailure: LocalizedError {
                 comment: "User data import - Error when the backup's data format is newer than this app can read")
         case .archive(.otherEdition):
             NSLocalizedString("app.userDataImport.invalidArchive.otherEditionMessage",
-                value: "This backup was made by a different edition of Phi, such as Phi Canary, and can’t be imported into this one. Nothing was changed.",
+                value: "This backup was made by a different edition of Phi and can’t be imported into this one. Nothing was changed.",
                 comment: "User data import - Error when the backup comes from another release channel of the app")
+        case .profiles(let mismatches) where mismatches.contains(.otherInstallation):
+            NSLocalizedString("app.userDataImport.profiles.otherInstallationMessage",
+                value: "This backup was made on another Mac, or before Phi’s data on this Mac was cleared, and can’t be imported here. Nothing was changed.",
+                comment: "User data import - Error when the backup belongs to another installation of the app")
+        case .profiles(let mismatches):
+            ([NSLocalizedString("app.userDataImport.profiles.refusedMessage",
+                value: "The Profiles on this Mac have changed since this backup was made, so it can’t be imported as it is. Nothing was changed.",
+                comment: "User data import - Error when the Profiles of this Mac are not those of the backup. One line per Profile follows")]
+                + mismatches.map(Self.line)).joined(separator: "\n\n")
+        }
+    }
+
+    private static func line(_ mismatch: DataCoreRestoreProfiles.Mismatch) -> String {
+        switch mismatch {
+        case .otherInstallation: ""
+        case .deleted(let name):
+            String(format: NSLocalizedString("app.userDataImport.profiles.deletedMessage",
+                value: "The Profile “%@” was deleted after the backup.",
+                comment: "User data import - One line per Profile of the backup that this Mac no longer has. The placeholder is the Profile name"), name)
+        case .created(let name):
+            String(format: NSLocalizedString("app.userDataImport.profiles.createdMessage",
+                value: "The Profile “%@” was created after the backup.",
+                comment: "User data import - One line per Profile of this Mac that the backup does not have. The placeholder is the Profile name"), name)
+        case .converted(let name):
+            String(format: NSLocalizedString("app.userDataImport.profiles.convertedMessage",
+                value: "The Profile “%@” was changed to or from an agent Profile after the backup.",
+                comment: "User data import - One line per Profile that was marked as an agent Profile, or changed back, after the backup. The placeholder is the Profile name"), name)
         }
     }
 }
@@ -117,24 +145,27 @@ enum PhiUserDataFolder {
             appVersion: SystemUtils.appVersion, appBuild: SystemUtils.buildNumber, createdAt: Date(),
             bundleIdentifier: Bundle.main.bundleIdentifier ?? "",
             coreVersion: core.coreVersion, dataSchema: core.dataSchema,
-            profiles: try readProfiles().map { profile in
-                .init(id: profile.profileId, name: profile.displayName,
-                      agentOnly: DataCoreChromiumProfiles.deviceOnly(id: profile.profileId, name: profile.displayName),
-                      birthNanoseconds: birth(profile.profileId))
-            })
-    }
-
-    static func nativeProfiles() throws -> [DataCoreRestoreProfiles.Native] {
-        try readProfiles().map {
-            .init(id: $0.profileId, name: $0.displayName, birthNanoseconds: birth($0.profileId))
-        }
+            profiles: try nativeProfiles())
     }
 
     /// Chromium's whole list; without it nothing can be said about a Profile
     /// that seems to be missing.
-    private static func readProfiles() throws -> [PhiBrowserProfile] {
+    static func nativeProfiles() throws -> [DataCoreBackupManifest.Profile] {
         guard let profiles = ProfileManager.readProfiles() else { throw CocoaError(.featureUnsupported) }
-        return profiles
+        return profiles.map {
+            .init(id: $0.profileId, name: $0.displayName,
+                  agentOnly: DataCoreChromiumProfiles.deviceOnly(id: $0.profileId, name: $0.displayName),
+                  birthNanoseconds: birth($0.profileId))
+        }
+    }
+
+    /// Throws while the Profiles of this Mac are not those of the backup.
+    static func requireProfiles(of manifest: DataCoreBackupManifest) throws {
+        let mismatches = DataCoreRestoreProfiles.mismatches(backup: manifest.profiles, native: try nativeProfiles())
+        guard mismatches.isEmpty else {
+            AppLogWarn("[Manage User Data] the backup's Profiles are not this Mac's: \(mismatches.count) differences")
+            throw PhiUserDataFolderFailure.profiles(mismatches)
+        }
     }
 
     private static func birth(_ profileID: String) -> Int64? {

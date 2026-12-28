@@ -43,14 +43,10 @@ extension AppController {
     private struct PhiUserDataImport {
         let staging: URL
         let archive: DataCoreBackupArchive
-        /// The Profiles that the archive's stores name.
+        /// The Profiles that the stores of a legacy archive name; none for a
+        /// core archive, whose Profiles are this device's.
         let expected: [DataCoreBackupManifest.Profile]
-        let profiles: DataCoreRestoreProfiles
-
-        /// A legacy archive has none: its models can take another ID.
-        var unavailable: [DataCoreBackupManifest.Profile] {
-            if case .core = archive { profiles.unavailable } else { [] }
-        }
+        let taken: [DataCoreRestoreProfiles.Taken]
 
         var folder: URL { staging.appendingPathComponent(DataCoreBackupArchive.folderName, isDirectory: true) }
 
@@ -102,38 +98,28 @@ extension AppController {
                 try await PhiUserDataFolder.requireRest()
                 return try await Self.prepareImport(from: zipURL)
             }
-            guard Self.confirmProfileMismatches(taken: prepared.profiles.taken,
-                                                unavailable: prepared.unavailable, canCancel: true) else {
+            guard Self.confirmTakenProfiles(prepared.taken) else {
                 prepared.cleanup()
                 return
             }
-            let late = try PhiUserDataFolder.run(title) { try await Self.apply(prepared) }
+            try PhiUserDataFolder.run(title) { try await Self.apply(prepared) }
             AppLogInfo("[Manage User Data] user data imported, relaunching")
-            if !late.isEmpty { _ = Self.confirmProfileMismatches(taken: [], unavailable: late, canCancel: false) }
             Self.relaunchPhiApplication()
         } catch {
             presentPhiUserDataImportFailure(error)
         }
     }
 
-    /// Says which Profiles of the backup do not find their own browsing data
-    /// here. Whether to go on; nothing to say goes on.
+    /// Says which Profiles of a backup from before the core do not find their
+    /// own browsing data here. Whether to go on; nothing to say goes on.
     @MainActor
-    private static func confirmProfileMismatches(taken: [DataCoreRestoreProfiles.Taken],
-                                                 unavailable: [DataCoreBackupManifest.Profile],
-                                                 canCancel: Bool) -> Bool {
-        guard !taken.isEmpty || !unavailable.isEmpty else { return true }
-        var lines = taken.map {
+    private static func confirmTakenProfiles(_ taken: [DataCoreRestoreProfiles.Taken]) -> Bool {
+        guard !taken.isEmpty else { return true }
+        let lines = taken.map {
             String(format: NSLocalizedString("app.userDataImport.profiles.usesOtherDataMessage",
                 value: "The Profile “%1$@” from the backup will use the browsing data, such as history and sign-ins, of the Profile “%2$@” on this Mac.",
                 comment: "User data import - One line per Profile of the backup whose place on this Mac belongs to another Profile. The first placeholder is the backup's Profile name, the second the name of this Mac's Profile"),
                 $0.expected.name, $0.native.name)
-        }
-        lines += unavailable.map {
-            String(format: NSLocalizedString("app.userDataImport.profiles.unavailableMessage",
-                value: "The Profile “%@” isn’t on this Mac and can’t be created here. Its Spaces stay hidden; their data is kept.",
-                comment: "User data import - One line per Profile of the backup that this Mac does not have and cannot make. The placeholder is the Profile name"),
-                $0.name)
         }
         let alert = NSAlert()
         alert.messageText = NSLocalizedString("app.userDataImport.profiles.title",
@@ -141,14 +127,10 @@ extension AppController {
             comment: "User data import - Alert title before an import whose Profiles do not all have their own browsing data on this Mac")
         alert.informativeText = lines.joined(separator: "\n\n")
         alert.alertStyle = .warning
-        if canCancel {
-            alert.addButton(withTitle: NSLocalizedString("app.userDataImport.confirmation.cancelButton", value: "Cancel", comment: "User data import - Alert button to cancel importing user data"))
-            alert.addButton(withTitle: NSLocalizedString("app.userDataImport.profiles.continueButton", value: "Import Anyway",
-                comment: "User data import - Alert button that imports the backup although some Profiles do not match"))
-            return alert.runModal() == .alertSecondButtonReturn
-        }
-        alert.runModal()
-        return true
+        alert.addButton(withTitle: NSLocalizedString("app.userDataImport.confirmation.cancelButton", value: "Cancel", comment: "User data import - Alert button to cancel importing user data"))
+        alert.addButton(withTitle: NSLocalizedString("app.userDataImport.profiles.continueButton", value: "Import Anyway",
+            comment: "User data import - Alert button that imports the backup although some Profiles do not match"))
+        return alert.runModal() == .alertSecondButtonReturn
     }
 
     @MainActor
@@ -828,7 +810,8 @@ extension AppController {
         errorAlert.runModal()
     }
 
-    /// Unpacks the archive beside the data folder and judges it.
+    /// Unpacks the archive beside the data folder and judges it, a core
+    /// archive also against the Profiles of this Mac.
     @MainActor
     private static func prepareImport(from zipURL: URL) async throws -> PhiUserDataImport {
         let schema = try CoreClient.info().dataSchema
@@ -837,6 +820,7 @@ extension AppController {
         let staging = try PhiUserDataFolder.workingDirectory(DataCoreFolderSwap.importPrefix)
         do {
             let (archive, expected) = try await Task.detached {
+                () throws -> (DataCoreBackupArchive, [DataCoreBackupManifest.Profile]) in
                 let archive: DataCoreBackupArchive
                 do {
                     try DataCoreBackupUnpacker.unpack(zipURL, into: staging)
@@ -850,8 +834,8 @@ extension AppController {
                 try DataCoreDeviceDefaultsSeal.distrust(restored: folder, running: running,
                                                         persistentDomain: DataCoreDeviceDefaultsSeal.appPersistentDomain)
                 switch archive {
-                case .core(let manifest):
-                    return (archive, manifest.profiles)
+                case .core:
+                    return (archive, [])
                 case .legacy:
                     let names = try importedProfileDisplayNames(in: folder)
                     return (archive, try importedProfileIds(in: folder).sorted(by: importedProfileRestoreSort).map {
@@ -859,23 +843,22 @@ extension AppController {
                     })
                 }
             }.value
-            let used = (try? await DataCoreChromiumProfiles.record.read().profiles.map(\.basename)) ?? []
+            if case .core(let manifest) = archive { try PhiUserDataFolder.requireProfiles(of: manifest) }
             return PhiUserDataImport(
                 staging: staging, archive: archive, expected: expected,
-                profiles: DataCoreRestoreProfiles(expected: expected, native: try PhiUserDataFolder.nativeProfiles(),
-                                                  usedIDs: Set(used)))
+                taken: DataCoreRestoreProfiles.taken(expected: expected, native: try PhiUserDataFolder.nativeProfiles()))
         } catch {
             try? FileManager.default.removeItem(at: staging)
             throw error
         }
     }
 
-    /// Closes the stores, makes the native Profiles that the folder needs and
-    /// puts it in place. On success the stores stay closed and the app must
-    /// quit; it answers the Profiles that turned out not to be possible. On a
-    /// failure the running data is as it was and open again.
+    /// Closes the stores, makes the native Profiles that a legacy folder needs
+    /// and puts the folder in place. On success the stores stay closed and the
+    /// app must quit. On a failure the running data is as it was and open
+    /// again.
     @MainActor
-    private static func apply(_ prepared: PhiUserDataImport) async throws -> [DataCoreBackupManifest.Profile] {
+    private static func apply(_ prepared: PhiUserDataImport) async throws {
         defer { prepared.cleanup() }
         try await PhiUserDataFolder.closeAtRest()
         // Defer Chromium-side extension preinstall for the profiles we
@@ -889,10 +872,10 @@ extension AppController {
         do {
             // While the hold stands: a store that is mounted would take a new
             // native Profile in and register it in its account.
-            var late: [DataCoreBackupManifest.Profile] = []
             switch prepared.archive {
-            case .core:
-                late = try await createMissingProfiles(prepared.profiles.missing, created: &created)
+            case .core(let manifest):
+                // Again: work that the close waited for can have made one.
+                try PhiUserDataFolder.requireProfiles(of: manifest)
             case .legacy:
                 let remaps = try await repairLegacyProfiles(prepared.expected, created: &created)
                 AppLogInfo("[Manage User Data] user data import applying profile remaps: \(formatProfileIdRemaps(remaps))")
@@ -907,7 +890,6 @@ extension AppController {
             // this process's windows; the next cold start retires
             // the ones the imported Spaces cannot claim.
             SpaceManager.markChromiumSessionPredatesImport()
-            return late
         } catch {
             await rollbackCreatedProfiles(created)
             PhiChromiumCoordinator.shared.isBackupImportInProgress = false
@@ -1015,37 +997,6 @@ extension AppController {
         )
         try compatibilityController.markStoreOpenedSuccessfully(openPlan, at: storeDirectoryURL)
         return container
-    }
-
-    /// Makes the Profiles of a core store under the IDs that it names, in the
-    /// order of their numbers: Chromium gives the next number, so a Profile
-    /// that came too early is deleted again. Answers those that cannot be made
-    /// because their numbers were given before.
-    @MainActor
-    private static func createMissingProfiles(_ missing: [DataCoreBackupManifest.Profile],
-                                              created: inout [String]) async throws -> [DataCoreBackupManifest.Profile] {
-        for (index, profile) in missing.enumerated() {
-            for _ in 0...DataCoreRestoreProfiles.maximumSkipped {
-                let made = try await createProfile(profile)
-                switch DataCoreRestoreProfiles.made(made, wanted: profile.id) {
-                case .wanted:
-                    created.append(made)
-                case .tooEarly:
-                    await rollbackCreatedProfiles([made])
-                    continue
-                case .passed:
-                    // Its number is used up now, so what it passed is lost too.
-                    await rollbackCreatedProfiles([made])
-                    let lost = missing[index...].filter {
-                        DataCoreRestoreProfiles.made(made, wanted: $0.id) != .tooEarly
-                    }
-                    let rest = missing[index...].filter { DataCoreRestoreProfiles.made(made, wanted: $0.id) == .tooEarly }
-                    return lost + (try await createMissingProfiles(rest, created: &created))
-                }
-                break
-            }
-        }
-        return missing.filter { !created.contains($0.id) }
     }
 
     /// Makes a native Profile for each Profile of a legacy archive that this

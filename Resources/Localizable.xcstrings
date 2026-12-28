@@ -23398,7 +23398,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "new",
-            "value" : "This backup was made by a different edition of Phi, such as Phi Canary, and can’t be imported into this one. Nothing was changed."
+            "value" : "This backup was made by a different edition of Phi and can’t be imported into this one. Nothing was changed."
           }
         }
       }
@@ -23415,6 +23415,66 @@
         }
       }
     },
+    "app.userDataImport.profiles.convertedMessage" : {
+      "comment" : "User data import - One line per Profile that was marked as an agent Profile, or changed back, after the backup. The placeholder is the Profile name",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "The Profile “%@” was changed to or from an agent Profile after the backup."
+          }
+        }
+      }
+    },
+    "app.userDataImport.profiles.createdMessage" : {
+      "comment" : "User data import - One line per Profile of this Mac that the backup does not have. The placeholder is the Profile name",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "The Profile “%@” was created after the backup."
+          }
+        }
+      }
+    },
+    "app.userDataImport.profiles.deletedMessage" : {
+      "comment" : "User data import - One line per Profile of the backup that this Mac no longer has. The placeholder is the Profile name",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "The Profile “%@” was deleted after the backup."
+          }
+        }
+      }
+    },
+    "app.userDataImport.profiles.otherInstallationMessage" : {
+      "comment" : "User data import - Error when the backup belongs to another installation of the app",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "This backup was made on another Mac, or before Phi’s data on this Mac was cleared, and can’t be imported here. Nothing was changed."
+          }
+        }
+      }
+    },
+    "app.userDataImport.profiles.refusedMessage" : {
+      "comment" : "User data import - Error when the Profiles of this Mac are not those of the backup. One line per Profile follows",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "The Profiles on this Mac have changed since this backup was made, so it can’t be imported as it is. Nothing was changed."
+          }
+        }
+      }
+    },
     "app.userDataImport.profiles.title" : {
       "comment" : "User data import - Alert title before an import whose Profiles do not all have their own browsing data on this Mac",
       "extractionState" : "extracted_with_value",
@@ -23423,18 +23483,6 @@
           "stringUnit" : {
             "state" : "new",
             "value" : "Some Profiles in the Backup Don’t Match This Mac"
-          }
-        }
-      }
-    },
-    "app.userDataImport.profiles.unavailableMessage" : {
-      "comment" : "User data import - One line per Profile of the backup that this Mac does not have and cannot make. The placeholder is the Profile name",
-      "extractionState" : "extracted_with_value",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "The Profile “%@” isn’t on this Mac and can’t be created here. Its Spaces stay hidden; their data is kept."
           }
         }
       }

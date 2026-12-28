@@ -600,57 +600,128 @@ final class BackupRestoreTests: XCTestCase {
 
     // MARK: The native Profiles
 
-    private func expected(_ id: String, _ name: String = "", born: Int64? = nil) -> DataCoreBackupManifest.Profile {
-        .init(id: id, name: name, agentOnly: false, birthNanoseconds: born)
+    private typealias Profile = DataCoreBackupManifest.Profile
+    private typealias Mismatch = DataCoreRestoreProfiles.Mismatch
+
+    private func profile(_ id: String, _ name: String = "", agent: Bool = false, born: Int64? = nil) -> Profile {
+        Profile(id: id, name: name, agentOnly: agent, birthNanoseconds: born)
     }
 
-    func testAProfileIsTheSameByItsDirectoryAndOtherwiseByItsName() {
-        let plan = DataCoreRestoreProfiles(
-            expected: [expected("Default", "Person 1", born: 1), expected("Profile 1", "Work", born: 2),
-                       expected("Profile 2", "Home", born: 3)],
-            native: [.init(id: "Default", name: "Renamed", birthNanoseconds: 1),
-                     .init(id: "Profile 1", name: "Work", birthNanoseconds: 9),
-                     .init(id: "Profile 2", name: "Home", birthNanoseconds: 3)],
-            usedIDs: [])
-        XCTAssertEqual(plan.taken.map(\.expected.id), ["Profile 1"], "another directory, though the name is equal")
-        XCTAssertEqual(plan.taken.first?.native.name, "Work")
-        XCTAssertEqual(plan.missing, [])
-        XCTAssertEqual(plan.unavailable, [])
+    private let home = DataCoreBackupManifest.Profile(id: "Default", name: "Home", agentOnly: false, birthNanoseconds: 1)
 
-        // An archive of an earlier version knows no directories.
-        let legacy = DataCoreRestoreProfiles(
-            expected: [expected("Default", ""), expected("Profile 1", " work "), expected("Profile 2", "Home")],
-            native: [.init(id: "Default", name: "A", birthNanoseconds: 1),
-                     .init(id: "Profile 1", name: "Work", birthNanoseconds: 2),
-                     .init(id: "Profile 2", name: "Other", birthNanoseconds: 3)],
-            usedIDs: [])
-        XCTAssertEqual(legacy.taken.map(\.expected.id), ["Profile 2"])
+    private func mismatches(_ backup: [Profile], _ native: [Profile]) -> [Mismatch] {
+        DataCoreRestoreProfiles.mismatches(backup: [home] + backup, native: [home] + native)
     }
 
-    func testOnlyAnIDWhoseNumberLiesAheadCanBeMade() {
-        let native = [DataCoreRestoreProfiles.Native(id: "Default", name: "", birthNanoseconds: 1),
-                      .init(id: "Profile 2", name: "", birthNanoseconds: 1)]
-        func plan(_ ids: [String], used: Set<String> = []) -> DataCoreRestoreProfiles {
-            DataCoreRestoreProfiles(expected: ids.map { expected($0) }, native: native, usedIDs: used)
+    func testACoreArchiveGoesBackToTheProfilesItWasMadeWith() {
+        XCTAssertEqual(mismatches([], []), [])
+        XCTAssertEqual(mismatches([profile("Profile 1", "Work", born: 2), profile("Profile 2", "Bot", agent: true, born: 3)],
+                                  [profile("Profile 2", "Bot", agent: true, born: 3), profile("Profile 1", "Office", born: 2)]),
+                       [], "another name and another order are the same Profiles")
+    }
+
+    func testACoreArchiveIsRefusedWithoutOneOfItsProfiles() {
+        XCTAssertEqual(mismatches([profile("Profile 1", "Work", born: 2), profile("Profile 12", " ", born: 3)], []),
+                       [.deleted(name: "Work"), .deleted(name: "Profile 12")])
+    }
+
+    func testAnotherProfileUnderTheIDIsNotTheOneOfTheArchive() {
+        XCTAssertEqual(mismatches([profile("Profile 1", "Work", born: 2)], [profile("Profile 1", "Work", born: 9)]),
+                       [.deleted(name: "Work"), .created(name: "Work")], "the name proves nothing")
+        // Agents' Profiles too: the archive's records can name the old one.
+        XCTAssertEqual(mismatches([profile("Profile 1", "Bot", agent: true, born: 2)],
+                                  [profile("Profile 1", "Bot", agent: true, born: 9)]),
+                       [.deleted(name: "Bot")])
+        // A directory that cannot be read is not shown to be the same one.
+        XCTAssertEqual(mismatches([profile("Profile 1", "Work")], [profile("Profile 1", "Work")]),
+                       [.deleted(name: "Work"), .created(name: "Work")])
+    }
+
+    func testAUsersProfileMadeSinceRefusesAndAnAgentsDoesNot() {
+        XCTAssertEqual(mismatches([], [profile("Profile 1", "Work", born: 2)]), [.created(name: "Work")])
+        XCTAssertEqual(mismatches([], [profile("Profile 1", "Bot", agent: true, born: 2)]), [])
+    }
+
+    func testAnAgentsProfileThatIsGoneDoesNotRefuse() {
+        XCTAssertEqual(mismatches([profile("Profile 1", "Bot", agent: true, born: 2)], []), [])
+    }
+
+    func testAProfileThatChangedItsKindRefuses() {
+        XCTAssertEqual(mismatches([profile("Profile 1", "Work", born: 2)], [profile("Profile 1", "Work", agent: true, born: 2)]),
+                       [.converted(name: "Work")])
+        XCTAssertEqual(mismatches([profile("Profile 1", "Bot", agent: true, born: 2)], [profile("Profile 1", "Work", born: 2)]),
+                       [.converted(name: "Work")])
+    }
+
+    func testAnotherDefaultIsAnotherInstallationAndSaysNothingElse() {
+        let other = Profile(id: "Default", name: "Home", agentOnly: false, birthNanoseconds: 9)
+        let work = profile("Profile 1", "Work", born: 2)
+        XCTAssertEqual(DataCoreRestoreProfiles.mismatches(backup: [home], native: [other]), [.otherInstallation])
+        XCTAssertEqual(DataCoreRestoreProfiles.mismatches(backup: [home, work], native: [other]), [.otherInstallation])
+        XCTAssertEqual(DataCoreRestoreProfiles.mismatches(backup: [work], native: [home, work]), [.otherInstallation])
+    }
+
+    func testAnArchiveFromBeforeTheCoreIsComparedByNamesOnly() {
+        let taken = DataCoreRestoreProfiles.taken(
+            expected: [profile("Default"), profile("Profile 1", " work "), profile("Profile 2", "Home"), profile("Profile 7", "Gone")],
+            native: [profile("Default", "A", born: 1), profile("Profile 1", "Work", born: 2),
+                     profile("Profile 2", "Other", born: 3), profile("Profile 3", "New", born: 4)])
+        XCTAssertEqual(taken.map(\.expected.id), ["Profile 2"], "an unknown name, a missing and a new Profile do not count")
+        XCTAssertEqual(taken.map(\.native.name), ["Other"])
+    }
+}
+
+/// What the core does with a store that comes back to other native Profiles:
+/// the reasons for the rules of `DataCoreRestoreProfiles.mismatches`.
+final class RestoredProfilesTests: ProfileMountTestCase {
+    /// Why an archive of another installation is refused: the core's record
+    /// of a rename names the physical `Default`, and every later rename is
+    /// refused. When this fails, the core takes another `Default`, and the
+    /// refusal can be reconsidered.
+    func testARenamedDefaultOfAnotherInstallationCannotBeRenamed() async throws {
+        let first = try await mountWithFirstRows(try FakeProfiles(names: [("Default", "Person 1")]))
+        let before = await first.writer.rename(profile: "Default", to: "Home")
+        XCTAssertEqual(before, .renamed(name: "Home"))
+        await first.close()
+
+        let other = try FakeProfiles(names: [("Default", "Home")])
+        let next = try await ProfileMount(try request(), fake: other,
+                                          record: directory.appendingPathComponent("other.json"))
+        let after = await next.writer.rename(profile: "Default", to: "Desk")
+        XCTAssertNotEqual(after, .renamed(name: "Desk"))
+        XCTAssertEqual(other.names["Default"], "Home")
+        await next.close()
+    }
+
+    /// Why an agents' Profile that is gone does not refuse: it is absent, its
+    /// Space is kept, and Profiles can be made and renamed as before.
+    func testAnAgentsProfileThatIsGoneIsAbsentAndHoldsNothingUp() async throws {
+        let fake = try FakeProfiles(names: [("Default", "Person 1")])
+        let first = try await mountWithFirstRows(fake)
+        try fake.make("Profile 7", "Agent")
+        fake.deviceOnlyProfiles = ["Profile 7"]
+        let made = await first.writer.add(name: "Work")
+        XCTAssertEqual(made, .added(profile: "Profile 1", name: "Work"))
+        let created = try await first.createdSpace(of: "Profile 7")
+        let space = try XCTUnwrap(created)
+        await first.close()
+
+        try fake.remove("Profile 7")
+        let next = try await ProfileMount(try request(), fake: fake, record: record)
+        // The store follows the native list by itself after the mount.
+        var row = try await next.row("Profile 7")
+        for _ in 0..<200 where row?.available != false {
+            try await Task.sleep(for: .milliseconds(25))
+            row = try await next.row("Profile 7")
         }
-        let open = plan(["Profile 10", "Profile 3", "Profile 1", "Guest"])
-        XCTAssertEqual(open.missing.map(\.id), ["Profile 3", "Profile 10"], "by number, not by text")
-        XCTAssertEqual(open.unavailable.map(\.id), ["Guest", "Profile 1"])
-        // A Profile that is gone used its number too.
-        let used = plan(["Profile 3", "Profile 5"], used: ["Profile 4"])
-        XCTAssertEqual(used.missing.map(\.id), ["Profile 5"])
-        XCTAssertEqual(used.unavailable.map(\.id), ["Profile 3"])
-        // At most twenty Profiles are made and deleted on the way.
-        XCTAssertEqual(plan(["Profile 23"]).missing.map(\.id), ["Profile 23"])
-        XCTAssertEqual(plan(["Profile 24"]).unavailable.map(\.id), ["Profile 24"])
-        XCTAssertEqual(plan(["Profile 13", "Profile 24"]).missing.map(\.id), ["Profile 13", "Profile 24"])
-        XCTAssertEqual(plan(["Profile 13", "Profile 25"]).unavailable.map(\.id), ["Profile 25"])
-    }
-
-    func testWhatChromiumMadeIsJudgedByItsNumber() {
-        XCTAssertEqual(DataCoreRestoreProfiles.made("Profile 4", wanted: "Profile 4"), .wanted)
-        XCTAssertEqual(DataCoreRestoreProfiles.made("Profile 9", wanted: "Profile 10"), .tooEarly)
-        XCTAssertEqual(DataCoreRestoreProfiles.made("Profile 11", wanted: "Profile 10"), .passed)
-        XCTAssertEqual(DataCoreRestoreProfiles.made("Other", wanted: "Profile 10"), .passed)
+        let added = await next.writer.add(name: "Play")
+        XCTAssertEqual(added, .added(profile: "Profile 2", name: "Play"))
+        let renamed = await next.writer.rename(profile: "Profile 1", to: "Desk")
+        XCTAssertEqual(renamed, .renamed(name: "Desk"))
+        XCTAssertEqual(row?.available, false)
+        XCTAssertEqual(row?.deviceOnly, true)
+        let kept = try await next.spaceRow(space)
+        XCTAssertEqual(kept?.profileAvailable, false)
+        await next.close()
     }
 }

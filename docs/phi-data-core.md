@@ -101,6 +101,7 @@ tree, 20 refusals), which `build-scripts/test-data-core-adapter.sh` runs.
 | --- | --- |
 | Restore in Phi's Time Machine | Refused with a message ("The data folder guards (G)"). The feature is switched off and removes its backups at launch ([Time Machine](time-machine.md)) |
 | Athena's immediate look at its key when this device's envelope was named on the key service ([Native sync contracts](sync.md), "Shared device item") | The shared Keychain item itself is written, updated and deleted; only this signal without a change of the item is not sent, because the core has no event for the naming. Athena looks again at its own periodic retry |
+| A backup of the core version on other Profiles | Refused when a user's Profile was deleted, made or changed to or from an agent Profile since the backup, and on another Mac or after "Clear data" or a new installation. The earlier version imported in all these cases ("Backup and restore of the data folder", "Native Profiles") |
 | Guest data at sign-in | Stays in the guest's own store; it does not move into the account ("The guest's store") |
 | Sync attention events of the product analytics | Not sent ("The removal of the legacy layers") |
 | The background import check of the development line | Removed; the real import reports itself ("The import of legacy data", "The report") |
@@ -708,7 +709,7 @@ runs; it can be backed up.
 3. The hold ends and the accounts that were open open again. The copy is compressed and removed.
 
 An app-modal progress panel stands from step 1 until the archive is written, so nothing can be
-edited while the stores are closed. A refusal by the hold is not a store problem: it shows no
+edited while the stores are closed. A finished backup shows no message, as before. A refusal by the hold is not a store problem: it shows no
 "cannot be used" alert.
 
 The archive is a zip with `Phi/` and `phi-backup.json` (`DataCoreBackupManifest`): the format (1),
@@ -744,8 +745,10 @@ stores that the folder kept.
    | No manifest and no core files | An archive from before the core |
    | Otherwise | A core archive; the core migrates an older data schema at the mount |
 
-2. The Profiles are compared ("Native Profiles" below) and the user can still cancel.
-3. The mounts close and are held as for a backup. Missing native Profiles are made.
+2. The Profiles are compared ("Native Profiles" below): a core archive of other Profiles is
+   refused, and for an archive from before the core the user can still cancel.
+3. The mounts close and are held as for a backup. The native Profiles that an archive from before
+   the core lacks are made.
 4. `DataCoreFolderSwap.replace` exchanges the two folders in one step (`renamex_np`,
    `RENAME_SWAP`), so there is a whole `Phi/` at every moment. The old folder is then
    `Phi Data Before Import <date>` beside it, the one safety copy; an earlier one is removed only
@@ -774,23 +777,45 @@ The same is written into a core archive, for an account in it that was not impor
 
 ### Native Profiles
 
-A store binds a Profile by its native ID alone ("the same basename is the same Profile").
-Chromium numbers a new Profile itself (`Profile <n>`) and never gives a number twice, so the host
-cannot choose an ID; it can only make Profiles until the number comes.
+A store binds a Profile by its native ID, and the core's records of its own work (a creation, a
+registration, a rename, a deletion) name the physical Profile behind it. So a core archive goes
+back only to the Profiles that it was made with. `DataCoreRestoreProfiles.mismatches` compares the
+manifest's Profiles with the native ones before anything changes, and once more when the stores are
+closed. The refusal names each Profile; there is no way past it, and a core archive makes no
+native Profile.
 
-| A Profile of the backup | What the restore does |
+| Between the backup and now | Answer | Why |
+| --- | --- | --- |
+| Nothing, or a Profile has another name | Imported | Told by the ID and by when the directory was made |
+| A user's Profile was deleted | Refused | The store fails its own check when a Profile is absent that this device registered in the account, and sync then never starts. A Profile made again under the ID is another physical Profile, which the core never deletes |
+| A user's Profile was made | Refused | The restored store does not know it and registers it in the account a second time; every device ends with two |
+| A Profile was changed to or from an agent Profile | Refused | The restored store still has the Profile in the account, or does not have it there, against what the account holds |
+| `Default` is another physical Profile: another Mac, or this one after "Clear data" or a new installation | Refused, with a message of its own | Below |
+| An agent Profile was made | Imported | The store takes it in as a Profile of this device only |
+| An agent Profile was deleted | Imported | The store marks it absent and keeps its data; it was not in the account. The backup of an agent Profile under an ID that another Profile has now is refused |
+
+`Default` cannot be deleted, but it can be renamed. The core keeps each rename that it ran with
+the identity of the physical Profile, and it refuses every later rename of a Profile with another
+one; it also refuses when its stored name is not the native name. The manifest cannot say whether
+that applies, so every other `Default` is refused (`RestoredProfilesTests`).
+
+What a user can do: a Profile that was made since can be deleted and the import tried again (its
+browsing data is lost, and in a syncing account the deletion reaches the user's other devices); a
+changed kind can be changed back in Settings. For a Profile that was deleted since, and for another
+Mac or a cleared one, there is nothing yet; in a syncing account the synced data comes back by joining it.
+
+A Profile that was renamed since the backup has its old name in the restored store. In a store that
+does not sync, Phi cannot rename it until it natively has that name again.
+
+An archive from before the core is not bound to physical Profiles, and its stores can be rewritten:
+
+| A Profile of the archive | What the restore does |
 | --- | --- |
-| Its ID is here, and the directory was made at the same time (an archive from before the core: the name is the same or not known) | Nothing: it is the same Profile, renamed or not |
-| Its ID is here and belongs to another Profile | Warns before anything changes, naming both: the restored Profile would use the other one's browsing data. The user cancels or goes on. To avoid it, Chromium would have to make a Profile under a given ID, or the core would have to move a Profile to another ID |
-| Not here, and its number lies ahead | Made under its ID while the stores are closed; Profiles that come before it are made and deleted again, at most 20 in all |
-| Not here, and its number was given before | Said in the same warning: the core marks it unavailable at the next mount, hides its Spaces and keeps the data |
-| Not here, in an archive from before the core | Made under any ID, and the archive's legacy stores are rewritten to it before anything opens them |
+| Its ID is here, and the name is the same or not known | Nothing |
+| Its ID is here under another name | Warns before anything changes, naming both: the restored Profile would use the other one's browsing data. The user cancels or goes on |
+| Not here | Made under any ID while the stores are closed, and the archive's legacy stores are rewritten to it before anything opens them |
 
-So a restore on the same Mac finds its Profiles, except one that was deleted since the backup. On
-another Mac, `Default` and every other ID that is taken there belong to that Mac's Profiles, which
-the warning says; the device's sync key is not in the backup, so sync there needs a join.
-A Profile that was made after the backup is new to the restored store, which takes it in and
-brings it into the account by the core's ordinary rules ("Profiles").
+The device's sync key is not in a backup.
 
 Hostless witnesses: `BackupRestoreTests`, and
 `LegacySyncImportTests.testARestoredLegacyFolderNeverProvesTheRunningInstallationsSettings`.
@@ -2425,7 +2450,7 @@ thin glue to `ProfileManager` and the Chromium bridge.
 
 | Item | Rule |
 | --- | --- |
-| File | `Phi Native Profiles.json` in Chromium's user data directory (`FileSystemUtils.applicationSupportDirctory()`), beside `Local State` and the Profiles' own directories. One file per device, not per account: the native Profiles belong to the device and every account's core shares them. Clear-data, the account deletion and a restore treat that directory as one unit with the native Profiles; the backup of the app's data covers `Phi/` only, so a restore leaves the record as it is and reads from it which IDs the device gave before ("Backup and restore of the data folder") |
+| File | `Phi Native Profiles.json` in Chromium's user data directory (`FileSystemUtils.applicationSupportDirctory()`), beside `Local State` and the Profiles' own directories. One file per device, not per account: the native Profiles belong to the device and every account's core shares them. Clear-data, the account deletion and a restore treat that directory as one unit with the native Profiles; the backup of the app's data covers `Phi/` only, so a restore leaves the record as it is ("Backup and restore of the data folder") |
 | Writing | One owner (an actor) reads the file once and keeps it in memory. Every change is written to a temporary file, `fsync`ed and renamed over the file, and the directory is `fsync`ed; only then is it taken. A file that cannot be read or parsed, or that has another format version, is left as it is: every Profile effect answers its "cannot tell" form (`unavailable`, `unresolved`, `UNKNOWN`), and the fault is logged once without contents |
 | Format | Version 1, JSON: `profiles` (basename, the directory's identity, the incarnation, whether it is gone) and `works` (store, operation, kind, basename, incarnation, the name of a rename, the ID of the process run that wrote the intent, the outcome) |
 | Physical Profile | The identity of `<user data>/<basename>`: its file number and its birth time in nanoseconds. A basename whose directory has another identity is another physical Profile: the old one is marked gone and a new incarnation (32 random bytes) is minted. Existence is the native list's (`ProfileManager.readProfiles()`, Chromium's Local State), because Chromium removes a deleted directory later |
@@ -2527,7 +2552,8 @@ What a creator gets (`DataCoreProfileAddition`):
 
 Each wait is the core's check, Chromium's creation and one more list, a few effect
 round trips on top of the native creation, which was asynchronous before. The import of a
-backup makes its missing Profiles natively, not through `AddProfile`: no store is mounted then
+backup from before the core makes its missing Profiles natively, not through `AddProfile`: no store
+is mounted then
 ("Backup and restore of the data folder", "Native Profiles").
 
 What the user's rename shows (`DataCoreProfileRenaming`; Settings shows a failure in

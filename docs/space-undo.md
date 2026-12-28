@@ -94,6 +94,9 @@ removal (`applyTabsRemoved` → `recordClosedTabs`), so a page that refuses to
 close (beforeunload) is never restored as a duplicate. Internal closes pass
 `recordingUndo: false`.
 
+A tab with an empty URL cannot be restored. It closes normally but contributes
+no page to the undo entry. A real `about:blank` page remains undoable.
+
 Chromium reports each removal's recently-closed entry (`restoreEntryId`).
 Undo passes it back to `restoreTabs` as `entryId`. Chromium then restores that
 entry's navigation history and removes it from Recently Closed. When the entry

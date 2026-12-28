@@ -482,8 +482,37 @@ final class SpaceUndoReopenedTabTests: XCTestCase {
         await assertPartlyReopenedCloseFinishes(address: "not an address")
     }
 
-    func testPartlyReopenedCloseFinishesWhenTheRestHasNoAddress() async {
-        await assertPartlyReopenedCloseFinishes(address: "")
+    func testClosingAnAddresslessTabLeavesThePreviousUndoOnTop() async {
+        state.tabs.append(Tab(guid: 5, url: "", isActive: false, index: 4))
+        state.settle()
+        close([4])
+        close([5])
+
+        XCTAssertEqual(window.undoHistory.undoStack.count, 1)
+        await undo()
+        XCTAssertEqual(state.pages, "1234")
+        XCTAssertEqual(state.normalTabs.count, 4)
+        XCTAssertFalse(canUndo)
+    }
+
+    func testClosingAnAddresslessTabWithAboutBlankRestoresOnlyAboutBlank() async {
+        state.tabs.append(Tab(guid: 5, url: "", isActive: false, index: 4))
+        state.tabs.append(Tab(guid: 6, url: "about:blank", isActive: false, index: 5))
+        state.settle()
+        close([5, 6])
+
+        await undo()
+        XCTAssertEqual(state.normalTabs.count, 5)
+        XCTAssertEqual(state.normalTabs.last?.url, "about:blank")
+        XCTAssertEqual(state.restoreOrders.first?.compactMap { $0["url"] as? String }, ["about:blank"])
+    }
+
+    func testReopenedCloseWithAnAddresslessTabSkipsToThePreviousUndo() async {
+        let reopened = closePartlyReopened(address: "")
+        await undo()
+        XCTAssertEqual(state.pages, "1234")
+        XCTAssertTrue(state.normalTabs.contains { $0 === reopened })
+        XCTAssertFalse(canUndo)
     }
 
     func testRedoAfterNothingWasRestoredLeavesTheReopenedTabOpen() async {

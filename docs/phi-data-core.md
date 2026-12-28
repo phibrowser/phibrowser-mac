@@ -715,7 +715,8 @@ edited while the stores are closed. A finished backup shows no message, as befor
 The archive is a zip with `Phi/` and `phi-backup.json` (`DataCoreBackupManifest`): the format (1),
 the app's version, build and bundle identifier, the date, the core's version and data schema, and
 the device's native Profiles (ID, name, whether an agent's, when the directory was made and, for
-`Default` only, the incarnation of the record of native Profiles, 32 random bytes), and the highest
+`Default` and agent Profiles only, the incarnation of the record of native Profiles, 32 random
+bytes), and the highest
 number that this device is known to have given a Profile. It names no account.
 
 | In a backup | Not in a backup |
@@ -784,7 +785,7 @@ The same is written into a core archive, for an account in it that was not impor
 
 A store binds a Profile by its native ID, and the core's records of its own work (a creation, a
 registration, a rename, a deletion) name the physical Profile behind it. So a core archive goes
-back only to the Profiles that it was made with; `Default` is the one exception.
+back only to the Profiles that it was made with; `Default` and agent Profiles are the exceptions.
 `DataCoreRestoreProfiles.mismatches` compares the manifest's Profiles with the native ones before
 anything changes, and once more when the stores are closed. A refusal names each Profile, and there
 is no way past it. A Profile is the same one when its directory was made at the same moment
@@ -796,7 +797,8 @@ is no way past it. A Profile is the same one when its directory was made at the 
 | `Default` is another physical Profile: another Mac, or this one after "Clear data" or a new installation | The user is told that it will use the browsing data of this Mac's Profile, and cancels or imports. This Mac's becomes the Profile that the stores know | Below |
 | The same, for a backup that has no incarnation of `Default` (made before it was recorded, or while the record could not be used) | Refused, with a message of its own | Nothing says as what the core knows it |
 | A user's Profile that is not here (`missing`) | Refused | The store fails its own check when a Profile is absent that this device registered in the account, and sync then never starts |
-| Another ID than `Default` that is another physical Profile here, a user's or an agent's (`replaced`) | Refused | In a syncing account it could put the browser data of one account Profile under the key of another one |
+| Another ID than `Default` that is another physical Profile here, and one of the two is a user's (`replaced`) | Refused | In a syncing account it could put the browser data of one account Profile under the key of another one |
+| The same, and both are agent Profiles | Imported; this Mac's becomes the Profile that the stores know, as for `Default`, without a question | Below |
 | A user's Profile that the backup does not have (`added`) | Refused | The restored store does not know it and registers it in the account a second time; every device ends with two |
 | Changed to or from an agent Profile (`converted`) | Refused | The restored store still has the Profile in the account, or does not have it there, against what the account holds |
 | An agent Profile that the backup does not have | Imported | The store takes it in as a Profile of this device only |
@@ -809,6 +811,12 @@ host therefore writes the backup's incarnation for `Default` into the record of 
 data of one account Profile under the key of another; under any other ID it could, and those stay
 refused.
 
+**Another agent Profile.** Agents used on two Macs commonly make a `Profile 1` on each. Neither is in
+the account, so no browser data of an account Profile can come under another's key, and this Mac's
+takes the place in the same way: without the backup's incarnation the core would refuse to rename it
+when the other one had been renamed. A backup that has no incarnation of it is imported all the same,
+with that limit. An agent Profile and a user's under one ID stay refused.
+
 **The names.** The core refuses to rename a Profile whose native name is not its stored one. A
 restore is a rollback, so every native Profile that the backup holds gets the name that it had
 there, through `ProfileManager.renameProfile`, before a store mounts. Names that two Profiles
@@ -819,12 +827,12 @@ account: the next pull brings it again as another device's rename, and the core 
 Profile renamed.
 
 **The order.** The folder and the native Profiles cannot change in one step. The file
-`phi-restored-profiles.json` (the incarnation of `Default`, the names) is written into the unpacked
+`phi-restored-profiles.json` (the incarnations of `Default` and agent Profiles, the names) is written into the unpacked
 folder before the exchange, so it is in force exactly when the restored folder is.
-`DataCoreRestoredProfiles.finish` writes the incarnation, gives the names and removes the file, in
+`DataCoreRestoredProfiles.finish` writes the incarnations, gives the names and removes the file, in
 this order. It runs right after the exchange, for at most a minute, and at the start of every mount
 before the core opens a store, where it is one look for a file as long as there is none. When the
-app ends in between, the next launch does all of it again before a store mounts. If the incarnation
+app ends in between, the next launch does all of it again before a store mounts. If an incarnation
 cannot be written, the store does not mount, the user sees the store problem as for any failed
 mount, and the next attempt begins again. If the record cannot be read at all, the core is given no
 identity of any Profile, as at every launch with such a record, and the mount goes on.
@@ -2488,7 +2496,7 @@ thin glue to `ProfileManager` and the Chromium bridge.
 
 | Item | Rule |
 | --- | --- |
-| File | `Phi Native Profiles.json` in Chromium's user data directory (`FileSystemUtils.applicationSupportDirctory()`), beside `Local State` and the Profiles' own directories. One file per device, not per account: the native Profiles belong to the device and every account's core shares them. Clear-data, the account deletion and a restore treat that directory as one unit with the native Profiles; the backup of the app's data covers `Phi/` only, so a restore leaves the record as it is, but for the incarnation of `Default`, which it can set to the backup's ("Backup and restore of the data folder", "Native Profiles") |
+| File | `Phi Native Profiles.json` in Chromium's user data directory (`FileSystemUtils.applicationSupportDirctory()`), beside `Local State` and the Profiles' own directories. One file per device, not per account: the native Profiles belong to the device and every account's core shares them. Clear-data, the account deletion and a restore treat that directory as one unit with the native Profiles; the backup of the app's data covers `Phi/` only, so a restore leaves the record as it is, but for the incarnations of `Default` and agent Profiles, which it can set to the backup's ("Backup and restore of the data folder", "Native Profiles") |
 | Writing | One owner (an actor) reads the file once and keeps it in memory. Every change is written to a temporary file, `fsync`ed and renamed over the file, and the directory is `fsync`ed; only then is it taken. A file that cannot be read or parsed, or that has another format version, is left as it is: every Profile effect answers its "cannot tell" form (`unavailable`, `unresolved`, `UNKNOWN`), and the fault is logged once without contents |
 | Format | Version 1, JSON: `profiles` (basename, the directory's identity, the incarnation, whether it is gone) and `works` (store, operation, kind, basename, incarnation, the name of a rename, the ID of the process run that wrote the intent, the outcome) |
 | Physical Profile | The identity of `<user data>/<basename>`: its file number and its birth time in nanoseconds. A basename whose directory has another identity is another physical Profile: the old one is marked gone and a new incarnation (32 random bytes) is minted. Existence is the native list's (`ProfileManager.readProfiles()`, Chromium's Local State), because Chromium removes a deleted directory later |

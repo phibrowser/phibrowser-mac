@@ -156,23 +156,26 @@ enum PhiUserDataFolder {
     }
 
     /// Chromium's whole list; without it nothing can be said about a Profile
-    /// that seems to be missing. `Default` has no incarnation when the record
-    /// of native Profiles cannot be used.
+    /// that seems to be missing. `Default` and the agents' Profiles have no
+    /// incarnation when the record of native Profiles cannot be used.
     static func nativeProfiles() async throws -> [DataCoreBackupManifest.Profile] {
-        let known = try? await defaultIncarnation()
-        if known == nil { AppLogWarn("[Manage User Data] the record of native Profiles cannot be used") }
         guard let profiles = ProfileManager.readProfiles() else { throw CocoaError(.featureUnsupported) }
-        return profiles.map {
-            .init(id: $0.profileId, name: $0.displayName,
-                  agentOnly: DataCoreChromiumProfiles.deviceOnly(id: $0.profileId, name: $0.displayName),
-                  birthNanoseconds: birth($0.profileId),
-                  incarnation: $0.profileId == LocalStore.defaultProfileId ? known : nil)
+        var list = profiles.map {
+            DataCoreBackupManifest.Profile(
+                id: $0.profileId, name: $0.displayName,
+                agentOnly: DataCoreChromiumProfiles.deviceOnly(id: $0.profileId, name: $0.displayName),
+                birthNanoseconds: birth($0.profileId))
         }
-    }
-
-    private static func defaultIncarnation() async throws -> Data {
-        try await DataCoreRestoredProfiles.defaultIncarnation(
-            record: DataCoreChromiumProfiles.record, bridge: DataCoreChromiumProfiles(accountID: ""))
+        for index in list.indices where list[index].agentOnly || list[index].id == LocalStore.defaultProfileId {
+            do {
+                list[index].incarnation = try await DataCoreRestoredProfiles.incarnation(
+                    of: list[index].id, record: DataCoreChromiumProfiles.record,
+                    bridge: DataCoreChromiumProfiles(accountID: ""))
+            } catch {
+                AppLogWarn("[Manage User Data] no recorded identity of a native Profile: \(error)")
+            }
+        }
+        return list
     }
 
     /// Throws while the Profiles of this Mac are not those of the backup, or

@@ -628,10 +628,14 @@ final class BackupRestoreTests: XCTestCase {
     func testAnotherProfileUnderTheIDIsNotTheOneOfTheArchive() {
         XCTAssertEqual(mismatches([profile("Profile 1", "Work", born: 2)], [profile("Profile 1", "Work", born: 9)]),
                        [.replaced(name: "Work", native: "Work")], "the name proves nothing")
-        // Agents' Profiles too: the archive's records can name the old one.
+        for agent in [true, false] {
+            XCTAssertEqual(mismatches([profile("Profile 1", "One", agent: agent, born: 2)],
+                                      [profile("Profile 1", "Other", agent: !agent, born: 9)]),
+                           [.replaced(name: "One", native: "Other")])
+        }
+        // Two agents' Profiles are not in the account.
         XCTAssertEqual(mismatches([profile("Profile 1", "Bot", agent: true, born: 2)],
-                                  [profile("Profile 1", "Agent", agent: true, born: 9)]),
-                       [.replaced(name: "Bot", native: "Agent")])
+                                  [profile("Profile 1", "Agent", agent: true, born: 9)]), [])
         // A directory that cannot be read is not shown to be the same one.
         XCTAssertEqual(mismatches([profile("Profile 1", "Work")], [profile("Profile 1", "Work")]),
                        [.replaced(name: "Work", native: "Work")])
@@ -724,13 +728,14 @@ final class RestoredProfilesTests: ProfileMountTestCase {
 
     /// The Profiles as a backup's manifest names them.
     private func manifest(_ fake: FakeProfiles, record: URL) async throws -> [DataCoreBackupManifest.Profile] {
-        let known = try await DataCoreRestoredProfiles.defaultIncarnation(
-            record: DataCoreProfileRecord(fileURL: record), bridge: fake)
+        let known = DataCoreProfileRecord(fileURL: record)
         var profiles: [DataCoreBackupManifest.Profile] = []
         for profile in await fake.profiles() ?? [] {
             profiles.append(.init(id: profile.id, name: profile.name, agentOnly: profile.deviceOnly,
                                   birthNanoseconds: await fake.identity(of: profile.id)?.birthNanoseconds,
-                                  incarnation: profile.id == "Default" ? known : nil))
+                                  incarnation: profile.id == "Default" || profile.deviceOnly
+                                      ? try await DataCoreRestoredProfiles.incarnation(of: profile.id, record: known, bridge: fake)
+                                      : nil))
         }
         return profiles
     }
@@ -743,8 +748,14 @@ final class RestoredProfilesTests: ProfileMountTestCase {
 
     /// The import of `backup` on the device with the Profiles `fake`.
     private func restore(_ backup: [DataCoreBackupManifest.Profile], to fake: FakeProfiles, record: URL) async throws {
-        try DataCoreRestoredProfiles(backup).write(into: directory)
+        try ask(backup, of: fake).write(into: directory)
         try await finish(fake, record: record)
+    }
+
+    private func ask(_ backup: [DataCoreBackupManifest.Profile], of fake: FakeProfiles) -> DataCoreRestoredProfiles {
+        DataCoreRestoredProfiles(backup, native: fake.names.map {
+            .init(id: $0.key, name: $0.value, agentOnly: fake.deviceOnlyProfiles.contains($0.key))
+        })
     }
 
     private func mount(_ fake: FakeProfiles, record: URL) async throws -> ProfileMount {
@@ -886,7 +897,7 @@ final class RestoredProfilesTests: ProfileMountTestCase {
         _ = try await manifest(other, record: otherRecord)
 
         // Ended at once: nothing of the device changed, and the folder says so.
-        try DataCoreRestoredProfiles(backup).write(into: directory)
+        try ask(backup, of: other).write(into: directory)
         XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
         XCTAssertEqual(other.names["Default"], "Fresh")
         // Ended within the rename: the identity is written, the file stays.
@@ -916,7 +927,7 @@ final class RestoredProfilesTests: ProfileMountTestCase {
         let fake = try FakeProfiles(names: [("Default", "Person 1")])
         let backup = [DataCoreBackupManifest.Profile(id: "Default", name: "Home", agentOnly: false, birthNanoseconds: 1,
                                                      incarnation: Data(repeating: 1, count: 32))]
-        try DataCoreRestoredProfiles(backup).write(into: directory)
+        try ask(backup, of: fake).write(into: directory)
         try Data().write(to: directory.appendingPathComponent("a file"))
         do {
             try await finish(fake, record: directory.appendingPathComponent("a file/record.json"))
@@ -929,6 +940,21 @@ final class RestoredProfilesTests: ProfileMountTestCase {
         try await finish(fake, record: otherRecord)
         XCTAssertEqual(fake.names["Default"], "Home")
         XCTAssertEqual(try Data(contentsOf: otherRecord), Data("{".utf8))
+    }
+
+    /// Only `Default` and an agents' Profile on both sides become the
+    /// archive's; one that is not here, or a user's, does not.
+    func testOnlyDefaultAndAgentsProfilesTakeTheIdentityOfTheBackup() {
+        func one(_ id: String, _ agent: Bool, _ byte: UInt8?) -> DataCoreBackupManifest.Profile {
+            .init(id: id, name: id, agentOnly: agent, incarnation: byte.map { Data(repeating: $0, count: 32) })
+        }
+        let asked = DataCoreRestoredProfiles(
+            [one("Default", false, 1), one("Profile 1", true, 2), one("Profile 2", true, 3), one("Profile 3", false, 4),
+             one("Profile 4", true, 5)],
+            native: [one("Default", false, nil), one("Profile 1", true, nil), one("Profile 3", false, nil),
+                     one("Profile 4", false, nil)])
+        XCTAssertEqual(asked.profiles.map { $0.incarnation?.first }, [1, 2, nil, nil, nil])
+        XCTAssertEqual(asked.profiles.map(\.name), ["Default", "Profile 1", "Profile 2", "Profile 3", "Profile 4"])
     }
 
     func testTheIDOfAProfileMadeForItsNumberIsKeptAsGone() async throws {
@@ -947,7 +973,7 @@ final class RestoredProfilesTests: ProfileMountTestCase {
         try await restore(backup, to: fake, record: record)
         XCTAssertEqual(fake.names["Default"], "Person 1")
         XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
-        try DataCoreRestoredProfiles(backup).write(into: directory)
+        try ask(backup, of: fake).write(into: directory)
         Task {
             try await Task.sleep(for: .milliseconds(150))
             fake.readable = true
@@ -999,6 +1025,59 @@ final class RestoredProfilesTests: ProfileMountTestCase {
         let again = await next.writer.add(name: "Play")
         XCTAssertNotEqual(again, .added(profile: "Profile 2", name: "Play"))
         await next.close()
+    }
+
+    /// Agents were used on both installations, so both have an agents'
+    /// `Profile 1`: the store takes this one, whatever the core did to the
+    /// other one before.
+    @MainActor
+    func testAnotherAgentsProfileUnderTheIDTakesThePlace() async throws {
+        for renamedBefore in [false, true] {
+            let label = "renamed before: \(renamedBefore)"
+            try? FileManager.default.removeItem(at: directory)
+            try FileManager.default.createDirectory(at: storeDirectory, withIntermediateDirectories: true)
+            let old = try FakeProfiles(names: [("Default", "Person 1")])
+            old.deviceOnlyProfiles = ["Profile 1"]
+            try old.make("Profile 1", "Agent")
+            let first = try await mountWithFirstRows(old)
+            for _ in 0..<200 {
+                if try await first.row("Profile 1")?.available == true { break }
+                try await Task.sleep(for: .milliseconds(25))
+            }
+            let created = try await first.createdSpace(of: "Profile 1")
+            let space = try XCTUnwrap(created, label)
+            if renamedBefore {
+                let renamed = await first.writer.rename(profile: "Profile 1", to: "Bot")
+                XCTAssertEqual(renamed, .renamed(name: "Bot"), label)
+            }
+            await first.close()
+            let backup = try await manifest(old, record: record)
+
+            let other = try FakeProfiles(names: [("Default", "Fresh"), ("Profile 1", "Helper")])
+            other.deviceOnlyProfiles = ["Profile 1"]
+            let here = try await manifest(other, record: otherRecord)
+            XCTAssertEqual(DataCoreRestoreProfiles.mismatches(backup: backup, native: here), [], label)
+            try await restore(backup, to: other, record: otherRecord)
+            let next = try await mount(other, record: otherRecord)
+            let row = try await next.row("Profile 1")
+            XCTAssertEqual(row?.available, true, label)
+            XCTAssertEqual(row?.deviceOnly, true, label)
+            let kept = try await next.spaceRow(space)
+            XCTAssertEqual(kept?.profileAvailable, true, label)
+            let followed = try await next.session.followNativeProfiles()
+            XCTAssertEqual(followed.outcome, .unchanged, label)
+            let renamed = await next.writer.rename(profile: "Profile 1", to: "Desk")
+            XCTAssertEqual(renamed, .renamed(name: "Desk"), label)
+            let added = await next.writer.add(name: "Work")
+            XCTAssertEqual(added, .added(profile: "Profile 2", name: "Work"), label)
+            let deletions = DataCoreProfileDeletions(record: DataCoreProfileDeletionRecord(
+                fileURL: directory.appendingPathComponent("deletions.json")))
+            let preview = try await deletions.preview("Profile 2", works: next.session)
+            XCTAssertEqual(preview.refusal, .unspecified, label)
+            let deleted = await deletions.delete("Profile 2", spaces: [], open: nil, works: next.session)
+            XCTAssertEqual(deleted, .deleted, label)
+            await next.close()
+        }
     }
 
     func testAnAgentsProfileThatIsGoneLetsAProfileUnderANewNumberIn() async throws {

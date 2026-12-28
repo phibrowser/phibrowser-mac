@@ -66,7 +66,7 @@ enum DataCoreFolderSwap {
 /// (docs/phi-data-core.md, "Native Profiles"). The stores bind a Profile by
 /// its native ID, and the core's records name the physical Profile behind it,
 /// so a folder of the core goes back only to the Profiles that it was made
-/// with. `Default` is the one exception (`takenDefault`).
+/// with. `Default` (`takenDefault`) and agents' Profiles are the exceptions.
 enum DataCoreRestoreProfiles {
     typealias Profile = DataCoreBackupManifest.Profile
 
@@ -104,6 +104,9 @@ enum DataCoreRestoreProfiles {
                 if !profile.agentOnly { found.append(.missing(name: shown(profile))) }
                 continue
             }
+            // Neither of two agents' Profiles is in the account: this one
+            // takes the place (`DataCoreRestoredProfiles`).
+            if profile.agentOnly, now.agentOnly { continue }
             if !isSame(profile, now) {
                 found.append(.replaced(name: shown(profile), native: shown(now)))
             } else if profile.agentOnly != now.agentOnly {
@@ -190,8 +193,8 @@ enum DataCoreRestoreProfiles {
 }
 
 /// What a restored core folder still asks of the native Profiles: `Default`
-/// is the physical Profile that the archive's stores know, and every Profile
-/// has the name that it had at the backup, because the core refuses to rename
+/// and the agents' Profiles are the physical Profiles that the archive's
+/// stores know, and every Profile has the name that it had at the backup, because the core refuses to rename
 /// a Profile whose native name is not its stored one.
 ///
 /// It is a file in the restored folder, so it comes into force with the
@@ -202,19 +205,26 @@ enum DataCoreRestoreProfiles {
 struct DataCoreRestoredProfiles: Codable, Equatable, Sendable {
     static let fileName = "phi-restored-profiles.json"
 
-    struct Name: Codable, Equatable, Sendable {
+    struct Profile: Codable, Equatable, Sendable {
         var id: String
         var name: String
+        /// As what the archive's stores know the Profile, where this device's
+        /// becomes it (`DataCoreProfileContents`).
+        var incarnation: Data?
     }
 
-    /// The incarnation of `Default` in the archive (`DataCoreProfileContents`).
-    var defaultIncarnation: Data?
-    var names: [Name]
+    var profiles: [Profile]
 
-    init(_ backup: [DataCoreBackupManifest.Profile]) {
-        defaultIncarnation = backup.first { $0.id == LocalStore.defaultProfileId }
-            .flatMap(DataCoreRestoreProfiles.known)
-        names = backup.map { Name(id: $0.id, name: $0.name) }
+    /// `native` are this device's Profiles before the exchange. One of them
+    /// becomes the archive's only as `Default` or as an agents' Profile on
+    /// both sides.
+    init(_ backup: [DataCoreBackupManifest.Profile], native: [DataCoreBackupManifest.Profile]) {
+        profiles = backup.map { profile in
+            let becomes = profile.id == LocalStore.defaultProfileId
+                || (profile.agentOnly && native.contains { $0.id == profile.id && $0.agentOnly })
+            return Profile(id: profile.id, name: profile.name,
+                           incarnation: becomes ? DataCoreRestoreProfiles.known(profile) : nil)
+        }
     }
 
     /// Writes it into the unpacked folder, over whatever the archive had.
@@ -222,14 +232,13 @@ struct DataCoreRestoredProfiles: Codable, Equatable, Sendable {
         try JSONEncoder().encode(self).write(to: folder.appendingPathComponent(Self.fileName), options: .atomic)
     }
 
-    /// The incarnation of this device's `Default`, minted when the record has
-    /// none yet. It throws when the record cannot be used.
-    static func defaultIncarnation(record: DataCoreProfileRecord, bridge: DataCoreProfileBridge) async throws -> Data {
-        guard let identity = await bridge.identity(of: LocalStore.defaultProfileId) else {
-            throw CocoaError(.fileReadUnknown)
-        }
+    /// The incarnation of a Profile of this device, minted when the record
+    /// has none yet. It throws when the record cannot be used.
+    static func incarnation(of id: String, record: DataCoreProfileRecord,
+                            bridge: DataCoreProfileBridge) async throws -> Data {
+        guard let identity = await bridge.identity(of: id) else { throw CocoaError(.fileReadUnknown) }
         return try await record.update {
-            $0.resolve(LocalStore.defaultProfileId, identity: identity, mint: DataCoreProfiles.randomIncarnation).incarnation
+            $0.resolve(id, identity: identity, mint: DataCoreProfiles.randomIncarnation).incarnation
         }
     }
 
@@ -246,7 +255,7 @@ struct DataCoreRestoredProfiles: Codable, Equatable, Sendable {
 
     /// Does what the file in `folder` asks and removes it; nothing without a
     /// file. When it throws, no store of the folder may mount: the core would
-    /// be given another physical `Default` than it knows. The file stays, and
+    /// be given another physical Profile than it knows. The file stays, and
     /// a later call begins again. A name that cannot be given is left: that
     /// Profile cannot be renamed until it has its stored name.
     static func finish(in folder: URL, record: DataCoreProfileRecord, bridge: DataCoreProfileBridge,
@@ -254,21 +263,23 @@ struct DataCoreRestoredProfiles: Codable, Equatable, Sendable {
         let file = folder.appendingPathComponent(fileName)
         guard FileManager.default.fileExists(atPath: file.path) else { return }
         let asked = try JSONDecoder().decode(Self.self, from: Data(contentsOf: file))
-        if let incarnation = asked.defaultIncarnation {
-            guard let identity = await bridge.identity(of: LocalStore.defaultProfileId) else {
+        for profile in asked.profiles {
+            guard let incarnation = profile.incarnation else { continue }
+            guard let identity = await bridge.identity(of: profile.id) else {
+                // An agents' Profile that is gone meanwhile is absent.
+                if profile.id != LocalStore.defaultProfileId { continue }
                 throw CocoaError(.fileReadUnknown)
             }
             do {
-                try await record.update {
-                    $0.adopt(LocalStore.defaultProfileId, identity: identity, incarnation: incarnation)
-                }
+                try await record.update { $0.adopt(profile.id, identity: identity, incarnation: incarnation) }
             } catch DataCoreProfileRecordError.unreadable {
                 // Then the core is given no identity at all, as at any launch
                 // with such a record: no reason to keep the stores closed.
-                note("the record of native Profiles cannot be read; Default keeps no identity")
+                note("the record of native Profiles cannot be read; no Profile has an identity")
+                break
             }
         }
-        let left = await giveNames(asked.names, bridge: bridge, listWait: listWait)
+        let left = await giveNames(asked.profiles, bridge: bridge, listWait: listWait)
         // Before a mount: afterwards a later rename may have changed a name.
         try FileManager.default.removeItem(at: file)
         note("the native Profiles follow the imported backup; names not given: \(left)")
@@ -277,7 +288,7 @@ struct DataCoreRestoredProfiles: Codable, Equatable, Sendable {
     /// Gives the names in an order in which none is taken; a Profile that
     /// holds another's name in a circle first gets a free one. Answers how
     /// many could not be given.
-    private static func giveNames(_ names: [Name], bridge: DataCoreProfileBridge, listWait: Duration) async -> Int {
+    private static func giveNames(_ names: [Profile], bridge: DataCoreProfileBridge, listWait: Duration) async -> Int {
         let deadline = ContinuousClock.now.advanced(by: listWait)
         var list = await bridge.profiles()
         while list == nil, ContinuousClock.now < deadline {

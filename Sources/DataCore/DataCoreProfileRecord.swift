@@ -139,7 +139,7 @@ struct DataCoreProfileContents: Codable, Equatable, Sendable {
     }
 
     /// Makes the directory `identity` under `basename` the physical Profile
-    /// that is known by `incarnation`: a restored store's `Default`
+    /// that is known by `incarnation`: of a restored store
     /// (`DataCoreRestoredProfiles`).
     mutating func adopt(_ basename: String, identity: DataCoreDirectoryIdentity, incarnation: Data) {
         _ = resolve(basename, identity: identity, mint: { incarnation })

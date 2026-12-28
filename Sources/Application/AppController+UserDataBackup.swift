@@ -886,7 +886,7 @@ extension AppController {
                     backup: manifest.profiles, highest: manifest.highestProfileNumber, native: native) {
                     try await passProfileNumber(number)
                 }
-                try DataCoreRestoredProfiles(manifest.profiles).write(into: prepared.folder)
+                try DataCoreRestoredProfiles(manifest.profiles, native: native).write(into: prepared.folder)
             case .legacy:
                 let remaps = try await repairLegacyProfiles(prepared.expected, created: &created)
                 AppLogInfo("[Manage User Data] user data import applying profile remaps: \(formatProfileIdRemaps(remaps))")

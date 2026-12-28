@@ -4812,6 +4812,30 @@
     "Add a Visit" : {
 
     },
+    "addressBar.commandMode.badge" : {
+      "comment" : "Address bar - Badge before the input in command mode, which lists only Phi commands",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Commands"
+          }
+        }
+      }
+    },
+    "addressBar.commandMode.queryPlaceholder" : {
+      "comment" : "Address bar - Empty query placeholder in command mode, which lists only Phi commands",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Search commands…"
+          }
+        }
+      }
+    },
     "addressBar.configuration.defaultPlaceholder" : {
       "comment" : "Address bar - Default placeholder supplied by its configuration",
       "extractionState" : "extracted_with_value",
@@ -4868,6 +4892,18 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "搜尋或輸入網址"
+          }
+        }
+      }
+    },
+    "addressBar.input.commandModePlaceholder" : {
+      "comment" : "Address bar - Text field placeholder where pressing Tab in the empty field enters command mode, which lists only Phi commands",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Search or enter URL, or Tab to command mode"
           }
         }
       }
@@ -65384,6 +65420,78 @@
         }
       }
     },
+    "omnibox.command.captureArea" : {
+      "comment" : "Omnibox commands - Selects an area of the current page for a screenshot",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Capture area"
+          }
+        }
+      }
+    },
+    "omnibox.command.captureFullPage" : {
+      "comment" : "Omnibox commands - Takes a screenshot of the entire current page",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Capture full page"
+          }
+        }
+      }
+    },
+    "omnibox.command.clearAllTabs" : {
+      "comment" : "Omnibox commands - Closes ordinary tabs that are not currently displayed",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Clear all tabs"
+          }
+        }
+      }
+    },
+    "omnibox.command.clearBrowsingData" : {
+      "comment" : "Omnibox commands - Opens the page for choosing which browsing data to clear",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Clear browsing data"
+          }
+        }
+      }
+    },
+    "omnibox.command.copyURL" : {
+      "comment" : "Omnibox commands - Copies the current page's URL",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copy URL"
+          }
+        }
+      }
+    },
+    "omnibox.command.duplicateTab" : {
+      "comment" : "Omnibox commands - Opens a copy of the current tab",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Duplicate tab"
+          }
+        }
+      }
+    },
     "omnibox.command.manageExtensions" : {
       "comment" : "Omnibox commands - Command that opens the extensions management page",
       "extractionState" : "extracted_with_value",
@@ -65444,6 +65552,138 @@
         }
       }
     },
+    "omnibox.command.muteSite" : {
+      "comment" : "Omnibox commands - Mutes or unmutes the current site",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mute site"
+          }
+        }
+      }
+    },
+    "omnibox.command.newConversation" : {
+      "comment" : "Omnibox commands - Starts a new conversation in the chat panel",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "New conversation"
+          }
+        }
+      }
+    },
+    "omnibox.command.newIncognitoSpace" : {
+      "comment" : "Omnibox commands - Creates a new Incognito Space",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "New Incognito Space"
+          }
+        }
+      }
+    },
+    "omnibox.command.newIncognitoWindow" : {
+      "comment" : "Omnibox commands - Opens a new Incognito window",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "New Incognito window"
+          }
+        }
+      }
+    },
+    "omnibox.command.newKioskWindow" : {
+      "comment" : "Omnibox commands - Asks for a page and opens it in a new Kiosk window",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "New Kiosk window"
+          }
+        }
+      }
+    },
+    "omnibox.command.openBookmarkManager" : {
+      "comment" : "Omnibox commands - Opens the bookmark manager page",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bookmark manager"
+          }
+        }
+      }
+    },
+    "omnibox.command.openDownloads" : {
+      "comment" : "Omnibox commands - Opens the downloads page",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Downloads"
+          }
+        }
+      }
+    },
+    "omnibox.command.openHistory" : {
+      "comment" : "Omnibox commands - Opens the browsing history page",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "History"
+          }
+        }
+      }
+    },
+    "omnibox.command.openLibrary" : {
+      "comment" : "Omnibox commands - Shows Library",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Library"
+          }
+        }
+      }
+    },
+    "omnibox.command.openSettings" : {
+      "comment" : "Omnibox commands - Opens the Settings window",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Settings"
+          }
+        }
+      }
+    },
+    "omnibox.command.organizeTabs" : {
+      "comment" : "Omnibox commands - Groups the open tabs with AI",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Organize tabs with AI"
+          }
+        }
+      }
+    },
     "omnibox.command.removeSplitView" : {
       "comment" : "Omnibox commands - Separates the current split into two tabs without closing either page",
       "localizations" : {
@@ -65499,6 +65739,42 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "移除分割畫面"
+          }
+        }
+      }
+    },
+    "omnibox.command.reopenClosedTab" : {
+      "comment" : "Omnibox commands - Reopens the most recently closed tab",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reopen closed tab"
+          }
+        }
+      }
+    },
+    "omnibox.command.saveToFolio" : {
+      "comment" : "Omnibox commands - Saves the current page to Folio",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Save to Folio"
+          }
+        }
+      }
+    },
+    "omnibox.command.sharePage" : {
+      "comment" : "Omnibox commands - Opens the system share menu for the current page",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Share page"
           }
         }
       }
@@ -65794,6 +66070,30 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "切換至「效能」版面配置"
+          }
+        }
+      }
+    },
+    "omnibox.command.toggleChat" : {
+      "comment" : "Omnibox commands - Shows or hides the chat panel",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Toggle chat"
+          }
+        }
+      }
+    },
+    "omnibox.command.toggleReaderView" : {
+      "comment" : "Omnibox commands - Opens or closes Reader for the current page",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Toggle reader view"
           }
         }
       }

@@ -29,6 +29,10 @@ struct ClosedTabsSnapshot {
 
     @MainActor
     init(tabs: [Tab], state: BrowserState) {
+        // A navigation that never committed can leave an empty URL. Chromium
+        // always rejects it, so recording that close would block every older undo.
+        // Keep the existing nil fallback and real about:blank pages.
+        let tabs = tabs.filter { $0.url != "" }
         pages = tabs.map {
             Page(id: $0.guid, url: $0.url ?? "about:blank", title: $0.title,
                  customTitle: $0.storedTitle, customIcon: $0.customIcon, group: $0.groupToken)
@@ -187,7 +191,7 @@ final class CloseTabsUndoCommand: SpaceUndoCommand {
         guard !tabs.isEmpty else { return .invalid }
         snapshot = ClosedTabsSnapshot(tabs: tabs, state: state)
         restoredTabIds = []
-        for tab in tabs { state.pendingUndoableClosures[tab.guid] = self }
+        for page in snapshot.pages { state.pendingUndoableClosures[page.id] = self }
         state.closeTabs(tabs, recordsUndo: false)
         return .applied
     }
@@ -207,7 +211,7 @@ extension BrowserState {
         guard !closing.isEmpty else { return }
         SpaceUndoCenter.shared.followReopenedTabs(closing: Set(closing.map(\.guid)), in: self)
         let command = CloseTabsUndoCommand(kind: kind, tabs: closing, state: self)
-        for tab in closing { pendingUndoableClosures[tab.guid] = command }
+        for page in command.snapshot.pages { pendingUndoableClosures[page.id] = command }
     }
 
     func expectUndoableGroupClose(token: String) {

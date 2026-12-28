@@ -102,7 +102,7 @@ final class ContentSurfaceControllerRebuildTests: XCTestCase {
                     .store(in: &observations)
             }
             .store(in: &subscriptions)
-        registry.processDanglingWindowForTesting(record, account: store.account, migrationReceipt: nil)
+        registry.processDanglingWindowForTesting(record, account: store.account, mappings: nil)
 
         let instance = try XCTUnwrap(registry.controller(for: windowId) as? SpaceSessionWindowController)
         XCTAssertTrue(instance.browserState.contentSurfaceView === hostingView)
@@ -126,17 +126,9 @@ final class ContentSurfaceControllerRebuildTests: XCTestCase {
                       webContentView: wrapper, customGuid: "guest-bookmark")
         registry.addPendingTabToDanglingWindow(tab, windowId: windowId)
         let record = try XCTUnwrap(registry.danglingWindows.first { $0.windowId == windowId })
-        let receipt = GuestDataMigrationReceipt(
-            operationID: UUID(), sourceUserID: "guest", targetUserID: store.account.userID,
-            snapshotID: UUID(), completedAt: Date(),
-            mappings: GuestDataMigrationIdentifierMappings(
-                profileIDs: [:], spaceIDs: [:], bookmarkGUIDs: ["guest-bookmark": "account-bookmark"],
-                pinnedTargets: [], pinLineageIDs: [:], urlRuleTargets: [], skippedURLRules: [],
-                defaultImportFolderGUID: nil, targetPinnedTabScopeRawValue: PinnedTabScope.profile.rawValue,
-                targetSpaceProfileIDs: [:], insertedProfileIDs: [], insertedSpaceIDs: []),
-            targetThemes: .empty)
-
-        registry.processDanglingWindowForTesting(record, account: store.account, migrationReceipt: receipt)
+        registry.processDanglingWindowForTesting(
+            record, account: store.account,
+            mappings: DataCoreGuestMappings(bookmarkIDs: ["guest-bookmark": "account-bookmark"]))
 
         XCTAssertEqual(tab.guidInLocalDB, "account-bookmark")
         XCTAssertEqual(wrapper.customValues.last, "account-bookmark")
@@ -157,7 +149,7 @@ final class ContentSurfaceControllerRebuildTests: XCTestCase {
         // A Guest sign-in, or its rollback, rebuilds every Space instance
         // against the destination account. Chromium does not send the
         // surface again.
-        registry.rebindWindowControllerForTesting(old, to: makeOtherAccount(), migrationReceipt: nil)
+        registry.rebindWindowControllerForTesting(old, to: makeOtherAccount(), mappings: nil)
 
         let replacement = try XCTUnwrap(registry.controller(for: windowId) as? SpaceSessionWindowController)
         XCTAssertFalse(replacement === old)

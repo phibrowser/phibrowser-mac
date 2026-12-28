@@ -1,0 +1,266 @@
+// Copyright 2026 Phinomenon Inc.
+//
+// Use of this source code is governed by an Apache license that can be
+// found in the LICENSE file.
+
+import AppKit
+import Foundation
+import PhiDataCore
+import PostHog
+
+/// The app's side of the move of a guest's data into the account
+/// (`DataCoreGuestTransfer`; docs/phi-data-core.md, "The guest's data at a
+/// sign-in"): it mounts the account's store before the account is published,
+/// moves the guest's screenshots, and goes on later with what a sign-in could
+/// not do. No failure here holds a sign-in back.
+@MainActor
+enum DataCoreGuestSignIn {
+    /// The work that uses the guest's store; the next one waits for it.
+    private static var running: Task<Void, Never>?
+    /// Whether the guest's legacy-format shell was closed for the removal of
+    /// its directory.
+    private static var guestIsClosed = false
+    /// Why the guest's data stays with the guest, until the user is told.
+    private static var kept: DataCoreGuestKept?
+
+    private static var guestDirectory: URL { AccountController.defaultAccount.dataCore.accountDirectory }
+    private static var dataDirectory: URL {
+        guestDirectory.deletingLastPathComponent().deletingLastPathComponent()
+    }
+    private static var records: DataCoreGuestTransferRecords {
+        DataCoreGuestTransferRecords(dataDirectory: dataDirectory)
+    }
+    private static var journals: DataCoreLegacyGuestJournals {
+        DataCoreLegacyGuestJournals(dataDirectory: dataDirectory)
+    }
+
+    /// Whether an unfinished guest import of an earlier version lets Guest
+    /// Mode open the guest's directory.
+    static func guestAccess() throws -> DataCoreLegacyGuestJournals.GuestAccess {
+        try journals.guestAccess(guestDirectory: guestDirectory)
+    }
+
+    /// Guest Mode begins again: the transfer that has to be settled first
+    /// (`settleBeforeGuest`), if any.
+    static func guestReturns() -> DataCoreGuestTransferRecord? {
+        records.guestReturns()
+    }
+
+    // MARK: - The sign-in
+
+    /// Moves the guest's data into the store of `account`, which is not
+    /// published yet, and answers where the rows are now. The guest's mount
+    /// is closed when this returns, and the account's as well: the bind that
+    /// follows opens it with the data in it. What could not move is owed
+    /// (`resumeOwed`).
+    static func move(to account: Account) async -> DataCoreGuestMappings {
+        await running?.value
+        await AccountDataCore.closeAndWait(accountID: DataCoreMountOwner.guestStorageID)
+        await AccountDataCore.closeAndWait(accountID: account.userID)
+        do {
+            try records.remember(accountID: account.userID)
+            let session = try await mount(accountID: account.userID, directory: account.dataCore.accountDirectory)
+            // The first rows need the device's Profiles and settings, not the
+            // bound account.
+            if let rows = SpaceManager.dataCoreFirstRows(owner: LocalStore.defaultProfileId) {
+                _ = try await rows.write(to: session)
+            }
+            _ = try await session.followNativeProfiles()
+            let step = await transfer(to: account).move(into: session, folderTitle: folderTitle)
+            _ = try? await session.close()
+            return take(step)
+        } catch {
+            return take(.later("\(error)"))
+        }
+    }
+
+    /// Ends the transfer of a sign-in, once the account is bound and every
+    /// window follows it.
+    static func finish(for account: Account) async {
+        guard records.read()?.phase == .sent, let session = try? await account.dataCore.session() else { return }
+        await end(transfer(to: account), in: session)
+    }
+
+    /// Goes on with what is owed to the signed-in account, when its store is
+    /// mounted with its first rows: after a sign-in that could not move the
+    /// data, and after a quit.
+    static func resumeOwed(accountID: String) {
+        guard running == nil, ApplicationState.shared.isAuthenticated,
+              !LoginController.shared.isCompletingAccountTransition,
+              let account = AccountController.shared.account, account.userID == accountID,
+              account.dataCore.readModel != nil,
+              records.read()?.accountID == accountID || (try? journals.read())??.targetUserID == accountID
+        else { return }
+        running = Task { @MainActor in
+            defer { running = nil }
+            await AccountDataCore.closeAndWait(accountID: DataCoreMountOwner.guestStorageID)
+            guard let session = try? await account.dataCore.session(),
+                  let strip = try? await session.refresh(.spaces), !strip.spaces.spaces.isEmpty else { return }
+            let work = transfer(to: account)
+            let step = await work.move(into: session, folderTitle: folderTitle)
+            let mappings = take(step)
+            if case .moved = step {
+                if AccountController.shared.account === account {
+                    BrowserWindowControllersManager.shared.rebindTabs(to: mappings)
+                }
+                await end(work, in: session)
+            }
+            tellIfKept()
+        }
+    }
+
+    /// Settles a transfer that began before Guest Mode opens the guest's
+    /// store again. The account is not signed in, so its store is mounted for
+    /// this alone.
+    static func settleBeforeGuest() async {
+        await running?.value
+        guard let record = records.guestReturns() else { return }
+        await AccountDataCore.closeAndWait(accountID: DataCoreMountOwner.guestStorageID)
+        await AccountDataCore.closeAndWait(accountID: record.accountID)
+        let directory = guestDirectory.deletingLastPathComponent()
+            .appendingPathComponent(record.accountID, isDirectory: true)
+        guard FileManager.default.fileExists(atPath: directory.path) else {
+            // The account's data was deleted from this device.
+            try? records.remove()
+            return
+        }
+        let session = try? await mount(accountID: record.accountID, directory: directory)
+        await transfer(accountID: record.accountID, moveFiles: {
+            try ScreenshotMediaStore.moveItems(from: media(in: $0), to: media(in: directory))
+        }).settleBeforeGuest(account: session)
+        _ = try? await session?.close()
+        renewGuest()
+    }
+
+    // MARK: - The parts
+
+    private static func take(_ step: DataCoreGuestTransfer.Step) -> DataCoreGuestMappings {
+        switch step {
+        case .nothingOwed:
+            AppLogInfo("[GuestTransfer] nothing to move")
+        case .moved(let mappings):
+            AppLogInfo("[GuestTransfer] in the account: \(mappings.spaceIDs.count) Spaces, "
+                + "\(mappings.bookmarkIDs.count) bookmarks, \(mappings.pins.count) Pins to rebind")
+            return mappings
+        case .later(let reason):
+            AppLogWarn("[GuestTransfer] the guest's data is not moved yet: \(reason)")
+        case .kept(let reason):
+            AppLogError("[GuestTransfer] the guest's data stays with the guest: \(reason)")
+            kept = reason
+        }
+        renewGuest()
+        return .empty
+    }
+
+    private static func end(_ work: DataCoreGuestTransfer, in session: AccountSession) async {
+        switch await work.finish(in: session) {
+        case .retired: AppLogInfo("[GuestTransfer] the guest's directory is deleted")
+        case .nothingMoved: break
+        case .later(let reason): AppLogWarn("[GuestTransfer] not finished yet: \(reason)")
+        case .kept(let reason):
+            AppLogError("[GuestTransfer] what the guest holds stays with it: \(reason)")
+            kept = reason
+        }
+        renewGuest()
+    }
+
+    private static func transfer(to account: Account) -> DataCoreGuestTransfer {
+        transfer(accountID: account.userID, moveFiles: {
+            try ScreenshotMediaStore.takeItems(from: media(in: $0), for: account)
+        })
+    }
+
+    private static func transfer(accountID: String,
+                                 moveFiles: @escaping @MainActor (URL) throws -> Void) -> DataCoreGuestTransfer {
+        DataCoreGuestTransfer(
+            accountID: accountID, guestDirectory: guestDirectory, records: records, journals: journals,
+            owners: DataCorePinOwners(defaultSpace: LocalStore.defaultSpaceId),
+            closeGuest: { @MainActor in
+                await AccountDataCore.closeAndWait(accountID: DataCoreMountOwner.guestStorageID)
+                guestIsClosed = true
+                try await AccountController.defaultAccount.localStorage.closeForAccountDirectoryRemoval()
+            },
+            moveFiles: moveFiles,
+            onImportReport: { report in
+                PostHogSDK.shared.capture(DataCoreImportReport.eventName,
+                                          properties: report.properties(isGuest: true, core: try? CoreClient.info()))
+            },
+            note: { AppLogInfo($0) })
+    }
+
+    /// The screenshots of the user in `directory` (`ScreenshotMediaStore`).
+    nonisolated private static func media(in directory: URL) -> URL {
+        directory.appendingPathComponent("Media", isDirectory: true)
+    }
+
+    /// The objects of a guest whose legacy-format shell was closed are of no
+    /// further use: the next guest gets new ones.
+    private static func renewGuest() {
+        guard guestIsClosed else { return }
+        guestIsClosed = false
+        AccountController.defaultAccount = Account.defaultAccount
+        AccountDataCore.forgetGuest()
+    }
+
+    /// Mounts an account's store for this work alone. It never syncs: nothing
+    /// asks the core for a round, and only the effects about this device's
+    /// Profiles are answered.
+    private static func mount(accountID: String, directory: URL) async throws -> AccountSession {
+        guard !DataCoreAccountRemovalMarker(accountDirectory: directory).isRecorded else {
+            throw AccountDataCore.Unavailable.directory("removal pending")
+        }
+        let owner = DataCoreMountOwner(accountID: accountID, accountBackend: DataCoreSyncBackend.identity)
+        let request = try DataCoreAdmission.request(owner: owner, accountDirectory: directory,
+                                                    startOverRequests: DataCoreSyncBackend.offersStartOver)
+        let relay = DataCoreEffectRelay()
+        let session = try await AccountSession.open(request, onEffect: { relay.handle($0) })
+        let guest = DataCoreMountOwner.guest
+        let effects = DataCoreEffects(
+            answers: session, endpoint: guest.endpoint { preconditionFailure("the guest has its own") },
+            transport: DataCoreURLSessionTransport(), deviceKeys: DataCoreNoDeviceKey(),
+            streamTransport: DataCoreURLSessionStreams(),
+            profiles: DataCoreProfiles(record: DataCoreChromiumProfiles.record,
+                                       bridge: DataCoreChromiumProfiles(accountID: accountID),
+                                       store: session.mounted.store),
+            note: { AppLogInfo("[GuestTransfer] \($0)") })
+        relay.attach { [weak session] effect in
+            switch effect.kind {
+            case .http?, .readDeviceKey?, .createDeviceKey?:
+                // Not "no key": this mount did not look.
+                try? session?.completeEffect(effect.declined())
+            default:
+                effects.handle(effect)
+            }
+        }
+        return session
+    }
+
+    private static var folderTitle: String {
+        NSLocalizedString("localData.bookmarks.importedFromGuestFolderTitle",
+                          value: "Imported from Guest",
+                          comment: "Bookmark folder - Container created when Guest bookmarks are moved into a signed-in account")
+    }
+
+    // MARK: - What the user is told
+
+    /// Tells the user, once, that data stayed in Guest Mode.
+    static func tellIfKept() {
+        guard kept != nil else { return }
+        kept = nil
+        let alert = NSAlert()
+        alert.messageText = NSLocalizedString(
+            "oobe.guestTransfer.kept.title",
+            value: "Your Guest data wasn’t moved",
+            comment: "Guest transfer - Alert title after a sign-in from Guest Mode whose Guest data could not be moved into the account")
+        alert.informativeText = NSLocalizedString(
+            "oobe.guestTransfer.kept.message",
+            value: "Phi couldn’t move all of your Guest data into this account. What wasn’t moved is still on this Mac, and you can see it in Guest Mode.",
+            comment: "Guest transfer - Alert message after a sign-in from Guest Mode whose Guest data could not be moved into the account; the data stays available in Guest Mode")
+        alert.alertStyle = .warning
+        alert.addButton(withTitle: NSLocalizedString(
+            "oobe.guestTransfer.kept.dismissButton",
+            value: "OK",
+            comment: "Guest transfer - Button that dismisses the alert about Guest data that was not moved"))
+        alert.runModal()
+    }
+}

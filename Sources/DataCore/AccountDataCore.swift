@@ -37,10 +37,6 @@ final class AccountDataCore: @unchecked Sendable {
         case held
     }
 
-    /// A native Profile as the first rows name it, with the device-only mark
-    /// that every list given to the core carries (`DataCoreNativeProfile`).
-    typealias NativeProfile = DataCoreNativeProfile
-
     /// The directory of the core inside the account directory. It holds the
     /// claim and the store directory.
     static let directoryName = DataCoreAdmission.directoryName
@@ -360,7 +356,10 @@ final class AccountDataCore: @unchecked Sendable {
         syncTriggers = [
             NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification,
                                                    object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.requestSync(.foreground, reason: "activation") }
+                MainActor.assumeIsolated {
+                    self?.requestSync(.foreground, reason: "activation")
+                    if let self { DataCoreGuestSignIn.resumeOwed(accountID: self.accountID) }
+                }
             },
             NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification,
                                                               object: nil, queue: .main) { [weak self] _ in
@@ -977,6 +976,8 @@ final class AccountDataCore: @unchecked Sendable {
         let deletions = profileDeletions
         let session = first.session
         Task { @MainActor in await deletions.resume(works: session) }
+        // A guest's data that a sign-in from Guest Mode owes this account.
+        DataCoreGuestSignIn.resumeOwed(accountID: accountID)
     }
 
     /// The user's deletions of Profiles of this account's store (step R5): the
@@ -1028,18 +1029,9 @@ final class AccountDataCore: @unchecked Sendable {
         try await open().value
     }
 
-    /// Gives an empty account its first rows: a row for every native Profile,
-    /// the default Space of `owner` with its bookmark root, and the registers
-    /// of the synced settings from `preferences`. It does nothing for a store
-    /// that has a Profile or a Space, and the core rejects it for any other
-    /// store that is not empty.
-    ///
-    /// `profiles` is the complete native Profile list. A caller that could not
-    /// read the list does not call this.
-    func ensureFirstRows(owner: String,
-                         profiles: [NativeProfile],
-                         rootTitle: String,
-                         preferences: [Phi_Host_V1_EditSetting]) {
+    /// Gives an empty account its first rows (`DataCoreFirstRows`). It does
+    /// nothing for a store that has a Profile or a Space.
+    func ensureFirstRows(_ rows: DataCoreFirstRows) {
         lock.lock()
         guard !sendsFirstRows else {
             lock.unlock()
@@ -1053,23 +1045,11 @@ final class AccountDataCore: @unchecked Sendable {
                 lock.withLock { sendsFirstRows = false }
             }
             do {
-                let session = try await session()
-                let known = try await session.refresh(.profiles)
-                let strip = try await session.refresh(.spaces)
-                guard known.profiles.profiles.isEmpty, strip.spaces.spaces.isEmpty else {
-                    return
-                }
-                // A new operation for every attempt is safe for this one
-                // command: the core accepts it only for a store without rows.
-                let outcome = try await session.execute(operation: UUID()) {
-                    $0.initializeAccount.profiles = profiles.map(\.message)
-                    $0.initializeAccount.owner = owner
-                    $0.initializeAccount.rootTitle = rootTitle
-                    $0.initializeAccount.preferences = preferences
-                }
+                guard let outcome = try await rows.write(to: try await session()) else { return }
                 switch outcome.kind {
                 case .changed?:
                     AppLogInfo("[PhiDataCore] first rows of account \(accountID) written at revision \(outcome.revision)")
+                    await DataCoreGuestSignIn.resumeOwed(accountID: accountID)
                 case .rejected(let rejection)?:
                     AppLogWarn("[PhiDataCore] first rows of account \(accountID) rejected: \(rejection.code)")
                 default:
@@ -1227,6 +1207,25 @@ final class AccountDataCore: @unchecked Sendable {
         }
         closing = task
         return task
+    }
+
+    /// Closes the mount and waits until it and a running import have let go of
+    /// the store.
+    func closeAndWait() async {
+        await close().value
+        await lock.withLock({ importTask })?.value
+    }
+
+    /// Closes the mount of `accountID`, when this process has one, as
+    /// `closeAndWait` does.
+    static func closeAndWait(accountID: String) async {
+        await registryLock.withLock({ registry[accountID] })?.closeAndWait()
+    }
+
+    /// Lets go of the closed core of a guest whose directory is gone, so that
+    /// the next guest gets one that holds nothing of it.
+    static func forgetGuest() {
+        registryLock.withLock { registry[DataCoreMountOwner.guestStorageID] = nil }
     }
 
     /// The termination's close (docs/phi-data-core.md, "Closing at

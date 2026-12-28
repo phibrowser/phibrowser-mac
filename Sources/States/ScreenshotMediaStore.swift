@@ -62,6 +62,18 @@ final class ScreenshotMediaStore {
         return store
     }
 
+    /// Moves the items of `sourceRoot` into the account's store and shows them
+    /// where that store is loaded already.
+    static func takeItems(from sourceRoot: URL, for account: Account) throws {
+        defer {
+            if let current, currentAccount === account, current.loadTask != nil {
+                current.loadTask = nil
+                current.loadIfNeeded()
+            }
+        }
+        try moveItems(from: sourceRoot, to: directory(for: account))
+    }
+
     /// The chosen folders are an app-wide preference, so every account's store shares them.
     private static let sharedSources = LibraryMediaSources()
 

@@ -102,7 +102,7 @@ tree, 20 refusals), which `build-scripts/test-data-core-adapter.sh` runs.
 | Restore in Phi's Time Machine | Refused with a message ("The data folder guards (G)"). The feature is switched off and removes its backups at launch ([Time Machine](time-machine.md)) |
 | Athena's immediate look at its key when this device's envelope was named on the key service ([Native sync contracts](sync.md), "Shared device item") | The shared Keychain item itself is written, updated and deleted; only this signal without a change of the item is not sent, because the core has no event for the naming. Athena looks again at its own periodic retry |
 | A backup of the core version on other Profiles | Refused when the user's Profiles beside `Default` are not the same ones here: one was deleted, made or changed to or from an agent Profile since the backup, or the backup comes from another Mac, from before "Clear data" or from an earlier installation and has such Profiles. A backup with `Default` alone is imported in all these cases. The earlier version always imported ("Backup and restore of the data folder", "Native Profiles") |
-| Guest data at sign-in | Stays in the guest's own store; it does not move into the account ("The guest's store") |
+| The archived tabs of a guest at a sign-in | Not moved, as in the released legacy client; they go with the guest's directory ("The guest's data at a sign-in") |
 | Sync attention events of the product analytics | Not sent ("The removal of the legacy layers") |
 | The background import check of the development line | Removed; the real import reports itself ("The import of legacy data", "The report") |
 | Going back to an earlier version | It opens its own legacy files, which stay as they were at the import. What was changed since is not in them, and what it writes there after the import is not looked at |
@@ -302,7 +302,7 @@ URL-rule row is read or written on the branch's reachable paths; the open-source
 - **Difference, unreachable:** creations without a place in one batch are ordered by
   the IDs that the core mints, not by the batch's order; both editors give every new
   rule its place.
-- **Remaining legacy rule rows:** the guest import (not called), the backup flows
+- **Remaining legacy rule rows:** the backup flows
   (open point 17) and the legacy store's schema migration of an older store.
 
 ## The synced settings
@@ -657,7 +657,7 @@ restore of the data folder").
 
 | Guard | Where | What happens |
 | --- | --- | --- |
-| Guest recovery | `LoginController.retryPendingGuestDirectoryCleanupIfNeeded` | An older guest import journal is not finished into an account whose directory the core claimed (`core/claim.json`); the journal and the guest's data stay, and a log line says so |
+| Guest recovery | The end of a guest import that an earlier version left | Read from and written to the account's core store, never its legacy store ("An unfinished guest import of an earlier version") |
 | T1 | Phi's Time Machine, Restore | Every restore is refused with a message. The feature is switched off (`TimeMachineBootstrap.isEnabled`) and removes its backups at launch, so in practice none is offered. Whether a backup's package predates the core cannot be told reliably: the record carries the package's version and build, and this branch's builds use the same version and build scheme as the builds before it |
 | C1 | "Clear data" (`beginClearUserDataFlow`) | The core's mounts close first (`AccountDataCore.closeAll`, at most 5 s, as account deletion waits), then the folder is moved aside and the app quits |
 
@@ -998,7 +998,7 @@ are deleted or converted, and the target's exception set (`DC0A…6C`) is gone.
 | `LocalStoreWriteRollback` (1) | Kept, reads changed | The legacy store's writer queue (kept); reads the rows through `getMainContext` instead of the removed `getTab`/`getAllTabs` |
 | `LocalStoreBookmarkThrowing` (41), `LocalStorePinnedTabTransfer` (24), `LocalStoreURLRuleThrowing` (51) | Deleted | The legacy writers they tested are removed; the core owns the rules (witnesses `BookmarkAdapterTests`, `BookmarkFacadeTests`, `PinAdapterTests`, `PinFacadeTests`, `RuleTests`, and the core's own suites) |
 | `PinnedTabScopeTests` (28), `SpaceCreationOrderTests` (4), `LocalStoreProfileDeletionTests` (2) | Deleted | Legacy Pin scope migration, Space order and Profile cascade, removed with their writers (witnesses `PinAdapterTests`, `SpacesTests.testACreationNamesItsSpaceBeforeItIsSentAndLandsAfterItsAnchor`, `ProfileDeletionTests`) |
-| `GuestDataMigrationTests` (15) | Deleted | The legacy guest import, which sign-in no longer runs (owner's decision of 2026-11-17: a guest's data is not moved into the account in M5); witness `GuestTests` for the guest's store |
+| `GuestDataMigrationTests` (15) | Deleted | The legacy guest import. The core moves a guest's data now ("The guest's data at a sign-in"); witnesses `GuestTransferTests`, `LegacyImportTests.testASignInMovesALegacyGuestStoreThatWasNeverImported`, `GuestTests` for the guest's store, and the core's own suites for what moves and what wins |
 
 The per-file record with every removed test name is the implementer's scratchpad `a7/counts.tsv`.
 Two harnesses that extracted removed legacy code are deleted with their fixtures:
@@ -1740,8 +1740,7 @@ after the activation. What the branch does to the listed keys while an account i
 or pruned by name; but every write of any other key (for example the sidebar width) rewrites the
 whole file from the copy loaded at the account's bind (as XML), which drops every listed key when
 that load failed (the coordinator's ruling: covered by the seal; a load failure before the
-driver's first run is the remaining window); and the deferred legacy guest import, which added
-the guest's theme keys to the live file, is now guarded off (below).
+driver's first run is the remaining window).
 
 **Hopeless attempts.** `core/migration/marker.json` keeps the attempt, its last outcome, the
 build identity, the source digest, the found store format, the count of other `sync/` entries and
@@ -1821,12 +1820,9 @@ after the import. The device-wide settings that `phi.sync.cursorAccount` does no
 the guest's legacy store" (2026-12-03). Not carried: the
 pre-upgrade backups in `localDB`, entries of `sync/` outside the list, defaults outside the
 closed lists. The tab archives of format 15 are not part of the core's import; the host carries
-them after the activation ("The tab archives after an import"). The deferred legacy guest import
-(`LoginController.retryPendingGuestDirectoryCleanupIfNeeded`) does nothing on this branch
-(`DataCoreDataGuards.legacyGuestImportMayRun` is false while `Account.localStorage` is the shell,
-which it always is; the coordinator's ruling of 2026-12-02): a pending legacy guest-migration
-journal and the guest's legacy data stay as they are. The guest's legacy store itself is imported
-into the guest's store (owner question 7, 2026-12-03), never into an account.
+them after the activation ("The tab archives after an import"). The guest's legacy store is
+imported into the guest's store (owner question 7, 2026-12-03); a sign-in moves it on from there
+("The guest's data at a sign-in").
 
 Witnesses (hostless, `LegacyImportTests`, with the real core through the binding): a never-synced
 store (the shape the released legacy client leaves: `localDB` with its sidecars and
@@ -1854,8 +1850,7 @@ with the same attempt to the activation; the build identity is the image's UUID 
 reads it and the core's ABI; the export reads the sealed defaults after the live file was
 rewritten (every theme pruned), and the import never writes the live file; the reflection witness
 covers the V15 schema: the five models exported and the three out-of-scope entities with the
-properties that the core lists; the deferred legacy guest import's guard is false for the shell
-(`DataGuardsTests`). The canonical-encoding test now begins its session with the declared schema
+properties that the core lists. The canonical-encoding test now begins its session with the declared schema
 (15). Ran (core `4162fdf`): the call-site gate (650 files, 0 violations), the pin check, the
 hostless suite once (279 tests; 2 assertions failed in that canonical-encoding test, which still
 began with schema 14 against an export that declares 15; after the fix `LegacyImportTests` ran
@@ -2184,9 +2179,8 @@ until it is claimed, as an account's, and the bind starts the same driver with t
 never synced, under the same seals, the same claim (`imported_migration`) and the same digests; the
 claim admits it at every later bind, so it is never imported twice. This path needed no code change
 on this branch (since M6-6 the bind imported any owner's legacy data); what is new is its witness
-and this record. Nothing moves a guest's data into an account: the legacy guest import stays
-guarded off (`DataCoreDataGuards.legacyGuestImportMayRun`), and an account imports only its own
-directory.
+and this record. An account imports only its own directory; the guest's data reaches an account only
+by the transfer at a sign-in ("The guest's data at a sign-in").
 
 Witnesses (hostless, the real core through the binding, temporary directories, the device's defaults
 a suite of the test): `LegacyImportTests` — a never-synced store whose device names no account
@@ -2196,8 +2190,8 @@ shows another store's values, takes exactly those values and sends nothing; an e
 accepted and kept after a remount. The same with `phi.sync.cursorAccount` naming another account,
 whose sidecar stamp is not carried. The guest's legacy store imports under the guest's identity with
 its own bookmark and the device's values, its legacy files unchanged by digest; another run adds
-nothing; a later account's import in the same data root holds none of the guest's rows, the
-guest's store keeps them, and the legacy guest import is refused. `LegacySyncImportTests` — the two
+nothing; a later account's import in the same data root holds none of the guest's rows, and the
+guest's store keeps them. `LegacySyncImportTests` — the two
 untrusted-seal witnesses now find the device's value as a seed (they asserted ruling R9's "no
 register" before); without a device-level seal the live values are exported without the proof and
 become first values; the proven account has all eleven registers.
@@ -2368,8 +2362,8 @@ each and the seven emptied `Sync` groups are gone. Nothing of this ran: the buil
 The coordinator's ruling (2026-11-22, not the owner's): the legacy store stays as the M6 import
 source, as data and as the reader of that data: its type, schema versions and migrations
 (`LocalStore`, `TabDataModel*`, the `TabDataModelSchema*` versions), the model types in
-`Sources/LocalStorage/LegacyModel`, and whatever the import of a backup from before the core and
-the guest data migration still call. Everything else of the legacy store that writes or reads the moved
+`Sources/LocalStorage/LegacyModel`, and whatever the import of a backup from before the core still
+calls. Everything else of the legacy store that writes or reads the moved
 families and has no caller in either configuration is removed. Which functions those are, the
 compiler said: every member function of the six store files got a deprecation attribute for one
 build of each configuration (`build-for-testing` for the canary one, so the tests' calls showed
@@ -2383,7 +2377,7 @@ configurations. The implementer's scratchpad has the lists (`a7/uses_canary.txt`
 | --- | --- |
 | Bookmarks (`LocalStore+Bookmark.swift`, 2,772 → 284 lines) | 69 functions: every legacy bookmark writer and reader (`createBookmark*`, `createDirectory*`, `moveBookmark*`, `cloneBookmarks*`, `updateBookmark*`, `deleteBookmark*`, the conversions with Pins, `saveArc/ChromiumBookmarksToLocalStore`, `reorderImportedBrowserFolders*`, `importBookmarkChunkBody`, `fetchBookmark(s)`, `fetchBookmarkTabs`, `bookmarksPublisher`, the root and tag helpers, the test hooks); `BookmarkPinConversionError`, `BookmarkSaveEvidence`, `defaultRootDirIdentifier` |
 | Pins and tab rows (`LocalStore+PinnedTabScope.swift` 1,210 → 56, `LocalStore+PinnedTabTransfer.swift` deleted, `LocalStore.swift` in part) | 76 functions: the scope change and its migration, merge and heal, every Pin writer and reader (`createPinnedTab*`, `moveOrCreatePinnedTab*`, `updateActivePinnedTab*`, `removeActivePinnedTab*`, `transferPinnedTab*`, the split writers, `getAllPinnedTabs`, `pinnedTabsPublisher`, `isPinnedTabInActiveScope`), the tab row writers (`updateTabURL/Title/Icon/Favicon*`, `updateLastSeen`, `deleteTab`, `getTab(s)`, `getAllTabs`, `getOpenTabs`), `saveMainContext`, `backupDatabase`, `notificationContainsChanges`, `tabType`; the scope's MainActor reads `pinnedTabScope()`/`pinnedTabScopeIfReadable` and the generation counter; the merge's private types, `PinnedTabSnapshot`, `PinWriteRefusal.legacyError`, the transfer's five types; nine unused cases of `LocalStoreWriteError` |
-| Spaces and Profiles (`LocalStore+Space.swift` 530 → 20, `LocalStore.swift` in part) | 27 functions: `createSpace*`, `updateSpace*`, `deleteSpace*`, `deleteSpaceCascade*`, `deleteSpaceOwnedRows*`, `changeSpaceProfile*`, `reorderSpaces*`, `ensureDefaultSpace`, `getAllSpaces`, `spaceCount`, `spacesPublisher`, `deleteProfileRowCascade*`, the MainActor `profile(with:createIfNeeded:)`; `SpaceCascadeOrigin` |
+| Spaces and Profiles (`LocalStore+Space.swift` 530 → 20, `LocalStore.swift` in part) | 27 functions: `createSpace*`, `updateSpace*`, `deleteSpace*`, `deleteSpaceCascade*`, `deleteSpaceOwnedRows*`, `changeSpaceProfile*`, `reorderSpaces*`, `ensureDefaultSpace`, `getAllSpaces`, `spaceCount`, `spacesPublisher`, `deleteProfileRowCascade*`, the MainActor `profile(with:createIfNeeded:)` and, with the legacy guest import, `profile(with:in:createIfNeeded:)`; `SpaceCascadeOrigin` |
 | URL rules (`LocalStore+SpaceURLRule.swift` 459 → 137) | 6 functions: `applyURLRuleEdits*`, `getAllURLRules`, `getURLRules`, `readableURLRules`, `urlRulesPublisher` |
 | Outside the store | `Tab.init(with: TabDataModel)`, the legacy row reader of the Pin list, which nothing called |
 
@@ -2396,16 +2390,16 @@ What stays, and why:
 | Kept | Caller | Why |
 | --- | --- | --- |
 | `LocalStore` and its container, `init`, `migrateOldDatabaseIfNeeded`, `runRequiresNewerAppAlert`, the compatibility controller, `TabDataModel*`, every schema version, `LegacyModel/` | The store's open | The M6 import source and its migrations, as data |
-| `bookmarkRoot(profileId:spaceId:in:createIfNeeded:)`, `profile(with:in:createIfNeeded:)` | `GuestDataMigration` | The legacy guest data migration, kept by the ruling; sign-in no longer runs it ("The guest's store") |
-| The writer queue (`performBackgroundWrite`, `enqueueBackgroundWrite`, `performBackgroundWriteAndWait`, `performBackgroundWriteAndWaitThrowing`, `performFinalBackgroundOperationAndClose`) | `GuestDataMigration`, the omnibox's admitted jobs, the harness `test-omnibox-local-store.sh` | Generic, not a family writer; the omnibox's read admission and selection run on it |
+| The writer queue (`performBackgroundWrite`, `enqueueBackgroundWrite`, `performBackgroundWriteAndWait`, `performBackgroundWriteAndWaitThrowing`, `performFinalBackgroundOperationAndClose`) | The omnibox's admitted jobs, the harness `test-omnibox-local-store.sh` | Generic, not a family writer; the omnibox's read admission and selection run on it |
 | `readForOmnibox`, `performOmniboxSelection`, `makeOmniboxQueryCoordinator`, `pinnedTabScope(in:)` with `browserDataSettings` | `LocalStore+Omnibox` | The omnibox reads the core's bookmark and Pin sources; its legacy fallback (the Pin scope row and `OmniboxNativeSnapshotReader`'s row reader) runs only for a store without the core's sources, and `Account.localStorage` gives every store both |
-| `closeForAccountDirectoryRemoval`, `getMainContext` | Tests (the fixture, the kept legacy store tests) | Lifecycle and the generic accessor of the legacy container; no app code calls them, and the gate refuses a new call ("The call-site gate" in the call-site list) |
-| `chromiumImportRows`, `arcImportRows`, `normalizedURL`, `normalizedRule`/`normalizedHost`/`normalizedPathPrefix`, `URLRuleDraft`, `LocalStoreWriteError` (three cases) | The importers, the rule editors, `SpaceManager`, the guest migration | Pure functions and value types that build the core's commands; they touch no row |
+| `closeForAccountDirectoryRemoval` | The end of a guest transfer ("The guest's data at a sign-in"), tests | Closes the guest's legacy-format shell before its directory is deleted |
+| `getMainContext` | Tests (the fixture, the kept legacy store tests) | The generic accessor of the legacy container; no app code calls it, and the gate refuses a new call ("The call-site gate" in the call-site list) |
+| `chromiumImportRows`, `arcImportRows`, `normalizedURL`, `normalizedRule`/`normalizedHost`/`normalizedPathPrefix`, `URLRuleDraft`, `LocalStoreWriteError` (three cases) | The importers, the rule editors, `SpaceManager` | Pure functions and value types that build the core's commands; they touch no row |
 
 The remaining direct readers and writers of legacy rows in built code, each with its guard, are
-the allowlist of the call-site gate (`build-scripts/check-data-core-call-sites.py`): the guest data
-migration (not run), the import of a backup from before the core (it maps the Profile IDs in the
-unpacked legacy stores before anything opens them), the omnibox's legacy fallback (unreachable while `Account.localStorage` sets the sources),
+the allowlist of the call-site gate (`build-scripts/check-data-core-call-sites.py`): the import of a
+backup from before the core (it maps the Profile IDs in the unpacked legacy stores before anything
+opens them), the omnibox's legacy fallback (unreachable while `Account.localStorage` sets the sources),
 and an open-store check of the omnibox's admission. The tests that called the removed functions
 were converted or deleted with them ("The app-hosted tests and the core (step T)").
 
@@ -2875,7 +2869,6 @@ What still writes or reads legacy Profile rows, and why it stays:
 | Site | Reachable on this branch | Why it stays |
 | --- | --- | --- |
 | The import of a backup from before the core: `profileDisplayNames(inStoreDirectory:)` and the Profile ID rewrite in the unpacked legacy store | Yes (the user's import) | "Backup and restore of the data folder" |
-| The guest import (`GuestDataMigration`, reads and writes `ProfileModel`) | Only when an older guest's legacy data is imported at sign-in | The guest import (open point 17; moving a guest's data is not M5 work) |
 | The legacy deletion's row cleanup (`ProfileManager.removeLocalRows` through `pinStore.performThrowing(.profileDeleted…)`) | The call is reachable until R5; on this branch the core's adapter answers it as taken and touches nothing, so the deleted Profile's legacy row stays | The user's legacy deletion (until R5); the row it leaves is read only by a backup export made later, whose import creates no Profile for it unless a legacy Space names it |
 | The pairing reset (`profileRowIds`, `deleteProfileRowsForPairingResetThrowing`) and `PhiSpaceLocalAccess.profileCreatedAtMs` | No: only through the legacy sync engine, which is not started | The M6 reference |
 | The legacy bookmark and Pin bodies (`LocalStore+Bookmark`, `LocalStore+Space` rebind, `LocalStore+PinnedTabScope`; `LegacyPinStore` and `LegacyBookmarkStore` are deleted) | No: nothing reaches them since the open-source slice | The M6 reference |
@@ -2883,9 +2876,9 @@ What still writes or reads legacy Profile rows, and why it stays:
 
 ## The guest's store
 
-Owner decision (2026-11-17): a guest (Guest Mode, not signed in) uses an ordinary
-core store that never syncs; at sign-in that store is left behind; moving a guest's
-data into the account is not M5 work. What follows is how this branch carries it out.
+A guest (Guest Mode, not signed in) uses an ordinary core store that never syncs. At a
+sign-in from Guest Mode its data moves into the account and the store is deleted ("The
+guest's data at a sign-in").
 
 | Concern | Rule |
 | --- | --- |
@@ -2893,29 +2886,125 @@ data into the account is not M5 work. What follows is how this branch carries it
 | Files | `users/default-account-id/core/`, beside the accounts' stores, with the same claim and admission as an account (`DataCoreAdmission`). A guest directory that the legacy store wrote before it was ever claimed (every existing install that used Guest Mode) is refused as `legacyData`, as an account is, and its legacy store is imported into the guest's store (owner question 7, 2026-12-03; "Settings that cannot be attributed, and the guest's legacy store") |
 | First rows | As for an account; the owner of the default Space is the Profile of the guest's first normal window, as for the legacy default-Space bootstrap of a guest |
 | No sync | `DataCoreMountOwner.guest` gives the mount an endpoint without a token that never asks the app for one, and a device key source that has no key; the account's token closure (`AccountDataCore.endpoint`) and the Keychain are never reached. Nothing on this branch starts the core's sync for anyone; for the guest nothing ever may. Hostless witness: `GuestTests.swift` |
-| Sign-in | `LoginController.activatePreparedAccount` publishes the account behind the promotion fence; the bind to the account closes the guest's mount (another user) and mounts the account's. The guest's store and the guest's legacy store stay on disk untouched. The windows are rebuilt for the account with their tabs, Profiles and Space IDs as they are (`rebindWindowControllers(to:)`); a window on a Space that the account does not have goes through the existing reconcile of a deleted Space |
+| The mount says so | The guest's `OpenRequest.guest` is set (ABI 1.73), so the core refuses to move an account's store as a guest's and refuses to open a guest whose data has moved (`guestRetired`) |
+| Sign-in | "The guest's data at a sign-in" |
 | Sign-out | Sign-out returns to the login gate and unbinds, which closes the account's mount. The guest's store is mounted again when the user next chooses Guest Mode (the bind to the default account) |
 | Closes | As an account's: the bind to another user, `unbind` and the account deletion's `closeAll` close it; clear data and termination do not, as for an account (see "Closes") |
 
-What the user sees at sign-in on this branch, by the owner's decision: the guest's
-bookmarks, Pins, Spaces, URL rules and settings are not in the account. The open
-windows and their tabs go on in the account. The guest's data is still there at the
-next Guest Mode session on this Mac.
+## The guest's data at a sign-in
 
-The legacy guest import (`GuestDataMigrationCoordinator.migrate` and
-`finalizeSourceDirectoryCleanup`, `Sources/LocalStorage/GuestDataMigration.swift`)
-is no longer called at sign-in; it stays in the tree unchanged as the reference of
-the M6 import, and the recovery paths that read its journal
-(`prepareGuestMigrationRecoveryBeforeChromiumLaunch`, `continueAsGuest`,
-`retryPendingGuestDirectoryCleanupIfNeeded`) stay, so a journal that an earlier
-build left is still finished. This branch writes no new journal. Before this step
-the import wrote the account's legacy store before the bind, so the admission
-refused that account as `legacyData`.
+A sign-in from Guest Mode moves the guest's data into the account. The core does it in one
+transaction of the account's store (`TransferGuest`, ABI 1.73; its design and the rules of what
+moves and what wins are the core's `docs/guest-transfer.md` and `docs/host-integration.md`, "Signing
+in from Guest Mode"). The app decides when, rebinds what it shows, and deletes the guest's
+directory.
 
-Limits: not run. The window rebind without a receipt and the reconcile of a Space
-that the account lacks were not exercised; a code path that creates the guest's
-legacy store before the first bind makes a new guest look like one with legacy
-data, as for an account.
+| Part | Where |
+| --- | --- |
+| The record, what an answer means, the order of the works, the directory's removal | `DataCoreGuestTransfer.swift` (hostless) |
+| A journal of the earlier version | `DataCoreLegacyGuestJournal.swift` (hostless) |
+| The mounts, the first rows, the screenshots, what the user is told | `DataCoreGuestSignIn.swift` |
+| The sign-in, the launch and Guest Mode's entry | `LoginController` |
+| The windows | `BrowserWindowControllersManager` with `DataCoreGuestMappings` |
+
+**The order** (`LoginController.activatePreparedAccount`):
+
+1. The windows are blocked and the promotion fence begins, while the guest is still the local
+   account.
+2. The guest's mount closes, and the app waits for the end.
+3. The record names the account and a new transfer ID, phase `owed`.
+4. The account's store is mounted, without the account being published. It gets its first rows
+   (`InitializeAccount`, refused by a store that has rows) and the device's Profiles.
+5. The record becomes `sent`, and the core is asked to transfer. The answer's mappings are read.
+6. That mount closes. The account is published, and the ordinary bind opens the store with the
+   data in it.
+7. Local access resumes, every window is rebound with the mappings, and the sign-in commits.
+8. The core is asked to finish. On `retired` the guest's screenshots move to the account
+   (`Media`), and the guest's directory is moved aside and deleted; the record goes.
+9. The windows are unblocked.
+
+**Why the account's store is mounted twice.** The transfer needs the account's first rows; the
+ordinary path writes them only for the bound account; and binding the account shows it, which must
+not happen before the data is in it. The first rows need nothing of the bound account, only the
+device's Profiles and settings, so the transfer uses a mount of its own before the account is
+published. That mount never syncs: the app asks for no round and declines the effects for a request
+or a device key, which the core does not take for a missing key. The launch and the bind of an
+account are as they were.
+
+**No failure holds a sign-in back.** What the core or the app cannot do now is owed:
+
+| Answer | What the app does |
+| --- | --- |
+| `committed`, `already_transferred`, `nothing_to_transfer` | Goes on with the report's transfer ID |
+| `guest_busy`, `target_not_ready`, `target_scope_change_pending`; the account's store cannot be mounted; its legacy data is not imported yet or was refused; a work without an answer | The sign-in completes without the data. The guest's store stays and is not shown. The transfer is asked again under the same ID when the account's store is mounted with first rows, at an activation of the app, and at a later launch |
+| `guest_unreadable` | The guest's store is opened once and closed, which creates a store that was never made and ends one that was not closed properly; then asked once more. A second time: as the next row |
+| `guest_newer`, `too_large`, `source_changed_after_transfer`; a guest's legacy store that cannot be imported; rows that the account's store refuses | The record goes. The guest's data stays in the guest's store, Guest Mode still shows it, and one alert says so |
+| `guest_retired` | The directory is deleted: its data moved before |
+| The finish answers `source_changed` | The guest was used after its data moved. Nothing is deleted; as the row on data that stays |
+
+A guest whose legacy data was never imported as the guest's store is imported first, by the same
+driver as in Guest Mode ("Settings that cannot be attributed, and the guest's legacy store").
+
+**The record** (`guestTransfer/pending.json` in the data directory) is the app's one fact: the
+account that the sign-in was for, the transfer's ID, and whether the core was asked. `owed` means
+that nothing of the guest is in the account; `sent` means that only the account's store can say.
+Everything else is the core's: after a quit at any point the app reads the status by the stored ID
+and goes on.
+
+| While a transfer is owed | Rule |
+| --- | --- |
+| The same account's next mount | The transfer runs, and open tabs follow the mappings |
+| Guest Mode again, the core never asked (`owed`) | The record is dropped. The guest sees and changes its data, and the guest's next sign-in decides where it goes |
+| Guest Mode again, the core was asked (`sent`) | Settled first, behind the recovery fence. A launch whose stored credentials are that account's completes that sign-in. Otherwise the account's store is mounted for the status alone: without a transfer the guest opens as it is; with one the transfer is finished and Guest Mode starts empty |
+| The same, and the account's store cannot be opened | The guest opens as it is and the record stays. A guest that the core retired is deleted all the same, since its store never opens again |
+| The account's directory is gone from this device | The record is dropped and the guest stays |
+| A sign-in to another account from the login gate | Nothing moves: that sign-in is not the guest's. The record stays for its account |
+| A sign-in to another account from Guest Mode | The guest signs in to this account now, so the record names it |
+
+So data is never moved into an account that the guest did not sign in to. One case can put data in
+two accounts: a transfer whose outcome is unknown because the first account's store cannot be
+opened, followed by a sign-in from Guest Mode to another account. It was preferred to refusing the
+second sign-in's data, because it loses nothing.
+
+**The removal.** The directory is renamed to
+`users/.default-account-id.guest-transfer-<id>.pending-delete` before the record goes, and then
+deleted. A renamed directory with a `sent` record therefore says that the transfer ended, and that a
+directory at the ordinary place belongs to a newer guest.
+
+**Rebinding.** The windows keep IDs of the guest's rows: a window's Profile and Space, and a tab's
+bookmark or Pin. The mappings name the account's row for each. A guest's Pin can have several, one
+for each owner in the account's Pin scope, and the tab takes the one that shows at its place.
+Mappings are dropped by the core at the finish, which is why the finish follows the rebind; after a
+quit between them the windows are restored without the mappings, as at any launch.
+
+**What does not move:** what the core leaves out (its design names it), the guest's archived tabs,
+and the device's files of the guest except the screenshots. The released legacy client left the same.
+
+### An unfinished guest import of an earlier version
+
+The legacy client moved a guest's data itself and kept a journal
+(`guestDataMigration/pending.json`). A journal can still be there when this version starts. It is
+ended in the account that it names, before a transfer. Whether the import happened is read from the
+account's rows and not from the journal's phase: the earlier version wrote the phase after the rows,
+so `prepared` can follow a complete import, and the import was one transaction, so one of its rows
+proves all.
+
+| Found | What happens |
+| --- | --- |
+| A row that the import planned is in the account's store | The guest's data must not move again. The screenshots move, the directory that held the data is deleted (the staged one if there is one, else the ordinary one) and the journal goes |
+| None is | The journal goes, a staged directory without one at the ordinary place is put back, and the transfer above moves the guest's data |
+| The import planned no row | The phase decides: `prepared` as the row before, a later phase as the first |
+| The account's legacy data is not imported yet | It waits for that import, because the rows are in the legacy store until then |
+| The journal cannot be read | Nothing moves and nothing is deleted |
+| The journal names another account | It waits for that account. A later guest beside a staged directory moves normally |
+
+Guest Mode keeps the earlier version's rule: once an import began it does not open the ordinary
+directory, unless a staged one proves that it is a later guest's.
+
+Hostless witnesses: `GuestTransferTests` and
+`LegacyImportTests.testASignInMovesALegacyGuestStoreThatWasNeverImported`, against the real core on
+temporary stores. The windows' rebind is covered by `ContentSurfaceControllerRebuildTests`, which is
+app-hosted. Not run: a sign-in in the app.
 
 ## The cold start: the bounded wait
 
@@ -3061,7 +3150,7 @@ which go through the Pin facade since step F2 (`PinWrite.convertBookmarksToPins`
 bookmark facade's write. The legacy engine's change signal (`bookmarkChangesPublisher`,
 subscribed only at the engine's start) and the pairing-reset counts are unreachable on the
 branch. The Space family's interim writes (`deleteSpaceOwnedRowsThrowing`,
-`retagSpaceRowsThrowing`) and the guest and backup flows (open point 17) touch bookmark
+`retagSpaceRowsThrowing`) and the backup flows (open point 17) touch bookmark
 rows inside the store type. The legacy `LocalStore` entries stay for the sync layer's
 throwing siblings, the app-hosted tests and as the M6 reference.
 
@@ -3221,8 +3310,7 @@ Profile row's `bookmarkRoot` anchor and the legacy roots made for a Space only t
 stay in the tree, unreachable, as the M6 import's reference: nothing creates a legacy bookmark root any more (only the legacy
 `treeUpdates` did), and nothing reads `ProfileModel.bookmarkRoot` on a reachable path. What
 still touches legacy bookmark rows inside the store type, none of it reachable or with rows
-to touch on a store that the core admitted: the legacy engine's paths (not started), the
-guest import and its receipt (not called), the backup flows (open point 17), the legacy
+to touch on a store that the core admitted: the legacy engine's paths (not started), the backup flows (open point 17), the legacy
 store's schema migration of an older store, and the Profile deletion's cascade
 (`profileDeleted`, which deletes a Profile's rows without a Space and its hidden Spaces'
 rows; on this branch only Pin rows can be there).
@@ -3349,8 +3437,8 @@ it), so the hostless package and the harnesses compile it unchanged.
 
 `PinRecord` keeps the pane list of a split of three or four (`splitPaneIds`, decision A), the
 layout, the last-seen time, the image, the icon the user picked on this device (`icon`, nil
-for the page's favicon; since the merge of `461fd42d`), and two legacy-only members: the lineage (read only by
-the legacy guest receipt's rebind) and the created date (the HTML export; open question E).
+for the page's favicon; since the merge of `461fd42d`), and two legacy-only members: the lineage (none is
+delivered) and the created date (the HTML export; open question E).
 `PinList.units(of:)` groups the rows into units as the Library showed them.
 
 | Write (`PinWrite`) | Legacy body today | Core in P2 |
@@ -3436,8 +3524,7 @@ merge of `461fd42d` (see "The merge of the Mac dev line at `461fd42d`"), the leg
 engine's start), the follower's desired scope and the settings view's reads of the synced
 setting (the legacy choice, which goes with the follower in P2), the repair above, the
 backup's Profile ID remap (`AppController+UserDataBackup`, an offline rewrite of a restored
-store before it opens; open point 17), the guest import and its receipt rebind (M6
-reference, not called at sign-in) and the pairing-reset counts (the open-source build's
+store before it opens; open point 17) and the pairing-reset counts (the open-source build's
 `#else` Space deletion is gone since the open-source slice). The legacy `LocalStore` entries stay for those, for the app-hosted
 tests and as the M6 reference.
 
@@ -3461,7 +3548,7 @@ account's (`AccountDataCore`, as `bookmarkStore`) with `LocalStore.defaultSpaceI
 | Read | Over the core |
 | --- | --- |
 | `pins(at:)`, `pinUpdates(at:)` | The Pins family (`PinsSnapshot`) as one list per owner in the core's order (index, then ID; `PinRecord.index` is the place in it), the place's owner at the family's scope (`PinOwner.of`). `default_space` is the facade's `default-space`. A list is delivered on subscription once the family and its images are loaded, then after each change of it |
-| `PinRecord` | Title, URL, the partner of a pair, the panes of a split of three or four (`PinRow.panes`, pane order), the layout, the last seen, the creation date, the image. The lineage: none (the core's own; only the legacy guest receipt read it). The icon: none (below) |
+| `PinRecord` | Title, URL, the partner of a pair, the panes of a split of three or four (`PinRow.panes`, pane order), the layout, the last seen, the creation date, the image. The lineage: none (the core's own). The icon: none (below) |
 | `scopeState()` | The family's scope and the target of a pending choice; nil while not loaded (`displayedScope` then shows `.profile`, as the legacy reader did while unreadable) |
 | `record(id:)` | Any owner's Pin of the actual scope |
 | `images(of:)`, `PinRecord.favicon` | `ReadRowImages`, the primary pane (a Pin has one image); the cache by row and revision of the bookmark adapter: a list is delivered when the images of its changed revisions are read |
@@ -3524,7 +3611,7 @@ What has no counterpart in the core, or differs:
 | --- | --- |
 | The Pin icon (`PinRecord.icon`, `PinWrite.setIcon`, since the merge of `461fd42d`) | Carried since P2 part 2 (ABI 1.37, "The Pins family"); at P1 it had no member (core open point 52 (b)) |
 | Pin repair (`healDuplicatePinnedTabRows` at the store's open, `relineagePinnedTabThrowing`) | Dropped at P2 (decision H); the core's own repair gates answer `failed` with their code |
-| The lineage (`PinRecord.lineageId`) | None delivered; only the legacy guest receipt's rebind reads it (not called) |
+| The lineage (`PinRecord.lineageId`) | None delivered |
 | The desired scope in the synced setting (`PinnedTabScopeMirror`) and the temporary follower | The core holds the choice and follows it; P2 removes the setting's reads and the app's follower |
 | `importPins` | The core skips an entry whose first page it refuses for every owner (the legacy store wrote its second page alone) and mints its own lineages; a skipped entry's planned IDs name no Pin |
 | `pinBookmark`, `saveAsBookmark` | The core builds the Pins from the bookmark row, and the bookmark from the Pin rows, as the Library's legacy conversions did; the sidebar's own content (the live tab's title) is not used, its live image is written after |
@@ -3797,7 +3884,7 @@ user needs of it is carried to the core path below.
 | Convert a Profile between the user and the agents (`3f2d4e71`), and a synced Profile that becomes an agent Profile by leaving the account (`368a3027`, PHI-2627) | Taken. Creating an agent Profile from Settings: the Profile is made on the device and marked before it is published, so the store keeps it device-only ("Device-only Profiles"); a user's Profile from Settings is still made through the core (`addProfile`). An agent Profile back to a user Profile: the mark is cleared and the store makes the Profile ordinary, so it enters the account by the core's rules (refused `profile_syncing` while it still leaves the account). A user's Profile to an agent Profile: since the core's `MakeProfileDeviceOnly` (ABI 1.71, an unreleased core commit pinned from source), the core marks a Profile that is not in the account, or takes one that is out of it after the user's confirmation (the dev line's card and alert; agents get `profile_synced`), and then the app marks it ("Converting a Profile between the user and the agents"). The switch `convertsUserProfilesToAgentProfiles` and the answer `agent_conversion_unavailable` are removed. Difference from dev: without a mounted store the conversion is refused (`profile_syncing`) where dev marked an unmapped Profile locally |
 | Start over without the old data on stable builds (`7065e3b4`) | Ported in a commit of its own after the merge commit, so that it can be reverted alone: `DataCoreSyncBackend.offersStartOver` is true in every build, as dev's `KeyEnvelopeAPIClient.resetRequestsAvailable` is ("Starting sync over", "Which builds"). Production has had the routes since 2026-12-09. This lifts, for builds that talk to production, the owner's decision of 2026-12-08 that kept asking to start over to test builds while production had no routes; Canary talks to staging and offered it before |
 | Favicon fast paths for Pins (`479147c8`) and bookmarks (`0537bd5d`) | Not taken as code: both are legacy store notifications. The Pin facade's `pinUpdates(at:)` already delivers only to the places whose list changed, and the bookmark tree delivery already applies a row's favicon in place when the tree's shape is the same; dev's in-place favicon apply (`Bookmark.applyStoredFaviconData`) is taken there. A favicon-only delivery of the core's adapters would be new adapter work; it is a possible performance follow-up, not a data question |
-| Library screenshots kept per account (`c922adca`) | Taken: the screenshots live in the account's directory (`Media`), outside the core's store. Dev moves the guest's screenshots to the account in the legacy guest import, which this branch does not call, so a guest's screenshots stay with the guest's data, as the rest of it does ("The guest's store") |
+| Library screenshots kept per account (`c922adca`) | Taken: the screenshots live in the account's directory (`Media`), outside the core's store. A sign-in from Guest Mode moves the guest's screenshots to the account, as dev does ("The guest's data at a sign-in") |
 | The AppleScript snapshots of Pins with extra panes and of bookmarks with their folder path | Ported to the facades: Pins grouped by their split links (`PhiScriptingPinnedSplitGrouping` over `PinRecord`), bookmarks with their extra panes and their folder path read from the facade's tree |
 | The import check's reporting (`347b14c7`, `fb231cb7`) and its other files | Taken byte for byte and not compiled, as before ("The merge of the Mac dev line at `f7025995`") |
 | Dev's Space deletion confirmation in the Phi alert style | Taken; it reads the displayed Pin scope from the Pin facade. The Profile deletion keeps the core's flow (preview, refusal, retry); dev's legacy warning that the account's Spaces were not read yet is not taken |
@@ -3882,8 +3969,8 @@ clean launch) stays the product's check.
 Legacy code that stays in the tree, compiled in every build and reached by none of the
 app's paths: what is left of the legacy store after its uncalled writers and readers were
 removed ("The legacy store's writers"), the legacy omnibox row reader, the legacy theme maps
-of `AccountUserDefaults`, the guest import (`GuestDataMigration`) and the backup flows'
-reads of the legacy store. They stay as the M6 import source, for the backup and guest flows
+of `AccountUserDefaults`, and the backup flows'
+reads of the legacy store. They stay as the M6 import source and for the backup flows
 (open point 17), and the call-site gate refuses a new use of them outside its allowlist. The
 legacy sync engine (`Sources/Sync`) is removed ("The removal of the legacy layers"). Deleted with the slice:
 `LegacyBookmarkStore.swift`, `LegacyPinStore.swift` (with `LegacyPinStoreState` and

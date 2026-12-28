@@ -631,25 +631,3 @@ extension LocalStore {
     }
     
 }
-
-extension LocalStore {
-    func profile(with profileId: String, in context: ModelContext, createIfNeeded: Bool) throws -> ProfileModel? {
-        let descriptor = FetchDescriptor<ProfileModel>(
-            predicate: #Predicate<ProfileModel> { $0.profileId == profileId }
-        )
-        let profiles: [ProfileModel] = try context.fetch(descriptor)
-        if let existingProfile = profiles.first {
-            return existingProfile
-        }
-        guard createIfNeeded else {
-            return nil
-        }
-        let profile = ProfileModel(profileId: profileId)
-        // The Profile entity's `created_at_ms` (docs/sync.md, "Profile entity"). Rows created
-        // before this was recorded keep nil, which publishes 0, "unknown".
-        profile.createdDate = Date()
-        context.insert(profile)
-        return profile
-    }
-}
-

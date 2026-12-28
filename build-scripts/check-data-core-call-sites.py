@@ -93,13 +93,13 @@ REMOVED_SHARED = [
     ("tabType", r"\btabType\(\s*from:"),
     ("contentSignature", r"\bcontentSignature\(\s*for:"),
     ("isPreferred", r"\bisPreferred\("),
+    ("bookmarkRoot", r"\bbookmarkRoot\(\s*profileId:"),
+    ("profile(with:in:)", r"\bprofile\(\s*with:[^)]*\bin:"),
 ]
 
 # Readers and writers of the legacy store that stay (part 2 of the cleanup): what still calls one
 # is listed in ALLOW with its reason.
 KEPT = [
-    ("bookmarkRoot", r"\bbookmarkRoot\(\s*profileId:"),
-    ("profile(with:in:)", r"\bprofile\(\s*with:[^)]*\bin:"),
     ("pinnedTabScope(in:)", r"\bpinnedTabScope\(\s*in:"),
     ("getMainContext", r"\bgetMainContext\("),
     ("mainContext", r"\bmainContext\b"),
@@ -122,10 +122,10 @@ ALLOW = [
     # The legacy store itself: its type, schema versions, migrations, the writer queue and the
     # readers and writers that stay (docs/phi-data-core.md, "The legacy store's writers").
     ("Sources/LocalStorage/LocalStore.swift", {"KEPT", "DIRECT"},
-     "the legacy store's type: its container, migrations, writer queue and the kept Profile writer"),
+     "the legacy store's type: its container, migrations and writer queue"),
     ("Sources/LocalStorage/LocalStore+*.swift", {"KEPT", "DIRECT"},
-     "the legacy store's kept extensions: the guest migration's bookmark root, the omnibox's legacy "
-     "fallback and the Pin scope row it reads, the import row builders, URL normalization"),
+     "the legacy store's kept extensions: the omnibox's legacy fallback and the Pin scope row it "
+     "reads, the import row builders, URL normalization"),
     ("Sources/LocalStorage/TabDataModel/*.swift", {"DIRECT"},
      "the legacy schema versions and their migration plan (M6 import source, as data)"),
     ("Sources/LocalStorage/Compatibility/*.swift", {"DIRECT"},
@@ -133,9 +133,6 @@ ALLOW = [
     ("Sources/LocalStorage/LegacyModel/*.swift", {"DIRECT"},
      "the legacy model types kept as data"),
     # The M6 source paths that still read or write legacy rows, each held by its own guard.
-    ("Sources/LocalStorage/GuestDataMigration.swift", {"KEPT", "DIRECT"},
-     "the legacy guest data migration (kept by the ruling as the M6 reference); sign-in no longer "
-     "runs it (\"The guest's store\"), so no path reaches it"),
     ("Sources/Application/AppController+UserDataBackup.swift", {"DIRECT"},
      "the import of an archive from before the core reads and maps the Profile IDs of its legacy "
      "stores while they are unpacked, before anything opens them (\"Backup and restore of the data "

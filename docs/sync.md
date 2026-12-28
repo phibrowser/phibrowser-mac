@@ -3395,7 +3395,7 @@ The engine must preserve these persistence, retry and account-isolation rules.
   enters `profileIdsBeingCreated`, and only metadata is logged. An adopt whose
   own lookup is in flight at retirement can still write its mapping, into the
   retired account's mapping store.
-- **Guest migration ignores soft-deleted rules** on both stores: a Space
+- **A guest's data moves without soft-deleted rules**: a Space
   deletion soft-deletes its rules for the sync tombstone, and a Guest store has
   no engine to purge them.
 

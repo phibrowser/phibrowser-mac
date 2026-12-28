@@ -65918,246 +65918,6 @@
         }
       }
     },
-    "oobe.guestMigration.cleanupDeferred.dismissButton" : {
-      "comment" : "Guest migration - Button that dismisses the deferred cleanup alert",
-      "extractionState" : "extracted_with_value",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "OK"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "OK"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Aceptar"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "OK"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "OK"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "확인"
-          }
-        },
-        "nl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "OK"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "好"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "好"
-          }
-        }
-      }
-    },
-    "oobe.guestMigration.cleanupDeferred.message" : {
-      "comment" : "Guest migration - Alert message for deferred deletion of the old Guest data directory",
-      "extractionState" : "extracted_with_value",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Dein Konto ist bereit und deine Daten sind sicher. Phi versucht beim nächsten Start erneut, die alten Gastdaten zu entfernen."
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "Your account is ready and your data is safe. Phi will try to remove the old Guest data again the next time it starts."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Tu cuenta está lista y tus datos están a salvo. Phi intentará eliminar de nuevo los datos de invitado anteriores la próxima vez que se inicie."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Votre compte est prêt et vos données sont en sécurité. Phi tentera à nouveau de supprimer les anciennes données du mode Invité à son prochain démarrage."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "アカウントの準備が整い、データも安全に保たれています。Phiは次回起動時に、古いゲストデータの削除をもう一度試みます。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "계정이 준비됐고 데이터도 안전해요. Phi가 다음에 시작할 때 이전 게스트 데이터를 다시 삭제해 볼게요."
-          }
-        },
-        "nl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Je account is klaar en je gegevens zijn veilig. Phi probeert de oude gastgegevens de volgende keer bij het starten opnieuw te verwijderen."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "你的账号已就绪，数据也很安全。Phi 会在下次启动时再次尝试移除旧的访客数据。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "你的帳號已就緒，資料也很安全。Phi 下次啟動時會再嘗試移除舊的訪客資料。"
-          }
-        }
-      }
-    },
-    "oobe.guestMigration.cleanupDeferred.title" : {
-      "comment" : "Guest migration - Alert title when account setup succeeded but the old Guest directory could not be removed",
-      "extractionState" : "extracted_with_value",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Die Bereinigung der Gastdaten ist unvollständig"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "Guest data cleanup is incomplete"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "La limpieza de los datos de invitado está incompleta"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Le nettoyage des données du mode Invité est incomplet"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ゲストデータの削除が完了していません"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "게스트 데이터 정리가 끝나지 않았어요"
-          }
-        },
-        "nl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Gastgegevens zijn niet volledig opgeruimd"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "访客数据尚未清理完毕"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "訪客資料尚未清除完成"
-          }
-        }
-      }
-    },
-    "oobe.guestMigration.failure.guestDataUnavailableMessage" : {
-      "comment" : "Guest migration - Alert message when the Guest data on this Mac could not be opened, so signing in from Guest Mode cannot move it",
-      "extractionState" : "extracted_with_value",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Phi konnte deine Gastdaten auf diesem Mac nicht öffnen, daher können sie nicht in dein Konto verschoben werden. Deine Gastdaten wurden nicht verändert. Beende Phi und öffne es wieder. Versuche es dann erneut."
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "Phi couldn’t open your Guest data on this Mac, so it can’t be moved to your account. Your Guest data has not been changed. Quit and reopen Phi, then try again."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Phi no pudo abrir tus datos de invitado en este Mac, por lo que no se pueden mover a tu cuenta. Tus datos de invitado no se han modificado. Sal de Phi y vuelve a abrirlo; luego, inténtalo de nuevo."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Phi n'a pas pu ouvrir vos données du mode Invité sur ce Mac et ne peut donc pas les transférer vers votre compte. Vos données du mode Invité n'ont pas été modifiées. Quittez et rouvrez Phi, puis réessayez."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "PhiはこのMacのゲストデータを開けなかったため、アカウントに移行できません。ゲストデータは変更されていません。Phiを終了して再度開いてから、もう一度お試しください。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Phi가 이 Mac의 게스트 데이터를 열지 못해서 데이터를 계정으로 이동할 수 없어요. 게스트 데이터는 변경되지 않았어요. Phi를 종료했다가 다시 연 다음, 다시 시도해 주세요."
-          }
-        },
-        "nl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Phi kon je gastgegevens op deze Mac niet openen, waardoor ze niet naar je account kunnen worden verplaatst. Je gastgegevens zijn niet gewijzigd. Stop Phi en open de app opnieuw. Probeer het daarna nog eens."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Phi 未能打开你在这台 Mac 上的访客数据，因此无法将其迁移到你的账号。你的访客数据未被更改。请退出并重新打开 Phi，然后再试一次。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Phi 無法開啟你在這部 Mac 上的訪客資料，因此無法將資料搬移到你的帳號。你的訪客資料並未變更。請結束 Phi 並重新開啟，然後再試一次。"
-          }
-        }
-      }
-    },
     "oobe.guestMigration.failure.message" : {
       "comment" : "Guest migration - Alert message explaining that Guest data remains safe and migration can be retried",
       "extractionState" : "extracted_with_value",
@@ -67774,6 +67534,42 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "開始之前"
+          }
+        }
+      }
+    },
+    "oobe.guestTransfer.kept.dismissButton" : {
+      "comment" : "Guest transfer - Button that dismisses the alert about Guest data that was not moved",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "OK"
+          }
+        }
+      }
+    },
+    "oobe.guestTransfer.kept.message" : {
+      "comment" : "Guest transfer - Alert message after a sign-in from Guest Mode whose Guest data could not be moved into the account; the data stays available in Guest Mode",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Phi couldn’t move all of your Guest data into this account. What wasn’t moved is still on this Mac, and you can see it in Guest Mode."
+          }
+        }
+      }
+    },
+    "oobe.guestTransfer.kept.title" : {
+      "comment" : "Guest transfer - Alert title after a sign-in from Guest Mode whose Guest data could not be moved into the account",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your Guest data wasn’t moved"
           }
         }
       }

@@ -130,10 +130,13 @@ class LoginController {
     private var closeObserver: NSObjectProtocol?
     private var guestMigrationRecoveryTargetUserID: String?
     private var requiresGuestMigrationTargetRecovery = false
+    /// Whether this launch in Guest Mode has to settle a guest transfer that
+    /// was interrupted, before the guest's store may open.
+    private var settlesGuestTransferAtLaunch = false
     private var postLoginAIEnableIntent = PostLoginAIEnableIntent()
     private var guestModeExitAnalyticsContext = GuestModeExitAnalyticsContext()
     private var preservesPostLoginAIEnableIntentOnClose = false
-    @MainActor private var isCompletingAccountTransition = false
+    @MainActor private(set) var isCompletingAccountTransition = false
 
     @MainActor
     var requiresGuestMigrationRecoveryPresentation: Bool {
@@ -143,9 +146,8 @@ class LoginController {
 
     private enum AccountActivationResult {
         case completed
-        case guestMigrationFailed(Error)
-        case guestMigrationRequiresTargetRecovery(Error)
-        case completedWithDeferredGuestCleanup(Error)
+        case guestMigrationFailed(String)
+        case guestMigrationRequiresTargetRecovery(String)
     }
     
     private init() {}
@@ -232,19 +234,31 @@ class LoginController {
     }
 
     /// Installs the crash-recovery gate before Chromium starts creating
-    /// browser windows. A pending journal may describe a Guest directory that
-    /// has already been renamed to a cleanup tombstone, so opening the normal
-    /// Guest store first could create a second source directory and blur the
-    /// transaction boundary.
+    /// browser windows. A pending journal of an earlier version may describe a
+    /// Guest directory that has already been renamed to a cleanup tombstone, so
+    /// opening the normal Guest store first could create a second source
+    /// directory and blur the transaction boundary.
     @MainActor
     func prepareGuestMigrationRecoveryBeforeChromiumLaunch() {
         guard ApplicationState.shared.isGuest else { return }
 
         do {
-            switch try GuestDataMigrationCoordinator
-                .pendingGuestAccessDisposition() {
+            switch try DataCoreGuestSignIn.guestAccess() {
             case .unrestricted:
-                return
+                // The core was asked for the guest's data and the app ended
+                // before the sign-in did: the rows can be in the account
+                // already, so the guest's store does not open before that is
+                // settled (`refreshLoginStatusOnLaunching`).
+                guard let record = DataCoreGuestSignIn.guestReturns(),
+                      armGuestMigrationRecovery(targetUserID: record.accountID)
+                else { return }
+                settlesGuestTransferAtLaunch = true
+                BrowserWindowControllersManager.shared
+                    .setGuestTransitionInteractionBlocked(true)
+                AppLogInfo(
+                    "🔐 [GuestTransfer] An interrupted transfer keeps Guest " +
+                    "access suspended until it is settled"
+                )
             case .deferredCleanup(let targetUserID):
                 let storedUserID = auth0Manager.storedUserInfo()?.sub
                 if DeferredGuestMigrationRecoveryPolicy
@@ -324,10 +338,9 @@ class LoginController {
             return .failed
         }
 
-        let pendingAccess: GuestDataMigrationGuestAccessDisposition
+        let pendingAccess: DataCoreLegacyGuestJournals.GuestAccess
         do {
-            pendingAccess = try GuestDataMigrationCoordinator
-                .pendingGuestAccessDisposition()
+            pendingAccess = try DataCoreGuestSignIn.guestAccess()
         } catch {
             AppLogError(
                 "🔐 [GuestMigration] Guest entry could not inspect the pending " +
@@ -392,6 +405,19 @@ class LoginController {
         return .enteredGuestMode
     }
 
+    /// `continueAsGuest`, after a transfer that the core was asked for is
+    /// settled: data that is in the account does not show in Guest Mode again.
+    @MainActor
+    func continueAsGuestAfterSettling(
+        metricsReportingPreference: Bool? = nil
+    ) async -> GuestModeEntryResult {
+        guard !isCompletingAccountTransition else { return .failed }
+        if !ApplicationState.shared.isGuest, !auth0Manager.blocksGuestModeEntry {
+            await DataCoreGuestSignIn.settleBeforeGuest()
+        }
+        return continueAsGuest(metricsReportingPreference: metricsReportingPreference)
+    }
+
     @MainActor
     func orderFrontLoginWindowIfNeeded() {
         guard PhiBuildCapabilities.supportsAuthentication,
@@ -430,7 +456,11 @@ class LoginController {
             presentsGuestMigrationRecovery:
                 requiresGuestMigrationRecoveryPresentation
         ) else { return false }
-        continueAsGuest()
+        if DataCoreGuestSignIn.guestReturns() == nil {
+            continueAsGuest()
+        } else {
+            Task { @MainActor in await continueAsGuestAfterSettling() }
+        }
         return true
     }
     
@@ -485,6 +515,20 @@ class LoginController {
                 }
             }
 
+            if settlesGuestTransferAtLaunch {
+                settlesGuestTransferAtLaunch = false
+                if pendingAuthenticatedAccount == nil || phase != .done {
+                    // The sign-in cannot go on by itself, so the guest gets
+                    // its access back.
+                    await returnToGuestAfterSettling()
+                    NotificationCenter.default.post(
+                        name: .loginStatusRefreshCompleted,
+                        object: nil
+                    )
+                    return
+                }
+            }
+
             let hasRecoverableSession = auth0Manager.hasRecoverableLoginSession()
             if ApplicationState.shared.isGuestMigrationRecoveryInProgress {
                 if pendingAuthenticatedAccount == nil || phase != .done {
@@ -510,18 +554,31 @@ class LoginController {
                 // without surfacing the login window during an ordinary Guest
                 // reopen.
                 await completeCurrentLogin()
-            } else if ApplicationState.shared.isAuthenticated {
-                await retryPendingGuestDirectoryCleanupIfNeeded()
+            } else if ApplicationState.shared.isAuthenticated,
+                      let account = AccountController.shared.account {
+                DataCoreGuestSignIn.resumeOwed(accountID: account.userID)
             }
         }
+    }
+
+    @MainActor
+    private func returnToGuestAfterSettling() async {
+        await DataCoreGuestSignIn.settleBeforeGuest()
+        auth0Manager.discardUncommittedLoginCredentials()
+        pendingAuthenticatedAccount = nil
+        guestMigrationRecoveryTargetUserID = nil
+        ApplicationState.shared.endGuestMigrationRecovery()
+        BrowserWindowControllersManager.shared
+            .setGuestTransitionInteractionBlocked(false)
     }
 
     /// Commits a completed onboarding flow to browser access.
     ///
     /// Regular login only publishes the signed-in access state. Guest login
-    /// first imports Native local data, then briefly publishes the target
-    /// account behind a promotion fence so Space/window controllers can be
-    /// rebound without closing Chromium profiles or WebContents.
+    /// first moves the guest's data into the account's store, then briefly
+    /// publishes the target account behind a promotion fence so Space/window
+    /// controllers can be rebound without closing Chromium profiles or
+    /// WebContents.
     @MainActor
     func completeCurrentLogin() async {
         guard !isCompletingAccountTransition else { return }
@@ -535,13 +592,19 @@ class LoginController {
             case .completed:
                 captureGuestModeExitIfNeeded(startedInGuestMode)
                 finishBrowserAccessAfterLogin()
+                DataCoreGuestSignIn.tellIfKept()
+                // What is still owed could not go on during the transition.
+                DispatchQueue.main.async {
+                    guard let account = AccountController.shared.account else { return }
+                    DataCoreGuestSignIn.resumeOwed(accountID: account.userID)
+                }
                 return
-            case .guestMigrationFailed(let error):
+            case .guestMigrationFailed(let reason):
                 AppLogError(
                     "🔐 [GuestMigration] Account setup failed before publication: " +
-                    error.localizedDescription
+                    reason
                 )
-                if showGuestMigrationFailureAlert(for: error) {
+                if showGuestMigrationFailureAlert() {
                     continue
                 }
                 if abandonGuestAccountTransitionAfterFailure() {
@@ -550,25 +613,16 @@ class LoginController {
                     showLoginWindow()
                 }
                 return
-            case .guestMigrationRequiresTargetRecovery(let error):
+            case .guestMigrationRequiresTargetRecovery(let reason):
                 AppLogError(
                     "🔐 [GuestMigration] Target import requires same-account recovery: " +
-                    error.localizedDescription
+                    reason
                 )
                 requireSameTargetGuestMigrationRecovery()
                 if showGuestMigrationTargetRecoveryAlert() {
                     continue
                 }
                 showLoginWindow()
-                return
-            case .completedWithDeferredGuestCleanup(let error):
-                captureGuestModeExitIfNeeded(startedInGuestMode)
-                AppLogError(
-                    "🔐 [GuestMigration] Account published with deferred Guest cleanup: " +
-                    error.localizedDescription
-                )
-                showDeferredGuestCleanupAlert()
-                finishBrowserAccessAfterLogin()
                 return
             }
         }
@@ -823,11 +877,7 @@ class LoginController {
     @MainActor
     private func activatePreparedAccount() async -> AccountActivationResult {
         guard let targetAccount = currentAccountWithoutRecovery() else {
-            return .guestMigrationFailed(
-                GuestDataMigrationError.targetStateConflict(
-                    "no authenticated account is available"
-                )
-            )
+            return .guestMigrationFailed("no authenticated account is available")
         }
 
         guard let pendingAccount = pendingAuthenticatedAccount,
@@ -840,14 +890,6 @@ class LoginController {
             return .completed
         }
 
-        // On the data core's integration branch the guest's data stays where
-        // it is at sign-in: the guest uses its own core store, which is left
-        // behind, and nothing of it is imported into the account (owner
-        // decision 2026-11-17, docs/phi-data-core.md, "The guest's store").
-        // The legacy guest import (`GuestDataMigrationCoordinator.migrate`
-        // and its source cleanup) is not called; it stays in the tree as the
-        // reference of the M6 import. The windows move to the account with
-        // their Profiles and Spaces as they are.
         let windowManager = BrowserWindowControllersManager.shared
         windowManager.setGuestTransitionInteractionBlocked(true)
         AIChatSidebarStateStore.shared.beginGuestAccountTransition()
@@ -856,11 +898,15 @@ class LoginController {
             AIChatSidebarStateStore.shared.endGuestAccountTransition()
             windowManager.setGuestTransitionInteractionBlocked(false)
             return .guestMigrationFailed(
-                GuestDataMigrationError.targetStateConflict(
-                    "Guest access changed before account publication"
-                )
+                "Guest access changed before account publication"
             )
         }
+
+        // The guest's data goes into the account's store before the account
+        // is published: the bind that the publication brings opens a store
+        // that holds it, and the windows show the account with the data in it
+        // (docs/phi-data-core.md, "The guest's data at a sign-in").
+        let mappings = await DataCoreGuestSignIn.move(to: pendingAccount)
 
         // The account is published only as a Native local-data owner while the
         // promotion fence keeps identity APIs, telemetry, and network prefetch
@@ -871,85 +917,21 @@ class LoginController {
         guard ApplicationState.shared
             .resumeBrowserAccessForGuestAccountPromotion() else {
             return .guestMigrationRequiresTargetRecovery(
-                GuestDataMigrationError.targetImportRequiresRecovery(
-                    "Guest promotion access could not be resumed"
-                )
+                "Guest promotion access could not be resumed"
             )
         }
-        windowManager.rebindWindowControllers(to: pendingAccount)
+        windowManager.rebindWindowControllers(to: pendingAccount, mappings: mappings)
 
         pendingAuthenticatedAccount = nil
         ApplicationState.shared.markSignedIn()
         AccountController.shared.activateAuthenticatedAccountIfNeeded()
         await auth0Manager.activateAuthenticatedSessionAfterAccountCommit()
+        // No window uses the guest's store any more, and the signed-in state
+        // is durable: a quit from here on is resumed at the next launch.
+        await DataCoreGuestSignIn.finish(for: pendingAccount)
         AIChatSidebarStateStore.shared.endGuestAccountTransition()
         windowManager.setGuestTransitionInteractionBlocked(false)
         return .completed
-    }
-
-    @MainActor
-    private func retryPendingGuestDirectoryCleanupIfNeeded() async {
-        guard !isCompletingAccountTransition,
-              let targetAccount = AccountController.shared.account else {
-            return
-        }
-        // The account's legacy store is a shell on this branch (M6-6): the
-        // legacy guest import would write the guest's rows where nothing
-        // reads them and add to the account's live defaults. It does nothing;
-        // the pending journal and the guest's legacy data stay as they are
-        // (docs/phi-data-core.md, "The import of legacy data").
-        guard DataCoreDataGuards.legacyGuestImportMayRun(localStoreDirectory: targetAccount.localStorageDirectory,
-                                                         accountDirectory: targetAccount.userDataStorage) else {
-            return
-        }
-
-        let journal: GuestDataMigrationJournal
-        do {
-            guard let pendingJournal = try GuestDataMigrationCoordinator.pendingJournal()
-            else {
-                return
-            }
-            journal = pendingJournal
-        } catch {
-            AppLogError(
-                "🔐 [GuestMigration] Failed to read pending cleanup: " +
-                error.localizedDescription
-            )
-            showDeferredGuestCleanupAlert()
-            return
-        }
-
-        guard journal.targetUserID == targetAccount.userID else {
-            AppLogError(
-                "🔐 [GuestMigration] Pending cleanup does not match the current account"
-            )
-            showDeferredGuestCleanupAlert()
-            return
-        }
-        // Guard of open point 17 (docs/phi-data-core.md, "The data folder
-        // guards (G)"): an account whose directory the data core claimed is
-        // never written by the legacy import; the journal and the guest's
-        // data stay as they are.
-        guard DataCoreDataGuards.guestRecoveryMayWriteTarget(accountDirectory: targetAccount.userDataStorage) else {
-            AppLogWarn("🔐 [GuestMigration] Pending cleanup left: the target account's data is in the data core")
-            return
-        }
-
-        do {
-            let receipt = try await GuestDataMigrationCoordinator.migrate(
-                targetAccount: targetAccount
-            )
-            try await GuestDataMigrationCoordinator.finalizeSourceDirectoryCleanup(
-                receipt: receipt,
-                targetAccount: targetAccount
-            )
-        } catch {
-            AppLogError(
-                "🔐 [GuestMigration] Deferred cleanup retry failed: " +
-                error.localizedDescription
-            )
-            showDeferredGuestCleanupAlert()
-        }
     }
 
     @MainActor
@@ -1005,26 +987,18 @@ class LoginController {
     }
 
     @MainActor
-    private func showGuestMigrationFailureAlert(for error: Error) -> Bool {
+    private func showGuestMigrationFailureAlert() -> Bool {
         let alert = NSAlert()
         alert.messageText = NSLocalizedString(
             "oobe.guestMigration.failure.title",
             value: "Couldn’t finish setting up your account",
             comment: "Guest migration - Alert title when Guest data could not be moved before account publication"
         )
-        if (error as? GuestDataMigrationError) == .sourceStoreUnavailable {
-            alert.informativeText = NSLocalizedString(
-                "oobe.guestMigration.failure.guestDataUnavailableMessage",
-                value: "Phi couldn’t open your Guest data on this Mac, so it can’t be moved to your account. Your Guest data has not been changed. Quit and reopen Phi, then try again.",
-                comment: "Guest migration - Alert message when the Guest data on this Mac could not be opened, so signing in from Guest Mode cannot move it"
-            )
-        } else {
-            alert.informativeText = NSLocalizedString(
-                "oobe.guestMigration.failure.message",
-                value: "Phi couldn’t move your Guest data. Your data is safe, and you can try again.",
-                comment: "Guest migration - Alert message explaining that Guest data remains safe and migration can be retried"
-            )
-        }
+        alert.informativeText = NSLocalizedString(
+            "oobe.guestMigration.failure.message",
+            value: "Phi couldn’t move your Guest data. Your data is safe, and you can try again.",
+            comment: "Guest migration - Alert message explaining that Guest data remains safe and migration can be retried"
+        )
         alert.alertStyle = .warning
         alert.addButton(withTitle: NSLocalizedString(
             "oobe.guestMigration.failure.retryButton",
@@ -1088,28 +1062,6 @@ class LoginController {
             comment: "Guest migration - Button that returns to the recovery login while Guest data stays locked"
         ))
         return alert.runModal() == .alertFirstButtonReturn
-    }
-
-    @MainActor
-    private func showDeferredGuestCleanupAlert() {
-        let alert = NSAlert()
-        alert.messageText = NSLocalizedString(
-            "oobe.guestMigration.cleanupDeferred.title",
-            value: "Guest data cleanup is incomplete",
-            comment: "Guest migration - Alert title when account setup succeeded but the old Guest directory could not be removed"
-        )
-        alert.informativeText = NSLocalizedString(
-            "oobe.guestMigration.cleanupDeferred.message",
-            value: "Your account is ready and your data is safe. Phi will try to remove the old Guest data again the next time it starts.",
-            comment: "Guest migration - Alert message for deferred deletion of the old Guest data directory"
-        )
-        alert.alertStyle = .warning
-        alert.addButton(withTitle: NSLocalizedString(
-            "oobe.guestMigration.cleanupDeferred.dismissButton",
-            value: "OK",
-            comment: "Guest migration - Button that dismisses the deferred cleanup alert"
-        ))
-        alert.runModal()
     }
 }
 

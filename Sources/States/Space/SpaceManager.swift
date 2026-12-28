@@ -4717,10 +4717,18 @@ final class SpaceManager: ObservableObject {
                   observedNormalWindowProfileId:
                       observedNormalWindowProfileId
               ),
-              // An incomplete Profile list or capture is not sent.
-              let profiles = ProfileManager.readProfiles(),
-              let preferences = DataCoreSettings.capture() else { return }
-        account.dataCore.ensureFirstRows(
+              let rows = Self.dataCoreFirstRows(owner: owner) else { return }
+        account.dataCore.ensureFirstRows(rows)
+    }
+
+    /// The first rows of an empty store whose default Space belongs to the
+    /// native Profile `owner`, from the device as it is now; nil while the
+    /// Profile list or the settings cannot be read completely. A sign-in from
+    /// Guest Mode gives them to the account before it is bound.
+    static func dataCoreFirstRows(owner: String) -> DataCoreFirstRows? {
+        guard let profiles = ProfileManager.readProfiles(),
+              let preferences = DataCoreSettings.capture() else { return nil }
+        return DataCoreFirstRows(
             owner: owner,
             // Each with its device-only mark, as every list the core is given.
             profiles: profiles.map(DataCoreChromiumProfiles.native),
@@ -8648,20 +8656,6 @@ final class SpaceManager: ObservableObject {
             return
         }
         bind(to: account)
-    }
-
-    /// Rebinds Space persistence after a pre-import Guest migration failure
-    /// replaces the terminal source Account object with a fresh default
-    /// account over the same intact directory. Browser access does not change
-    /// in this rollback, so its normal observers have no event to react to.
-    @MainActor
-    func refreshGuestAccountBindingAfterMigrationRollback() {
-        guard ApplicationState.shared.isGuest,
-              !ApplicationState.shared
-                .isGuestAccountPromotionInProgress else {
-            return
-        }
-        refreshAccountBindingForBrowserAccess()
     }
 
     /// Displays were added, removed, or re-configured. A slot parks its windows

@@ -236,7 +236,7 @@ class BrowserWindowControllersManager: MainBrowserWindowLookup {
     @MainActor
     @objc private func handleBrowserAccessStateDidChange() {
         // Crash recovery releases browser access while the promotion fence is
-        // still active. The receipt-aware rebind below owns those dangling
+        // still active. The mapping rebind below owns those dangling
         // windows so they cannot be constructed and shown once with Guest
         // identifiers before immediately being rebuilt with target identifiers.
         guard !ApplicationState.shared.isGuestAccountPromotionInProgress else {
@@ -257,13 +257,13 @@ class BrowserWindowControllersManager: MainBrowserWindowLookup {
               let account = AccountController.shared.localDataAccount else {
             return
         }
-        materializeDanglingWindows(to: account, migrationReceipt: nil)
+        materializeDanglingWindows(to: account, mappings: nil)
     }
 
     @MainActor
     private func materializeDanglingWindows(
         to account: Account,
-        migrationReceipt: GuestDataMigrationReceipt?
+        mappings: DataCoreGuestMappings?
     ) {
         assert(Thread.isMainThread)
         AppLogInfo(
@@ -284,7 +284,7 @@ class BrowserWindowControllersManager: MainBrowserWindowLookup {
             processDanglingWindow(
                 danglingWindow,
                 account: account,
-                migrationReceipt: migrationReceipt
+                mappings: mappings
             )
         }
 
@@ -301,9 +301,9 @@ class BrowserWindowControllersManager: MainBrowserWindowLookup {
     func processDanglingWindowForTesting(
         _ danglingWindow: DanglingWindow,
         account: Account,
-        migrationReceipt: GuestDataMigrationReceipt?
+        mappings: DataCoreGuestMappings?
     ) {
-        processDanglingWindow(danglingWindow, account: account, migrationReceipt: migrationReceipt)
+        processDanglingWindow(danglingWindow, account: account, mappings: mappings)
     }
     
     /// Restore a dangling window, or close it if no tabs arrived before access.
@@ -311,7 +311,7 @@ class BrowserWindowControllersManager: MainBrowserWindowLookup {
     private func processDanglingWindow(
         _ danglingWindow: DanglingWindow,
         account: Account,
-        migrationReceipt: GuestDataMigrationReceipt?
+        mappings: DataCoreGuestMappings?
     ) {
         AppLogInfo("🪟 [WindowManager] Processing dangling window - windowId: \(danglingWindow.windowId), pending tabs: \(danglingWindow.pendingTabs.count)")
         guard !danglingWindow.pendingTabs.isEmpty else {
@@ -320,13 +320,13 @@ class BrowserWindowControllersManager: MainBrowserWindowLookup {
         }
 
         let destinationProfileId =
-            migrationReceipt?.profileIDs[danglingWindow.profileId]
+            mappings?.profileIDs[danglingWindow.profileId]
             ?? danglingWindow.profileId
         let destinationSpaceId =
-            migrationReceipt?.spaceIDs[danglingWindow.spaceId]
+            mappings?.spaceIDs[danglingWindow.spaceId]
             ?? danglingWindow.spaceId
         let customValueUpdates: [(tab: Tab, guid: String)]
-        if let migrationReceipt {
+        if let mappings {
             danglingWindow.slot?.prepareAccountTransitionPendingWindow(
                 from: danglingWindow.spaceId,
                 to: destinationSpaceId
@@ -335,7 +335,7 @@ class BrowserWindowControllersManager: MainBrowserWindowLookup {
                 in: danglingWindow.pendingTabs,
                 destinationProfileId: destinationProfileId,
                 destinationSpaceId: destinationSpaceId,
-                receipt: migrationReceipt
+                mappings: mappings
             )
             for tab in danglingWindow.pendingTabs {
                 tab.profileId = destinationProfileId
@@ -592,29 +592,14 @@ class BrowserWindowControllersManager: MainBrowserWindowLookup {
     /// This is the commit seam for Guest-to-account migration: callers first
     /// migrate local data, then invoke this method with the destination
     /// account. No Chromium window is closed or recreated.
-    @MainActor
-    func rebindWindowControllers(to account: Account) {
-        performWindowControllerRebind(to: account, migrationReceipt: nil)
-    }
-
-    /// Guest migration variant of `rebindWindowControllers(to:)`. Identifier
-    /// mappings are applied to the Native controller configuration and to
-    /// every live Chromium tab's persisted custom value before replay.
+    ///
+    /// The mappings, empty when nothing of the guest moved yet, are applied
+    /// to the Native controller configuration and to every live Chromium
+    /// tab's persisted custom value before replay.
     @MainActor
     func rebindWindowControllers(
         to account: Account,
-        migrationReceipt: GuestDataMigrationReceipt
-    ) {
-        performWindowControllerRebind(
-            to: account,
-            migrationReceipt: migrationReceipt
-        )
-    }
-
-    @MainActor
-    private func performWindowControllerRebind(
-        to account: Account,
-        migrationReceipt: GuestDataMigrationReceipt?
+        mappings: DataCoreGuestMappings
     ) {
         assert(Thread.isMainThread)
         // Hosted: a dormant session has no Browser to carry over, and its
@@ -640,10 +625,9 @@ class BrowserWindowControllersManager: MainBrowserWindowLookup {
         }
         let controllers = Array(windowControllers)
             .filter { !$0.isDormant }
-            .filter { migrationReceipt != nil || $0.account !== account }
             .sorted { $0.windowId < $1.windowId }
         let shouldMaterializeDanglingWindows =
-            migrationReceipt != nil && !danglingWindows.isEmpty
+            !danglingWindows.isEmpty
         guard !controllers.isEmpty || shouldMaterializeDanglingWindows else {
             return
         }
@@ -669,38 +653,53 @@ class BrowserWindowControllersManager: MainBrowserWindowLookup {
             rebindWindowController(
                 oldController,
                 to: account,
-                migrationReceipt: migrationReceipt
+                mappings: mappings
             )
         }
-        if let migrationReceipt {
-            // The promotion observer intentionally left recovery windows
-            // dangling. SpaceManager has now consumed the access notification
-            // and bound the target store, so map every identifier before the
-            // first controller construction and show each window only once.
-            materializeDanglingWindows(
-                to: account,
-                migrationReceipt: migrationReceipt
-            )
+        // The promotion observer intentionally left recovery windows
+        // dangling. SpaceManager has now consumed the access notification
+        // and bound the target store, so map every identifier before the
+        // first controller construction and show each window only once.
+        materializeDanglingWindows(
+            to: account,
+            mappings: mappings
+        )
+    }
+
+    /// Follows a guest's data that moved into the account after its windows
+    /// were rebound: the open tabs take the account's identifiers.
+    @MainActor
+    func rebindTabs(to mappings: DataCoreGuestMappings) {
+        for controller in windowControllers where !controller.isDormant {
+            let state = controller.browserState
+            for update in remapLiveLocalDataIdentifiers(
+                in: state.tabs + Array(state.aiChatTabs.values),
+                destinationProfileId: controller.profileId,
+                destinationSpaceId: controller.spaceId,
+                mappings: mappings
+            ) {
+                state.setBinding(update.guid, for: update.tab)
+            }
         }
     }
 
-    /// Runs `rebindWindowController` outside `rebindWindowControllers(to:)`,
+    /// Runs `rebindWindowController` outside `rebindWindowControllers(to:mappings:)`,
     /// which would rebind every other live controller in the test host too
     /// and block input on every window while it runs.
     @MainActor
     func rebindWindowControllerForTesting(
         _ oldController: BrowserWindowController,
         to account: Account,
-        migrationReceipt: GuestDataMigrationReceipt?
+        mappings: DataCoreGuestMappings?
     ) {
-        rebindWindowController(oldController, to: account, migrationReceipt: migrationReceipt)
+        rebindWindowController(oldController, to: account, mappings: mappings)
     }
 
     @MainActor
     private func rebindWindowController(
         _ oldController: BrowserWindowController,
         to account: Account,
-        migrationReceipt: GuestDataMigrationReceipt?
+        mappings: DataCoreGuestMappings?
     ) {
         oldController.browserState.omniboxNativeSearchAdapter?.close(reason: "context_changed")
         guard let window = oldController.window else {
@@ -729,13 +728,13 @@ class BrowserWindowControllersManager: MainBrowserWindowLookup {
         let splits = oldState.splits
         let selectedTabIds = oldState.multiSelection.guids
         let selectedBookmarkGuids = Set(oldState.multiSelection.bookmarkGuids.map {
-            migrationReceipt?.mappings.bookmarkGUIDs[$0] ?? $0
+            mappings?.bookmarkIDs[$0] ?? $0
         })
         let destinationProfileId =
-            migrationReceipt?.profileIDs[oldController.profileId]
+            mappings?.profileIDs[oldController.profileId]
             ?? oldController.profileId
         let destinationSpaceId =
-            migrationReceipt?.spaceIDs[oldController.spaceId]
+            mappings?.spaceIDs[oldController.spaceId]
             ?? oldController.spaceId
         let presentation = RebindWindowPresentation(
             frame: window.frame,
@@ -768,12 +767,12 @@ class BrowserWindowControllersManager: MainBrowserWindowLookup {
         detachWindowControllerForRebind(oldController, window: window)
 
         let customValueUpdates: [(tab: Tab, guid: String)]
-        if let migrationReceipt {
+        if let mappings {
             customValueUpdates = remapLiveLocalDataIdentifiers(
                 in: tabs + aiChatTabs,
                 destinationProfileId: destinationProfileId,
                 destinationSpaceId: destinationSpaceId,
-                receipt: migrationReceipt
+                mappings: mappings
             )
         } else {
             customValueUpdates = []
@@ -900,54 +899,33 @@ class BrowserWindowControllersManager: MainBrowserWindowLookup {
         in tabs: [Tab],
         destinationProfileId: String,
         destinationSpaceId: String,
-        receipt: GuestDataMigrationReceipt
+        mappings: DataCoreGuestMappings
     ) -> [(tab: Tab, guid: String)] {
         var customValueUpdates: [(tab: Tab, guid: String)] = []
-        let targetScope =
-            PinnedTabScope(rawValue: receipt.mappings.targetPinnedTabScopeRawValue)
-            ?? .profile
-        let pinnedOwner: (profileId: String?, spaceId: String?)
-        switch targetScope {
-        case .space:
-            pinnedOwner = (destinationProfileId, destinationSpaceId)
-        case .profile:
-            pinnedOwner = (destinationProfileId, nil)
-        case .app:
-            pinnedOwner = (nil, nil)
-        }
-
+        let place = PinPlace(profileId: destinationProfileId, spaceId: destinationSpaceId)
         for tab in tabs {
-            if let sourceLineageId = tab.pinnedLineageId,
-               let targetLineageId = receipt.mappings.pinLineageIDs[sourceLineageId] {
-                tab.pinnedLineageId = targetLineageId
-            }
             guard let sourceGUID = tab.guidInLocalDB, !sourceGUID.isEmpty else {
                 continue
             }
-
-            let pinnedTargets = receipt.mappings.pinnedTargets(for: sourceGUID)
-            let pinnedTarget = receipt.mappings.pinnedTarget(
-                for: sourceGUID,
-                profileID: pinnedOwner.profileId,
-                spaceID: pinnedOwner.spaceId
-            ) ?? (pinnedTargets.count == 1 ? pinnedTargets[0] : nil)
-            let targetGUID: String?
-            if let pinnedTarget {
-                targetGUID = pinnedTarget.targetGUID
-                tab.splitPartnerGuid = pinnedTarget.targetSplitPartnerGUID
-                tab.splitPaneGuids = pinnedTarget.targetSplitPaneGUIDs ?? []
-            } else if pinnedTargets.isEmpty {
-                targetGUID = receipt.mappings.bookmarkGUIDs[sourceGUID]
-            } else {
-                targetGUID = nil
+            let targetGUID: String
+            switch mappings.target(of: sourceGUID, at: place) {
+            case .pin(let pin):
+                targetGUID = pin.id
+                tab.splitPartnerGuid = pin.splitPartnerId
+                tab.splitPaneGuids = pin.splitPaneIds
+            case .bookmark(let guid):
+                targetGUID = guid
+            case .ambiguous:
                 AppLogError(
                     "🪟 [WindowManager] Ambiguous pinned GUID migration for " +
                     "source=\(sourceGUID) profile=\(destinationProfileId) " +
                     "space=\(destinationSpaceId)"
                 )
+                continue
+            case .none:
+                continue
             }
-
-            guard let targetGUID, targetGUID != sourceGUID else { continue }
+            guard targetGUID != sourceGUID else { continue }
             customValueUpdates.append((tab, targetGUID))
         }
         return customValueUpdates

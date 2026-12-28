@@ -11,8 +11,8 @@ import PhiDataCore
 ///
 /// A signed-in account's store is bound to the sync backend of the build and
 /// can sync. The guest's store (Guest Mode, not signed in) is an ordinary core
-/// store that never syncs: the owner decided on 2026-11-17 that a guest uses
-/// the core and that its store is left behind at sign-in.
+/// store that never syncs. At a sign-in from Guest Mode its data moves into
+/// the account's store (`DataCoreGuestTransfer`).
 enum DataCoreMountOwner: Equatable, Sendable {
     case account(id: String, backend: String)
     case guest
@@ -74,6 +74,34 @@ enum DataCoreMountOwner: Equatable, Sendable {
         switch self {
         case .account: account()
         case .guest: DataCoreNoDeviceKey()
+        }
+    }
+}
+
+/// What gives an empty store its first rows: a row for every native Profile,
+/// the default Space of `owner` with its bookmark root, and the registers of
+/// the synced settings.
+struct DataCoreFirstRows: Sendable {
+    let owner: String
+    /// The complete native Profile list.
+    let profiles: [DataCoreNativeProfile]
+    let rootTitle: String
+    let preferences: [Phi_Host_V1_EditSetting]
+
+    /// Writes them to a store without a Profile and a Space; nil for any
+    /// other store. The core rejects them for any other store that is not
+    /// empty.
+    func write(to session: AccountSession) async throws -> Phi_Host_V1_Outcome? {
+        let known = try await session.refresh(.profiles)
+        let strip = try await session.refresh(.spaces)
+        guard known.profiles.profiles.isEmpty, strip.spaces.spaces.isEmpty else { return nil }
+        // A new operation for every attempt is safe for this one command:
+        // the core accepts it only for a store without rows.
+        return try await session.execute(operation: UUID()) {
+            $0.initializeAccount.profiles = profiles.map(\.message)
+            $0.initializeAccount.owner = owner
+            $0.initializeAccount.rootTitle = rootTitle
+            $0.initializeAccount.preferences = preferences
         }
     }
 }
@@ -171,6 +199,9 @@ enum DataCoreAdmission {
         // control records the source, and its authority is the core's.
         request.noLegacySource = !imported
         request.startOverRequests = startOverRequests && owner.syncs
+        // The core refuses to move a guest's data into a guest's store (ABI
+        // 1.73).
+        request.guest = owner == .guest
         return request
     }
 

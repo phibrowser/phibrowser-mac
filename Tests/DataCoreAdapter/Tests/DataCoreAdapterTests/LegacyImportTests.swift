@@ -1199,12 +1199,10 @@ final class LegacyImportTests: XCTestCase {
     /// store (`users/default-account-id`, written by the legacy client in Guest
     /// Mode) is imported as the core's guest store, under the guest's identity,
     /// with its data and the device's values as its first values; its legacy
-    /// files keep their digests; it is not imported twice. A later sign-in
-    /// imports the account's own legacy store into the account's store and
-    /// moves nothing of the guest's (the owner's decision of 2026-11-17); the
-    /// legacy guest import stays guarded off.
+    /// files keep their digests; it is not imported twice. The import of an
+    /// account's own legacy store moves nothing of the guest's.
     @MainActor
-    func testTheGuestsLegacyStoreIsImportedAsTheGuestsStoreAndNothingMovesIntoAnAccount() async throws {
+    func testTheGuestsLegacyStoreIsImportedAsTheGuestsStore() async throws {
         let guest = try account(id: DataCoreMountOwner.guestStorageID)
         XCTAssertEqual(guest.owner, .guest)
         try neverSynced(guest, extraBookmark: "guest-only")
@@ -1229,18 +1227,58 @@ final class LegacyImportTests: XCTestCase {
         XCTAssertEqual(again.sorted(), titles.sorted())
         XCTAssertEqual(legacyDigests(guest), before)
 
-        // A sign-in on the same Mac afterwards.
+        // An account of the same Mac afterwards.
         let signedIn = try account(id: "legacy-account", beside: guest)
         try neverSynced(signedIn)
         XCTAssertEqual(driver(signedIn).run(), .activated)
         let accountTitles = try await mountedSnapshots(signedIn)[.bookmarks]?.bookmarks.bookmarks.map(\.title) ?? []
         XCTAssertFalse(accountTitles.contains("guest-only"), "\(accountTitles)")
-        XCTAssertFalse(DataCoreDataGuards.legacyGuestImportMayRun(
-            localStoreDirectory: DataCoreAdmission.legacyShellDirectory(in: signedIn.directory),
-            accountDirectory: signedIn.directory))
         let guestAfter = try await mountedSnapshots(guest)[.bookmarks]?.bookmarks.bookmarks.map(\.title) ?? []
         XCTAssertEqual(guestAfter.sorted(), titles.sorted())
         XCTAssertEqual(legacyDigests(guest), before)
+    }
+
+    /// A sign-in from Guest Mode with a legacy guest store that was never
+    /// imported: the transfer imports it as the guest's store first, moves it
+    /// into the account's imported store, and removes the guest's directory.
+    @MainActor
+    func testASignInMovesALegacyGuestStoreThatWasNeverImported() async throws {
+        let guest = try account(id: DataCoreMountOwner.guestStorageID)
+        try neverSynced(guest, rule: true, extraBookmark: "guest-only")
+        let signedIn = try account(id: "legacy-account", beside: guest)
+        try neverSynced(signedIn)
+        XCTAssertEqual(driver(signedIn).run(), .activated)
+        let session = try await AccountSession.open(
+            try DataCoreAdmission.request(owner: signedIn.owner, accountDirectory: signedIn.directory))
+        let root = DataCoreDeviceDefaultsSeal.dataRoot(ofAccountDirectory: guest.directory)
+        let records = DataCoreGuestTransferRecords(dataDirectory: root)
+        try records.remember(accountID: "legacy-account")
+        var reports: [DataCoreImportReport] = []
+        let transfer = DataCoreGuestTransfer(
+            accountID: "legacy-account", guestDirectory: guest.directory, records: records,
+            journals: DataCoreLegacyGuestJournals(dataDirectory: root),
+            owners: DataCorePinOwners(defaultSpace: LocalStore.defaultSpaceId),
+            onImportReport: { reports.append($0) })
+        let step = await transfer.move(into: session, folderTitle: "Imported from Guest")
+        guard case .moved(let mappings) = step else { return XCTFail("\(step)") }
+        XCTAssertFalse(mappings.bookmarkIDs.isEmpty)
+        XCTAssertEqual(reports.count, 1)
+        let titles = try await session.refresh(.bookmarks).bookmarks.bookmarks.map(\.title)
+        XCTAssertTrue(titles.contains("guest-only") && titles.contains("Imported from Guest"), "\(titles)")
+        // The guest's split has its place in the account.
+        let pins = Set(try await session.refresh(.pins).pins.pins.map(\.id))
+        for id in ["pin-left", "pin-right"] {
+            let targets = try XCTUnwrap(mappings.pins[id])
+            XCTAssertFalse(targets.isEmpty)
+            for target in targets {
+                XCTAssertTrue(pins.contains(target.id))
+                XCTAssertEqual(target.panes.count, 2)
+            }
+        }
+        let end = await transfer.finish(in: session)
+        XCTAssertEqual(end, .retired)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: guest.directory.path))
+        _ = try await session.close()
     }
 }
 

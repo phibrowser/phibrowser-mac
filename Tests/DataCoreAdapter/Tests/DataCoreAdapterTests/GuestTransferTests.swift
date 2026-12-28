@@ -3,8 +3,10 @@
 // Use of this source code is governed by an Apache license that can be
 // found in the LICENSE file.
 
+import Combine
 import Foundation
 import PhiDataCore
+import SwiftData
 import XCTest
 @testable import DataCoreAdapter
 
@@ -15,6 +17,7 @@ final class GuestTransferTests: XCTestCase {
     private var root: URL!
     private var closed = 0
     private var moved: [URL] = []
+    private var device: FakeProfiles!
 
     override func setUpWithError() throws {
         root = FileManager.default.temporaryDirectory
@@ -22,6 +25,7 @@ final class GuestTransferTests: XCTestCase {
         try FileManager.default.createDirectory(at: guestDirectory, withIntermediateDirectories: true)
         closed = 0
         moved = []
+        device = try FakeProfiles(names: [("Default", "Person 1")])
     }
 
     override func tearDownWithError() throws {
@@ -38,12 +42,14 @@ final class GuestTransferTests: XCTestCase {
 
     private func exists(_ url: URL) -> Bool { FileManager.default.fileExists(atPath: url.path) }
 
-    /// Mounts the store of the guest or an account, with its first rows.
+    /// Mounts the store of the guest or an account, with its first rows and
+    /// the device's Profiles (`device`).
     private func open(_ id: String, rows: Bool = true) async throws -> AccountSession {
         try FileManager.default.createDirectory(at: directory(id), withIntermediateDirectories: true)
         let owner = DataCoreMountOwner(accountID: id, accountBackend: "staging")
         let session = try await AccountSession.open(
             try DataCoreAdmission.request(owner: owner, accountDirectory: directory(id)))
+        answerProfiles(of: device, in: session, record: root.appendingPathComponent("profiles-\(id).json"))
         if rows { _ = try await syntheticFirstRows.write(to: session) }
         return session
     }
@@ -90,6 +96,45 @@ final class GuestTransferTests: XCTestCase {
         let second = try await bookmark("Second", in: guest, space: work.id)
         _ = try await guest.close()
         return (work.id, first, second)
+    }
+
+    /// A legacy store with one bookmark at the guest's place, as an earlier
+    /// version left it.
+    private func writeLegacyGuest(bookmark guid: String) throws {
+        let directory = guestDirectory.appendingPathComponent("localDB", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let container = try ModelContainer(
+            for: TabDataModel.self, ProfileModel.self, SpaceModel.self, SpaceURLRule.self,
+            BrowserDataSettingsModel.self, TabArchiveModel.self, TabArchivePreferenceModel.self,
+            TabArchiveActivityModel.self,
+            migrationPlan: TabDataModelMigrationPlan.self,
+            configurations: ModelConfiguration(url: directory.appendingPathComponent("LocalStore.sqlite")))
+        let context = ModelContext(container)
+        let date = Date(timeIntervalSinceReferenceDate: 780_000_000)
+        let profile = ProfileModel(guid: "profile-guid", profileId: "Default", displayName: "Person 1")
+        profile.createdDate = date
+        context.insert(profile)
+        context.insert(SpaceModel(spaceId: "default-space", profileId: "Default", name: "Space",
+                                  colorHex: "#808080", iconName: "default", sortOrder: 0,
+                                  createdDate: date, updatedDate: date))
+        func row(_ guid: String, _ type: Int, parent: TabDataModel?) -> TabDataModel {
+            let tab = TabDataModel(title: guid, guid: guid, index: 0, url: URL(string: "https://example.com/")!,
+                                   favicon: nil, createdDate: date, updatedDate: date)
+            tab.type = type
+            tab.profileId = "Default"
+            tab.spaceId = "default-space"
+            tab.profile = profile
+            tab.parent = parent
+            context.insert(tab)
+            return tab
+        }
+        let folder = row("root-\(guid)", 3, parent: nil)
+        profile.bookmarkRoot = folder
+        _ = row(guid, 2, parent: folder)
+        context.insert(BrowserDataSettingsModel(pinnedTabScopeRawValue: "profile"))
+        try context.save()
+        try Data("{\"manifestVersion\":1,\"activeStoreFormatVersion\":15,\"backups\":[]}".utf8)
+            .write(to: directory.appendingPathComponent("LocalStoreCompatibility.json"))
     }
 
     // MARK: The sign-in
@@ -258,6 +303,26 @@ final class GuestTransferTests: XCTestCase {
         _ = try await session.close()
     }
 
+    /// The core skips the rows of a Profile that the account's store holds as
+    /// gone, so the store has to know the device's Profiles first.
+    func testNothingMovesWhileTheAccountDoesNotKnowTheDevicesProfiles() async throws {
+        _ = try await fillGuest()
+        let session = try await open(account)
+        try records.remember(accountID: account)
+        device.readable = false
+        var step = await transfer().move(into: session, folderTitle: "x")
+        guard case .later = step else { return XCTFail("\(step)") }
+        XCTAssertEqual(records.read()?.phase, .owed)
+        XCTAssertTrue(exists(guestDirectory))
+        let before = try await titles(session)
+        XCTAssertFalse(before.contains("First"))
+
+        device.readable = true
+        step = await transfer().move(into: session, folderTitle: "x")
+        guard case .moved = step else { return XCTFail("\(step)") }
+        _ = try await session.close()
+    }
+
     // MARK: Kept
 
     func testAGuestThatWasUsedAfterItsDataMovedKeepsWhatItHolds() async throws {
@@ -355,37 +420,228 @@ final class GuestTransferTests: XCTestCase {
         try records.write(sent)
         XCTAssertEqual(records.guestReturns(), sent)
         XCTAssertEqual(records.read(), sent)
+        // The guest opened again before that was settled.
+        let reopened = DataCoreGuestTransferRecord(transfer: sent.transfer, accountID: "a", phase: .reopened)
+        try records.write(reopened)
+        XCTAssertNil(records.guestReturns())
+        XCTAssertEqual(records.read(), reopened)
+        try records.remember(accountID: "a")
+        XCTAssertEqual(records.read()?.phase, .owed)
+        XCTAssertNotEqual(records.read()?.transfer, sent.transfer)
         try Data("{".utf8).write(to: records.fileURL)
         XCTAssertNil(records.read())
     }
 
     // MARK: Guest Mode again
 
-    func testGuestModeDoesNotShowDataThatIsInTheAccount() async throws {
+    func testGuestModeStartsEmptyWhenItsDataIsInTheAccount() async throws {
         _ = try await fillGuest()
         var session = try await open(account)
         try records.remember(accountID: account)
         _ = await transfer().move(into: session, folderTitle: "x")
         _ = try await session.close()
 
-        // The account's store cannot be opened: the guest is left as it is.
-        await transfer().settleBeforeGuest(account: nil)
-        XCTAssertTrue(exists(guestDirectory))
-        XCTAssertEqual(records.read()?.phase, .sent)
-
         session = try await open(account)
-        await transfer().settleBeforeGuest(account: session)
+        let mayOpen = await transfer().settleBeforeGuest(account: session)
+        XCTAssertTrue(mayOpen)
         XCTAssertFalse(exists(guestDirectory))
         XCTAssertNil(records.read())
         XCTAssertEqual(moved, [guestDirectory])
+        // The account has the data, and Guest Mode shows none of it.
+        let inAccount = try await titles(session)
+        XCTAssertTrue(Set(["First", "Second"]).isSubset(of: inAccount))
         _ = try await session.close()
+        let guest = try await open("default-account-id")
+        let inGuest = try await titles(guest)
+        XCTAssertTrue(Set(["First", "Second"]).isDisjoint(with: inGuest), "\(inGuest)")
+        let spaces = try await guest.refresh(.spaces).spaces.spaces
+        XCTAssertEqual(spaces.map(\.id), [LocalStore.defaultSpaceId])
+        _ = try await guest.close()
+    }
+
+    /// The account's store cannot be opened: the guest opens with its data,
+    /// and the record says so before.
+    func testGuestModeOpensWithItsDataWhenTheTransferCannotBeSettled() async throws {
+        _ = try await fillGuest()
+        let session = try await open(account)
+        try records.remember(accountID: account)
+        _ = await transfer().move(into: session, folderTitle: "x")
+        _ = try await session.close()
+        let id = try XCTUnwrap(records.read()?.transfer)
+        let mayOpen = await transfer().settleBeforeGuest(account: nil)
+        XCTAssertTrue(mayOpen)
+        XCTAssertEqual(records.read(), DataCoreGuestTransferRecord(transfer: id, accountID: account, phase: .reopened))
+        XCTAssertEqual(moved, [])
+        let guest = try await open("default-account-id")
+        let titles = try await titles(guest)
+        XCTAssertTrue(Set(["First", "Second"]).isSubset(of: titles))
+        _ = try await guest.close()
+    }
+
+    /// The accepted double: the guest of an unsettled transfer to one account
+    /// signs in to another.
+    func testAGuestThatOpenedAgainMovesIntoAnotherAccountItSignsInTo() async throws {
+        _ = try await fillGuest()
+        var session = try await open(account)
+        try records.remember(accountID: account)
+        _ = await transfer().move(into: session, folderTitle: "x")
+        _ = try await session.close()
+        _ = await transfer().settleBeforeGuest(account: nil)
+
+        let other = "auth0|another"
+        session = try await open(other)
+        try records.remember(accountID: other)
+        let step = await transfer(to: other).move(into: session, folderTitle: "x")
+        guard case .moved = step else { return XCTFail("\(step)") }
+        let end = await transfer(to: other).finish(in: session)
+        XCTAssertEqual(end, .retired)
+        let inOther = try await titles(session)
+        XCTAssertTrue(Set(["First", "Second"]).isSubset(of: inOther))
+        _ = try await session.close()
+        session = try await open(account)
+        let inFirst = try await titles(session)
+        XCTAssertTrue(Set(["First", "Second"]).isSubset(of: inFirst))
+        _ = try await session.close()
+    }
+
+    /// The core retired the guest and its screenshots cannot be moved: Guest
+    /// Mode stays closed, and the next try completes.
+    func testARetiredGuestWhoseFilesCannotMoveKeepsGuestModeClosed() async throws {
+        _ = try await fillGuest()
+        let session = try await open(account)
+        try records.remember(accountID: account)
+        _ = await transfer().move(into: session, folderTitle: "x")
+        var work = transfer()
+        work.moveFiles = { _ in throw CocoaError(.fileWriteOutOfSpace) }
+        var mayOpen = await work.settleBeforeGuest(account: session)
+        XCTAssertFalse(mayOpen)
+        XCTAssertEqual(records.read()?.phase, .sent)
+        XCTAssertTrue(exists(guestDirectory))
+        mayOpen = await transfer().settleBeforeGuest(account: session)
+        XCTAssertTrue(mayOpen)
+        XCTAssertFalse(exists(guestDirectory))
+        XCTAssertNil(records.read())
+        _ = try await session.close()
+    }
+
+    // MARK: The guest's last writes
+
+    /// A close refuses what the app's queues hold; the sign-in waits for them.
+    @MainActor
+    func testTheGuestsQueuedWritesAreInItsStoreBeforeItCloses() async throws {
+        for waits in [false, true] {
+            let session = try await open("default-account-id")
+            let model = DataCoreReadModel(session: session)
+            let models = CurrentValueSubject<DataCoreReadModel?, Never>(model)
+            let bookmarks = DataCoreBookmarkStore(
+                models: models.eraseToAnyPublisher(),
+                configuration: .init(owners: DataCoreBookmarkOwners(defaultSpace: LocalStore.defaultSpaceId),
+                                     importedFolders: DataCoreImportedFolders(arcTitle: "Arc", diaTitle: "Dia"),
+                                     canonicalURL: { $0 }, note: { _ in }))
+            model.start()
+            await eventually { bookmarks.isLoaded && model.spaces != nil }
+            let root = BookmarkDestination(
+                owner: BookmarkOwner(profileId: "Default", spaceId: LocalStore.defaultSpaceId), parent: .root)
+            let tickets = (0..<20).map { index in
+                bookmarks.submit(.createBookmark(
+                    BookmarkContent(url: "https://\(index).test/", title: "queued \(waits) \(index)", favicon: nil),
+                    at: root, index: nil))
+            }
+            let writer = DataCoreSpaceWriter(model: model, session: session)
+            var edited: Phi_Host_V1_Outcome?
+            var editHasAnswer = false
+            Task {
+                edited = try? await writer.edit(space: LocalStore.defaultSpaceId, name: "Edited \(waits)")
+                editHasAnswer = true
+            }
+            if waits {
+                let isQuiet = await DataCoreWriteQuiet.wait(within: .seconds(20)) {
+                    model.writesUnderWay == 0 && bookmarks.isIdle
+                }
+                XCTAssertTrue(isQuiet)
+                XCTAssertTrue(editHasAnswer, "the wait ended before a Space's edit did")
+            }
+            // The close of the mount (`AccountDataCore.close`).
+            model.end()
+            models.send(nil)
+            _ = try await session.close()
+            var taken = 0
+            for ticket in tickets where await ticket.answer().isTaken { taken += 1 }
+            let guest = try await open("default-account-id")
+            let stored = try await titles(guest).filter { $0.hasPrefix("queued \(waits)") }.count
+            let name = try await guest.refresh(.spaces).spaces.spaces.first?.name
+            XCTAssertEqual(stored, taken)
+            if waits {
+                XCTAssertEqual(stored, 20)
+                // Beside other writes the edit can be refused as stale.
+                let isTaken = if case .changed? = edited?.kind { true } else { false }
+                XCTAssertEqual(name == "Edited true", isTaken, "\(String(describing: edited))")
+            } else {
+                XCTAssertLessThan(stored, 20, "without the wait the close loses writes")
+            }
+            _ = try await guest.close()
+        }
+    }
+
+    @MainActor
+    func testAWriteThatDoesNotEndIsWaitedForOnlySoLong() async {
+        let isQuiet = await DataCoreWriteQuiet.wait(within: .milliseconds(60)) { false }
+        XCTAssertFalse(isQuiet)
+    }
+
+    /// The transfer could not be settled and the guest opened again: what it
+    /// does from then on is its own, whether it changed a row or not.
+    func testAGuestThatOpenedAgainIsNotFinishedByALaterMountOfTheAccount() async throws {
+        for changes in [false, true] {
+            _ = try await fillGuest()
+            var session = try await open(account)
+            try records.remember(accountID: account)
+            _ = await transfer().move(into: session, folderTitle: "x")
+            let first = try XCTUnwrap(records.read()?.transfer)
+            _ = try await session.close()
+            _ = await transfer().settleBeforeGuest(account: nil)
+            let guest = try await open("default-account-id")
+            if changes { try await bookmark("Later", in: guest) }
+            _ = try await guest.close()
+
+            session = try await open(account)
+            var step = await transfer().move(into: session, folderTitle: "x")
+            XCTAssertEqual(step, .nothingOwed)
+            let end = await transfer().finish(in: session)
+            XCTAssertEqual(end, .nothingMoved)
+            XCTAssertNil(records.read())
+            XCTAssertTrue(exists(guestDirectory))
+            XCTAssertEqual(moved, [])
+
+            // A new sign-in from Guest Mode is what asks again.
+            try records.remember(accountID: account)
+            XCTAssertNotEqual(records.read()?.transfer, first)
+            step = await transfer().move(into: session, folderTitle: "x")
+            let all = try await titles(session)
+            XCTAssertEqual(all.filter { $0 == "First" }.count, 1)
+            if changes {
+                XCTAssertEqual(step, .kept(.changedAfterTransfer))
+                XCTAssertTrue(exists(guestDirectory))
+            } else {
+                guard case .moved = step else { return XCTFail("\(step)") }
+                let end = await transfer().finish(in: session)
+                XCTAssertEqual(end, .retired)
+                XCTAssertFalse(exists(guestDirectory))
+                XCTAssertEqual(moved, [guestDirectory])
+                moved = []
+                _ = try await session.close()
+                try FileManager.default.removeItem(at: directory(account))
+            }
+            if changes { _ = try await session.close() }
+        }
     }
 
     func testGuestModeKeepsDataThatNeverReachedTheAccount() async throws {
         _ = try await fillGuest()
         let session = try await open(account)
         try records.write(DataCoreGuestTransferRecord(transfer: UUID(), accountID: account, phase: .sent))
-        await transfer().settleBeforeGuest(account: session)
+        let mayOpen = await transfer().settleBeforeGuest(account: session)
+        XCTAssertTrue(mayOpen)
         XCTAssertTrue(exists(guestDirectory))
         XCTAssertNil(records.read())
         _ = try await session.close()
@@ -398,7 +654,8 @@ final class GuestTransferTests: XCTestCase {
         _ = await transfer().move(into: session, folderTitle: "x")
         _ = try await session.finishGuestTransfer(transfer: try XCTUnwrap(records.read()?.transfer))
         _ = try await session.close()
-        await transfer().settleBeforeGuest(account: nil)
+        let mayOpen = await transfer().settleBeforeGuest(account: nil)
+        XCTAssertTrue(mayOpen)
         XCTAssertFalse(exists(guestDirectory))
         XCTAssertNil(records.read())
     }
@@ -428,6 +685,15 @@ final class GuestTransferTests: XCTestCase {
             }
             return pin
         }
+        // The guest's default Space can be a new Space of the account.
+        let moved = DataCoreGuestMappings([
+            pin("p", "p-1") { $0.space = .with { $0.profile = "Default"; $0.space.space = "moved-default" } },
+            pin("p", "p-2") { $0.space = .with { $0.profile = "Default"; $0.space.space = "work" } },
+        ], owners: DataCorePinOwners(defaultSpace: LocalStore.defaultSpaceId))
+        guard case .pin(let atMoved) = moved.target(of: "p", at: PinPlace(profileId: "Default", spaceId: "moved-default"))
+        else { return XCTFail("no Pin at the moved default Space") }
+        XCTAssertEqual(atMoved.id, "p-1")
+
         XCTAssertEqual(target("wide", "Default")?.id, "wide-1")
         XCTAssertEqual(target("wide", "Profile 1")?.id, "wide-2")
         XCTAssertEqual(mappings.target(of: "wide", at: PinPlace(profileId: "Profile 2", spaceId: "s")), .ambiguous)
@@ -470,10 +736,10 @@ final class GuestTransferTests: XCTestCase {
     /// the guest's directory goes and nothing moves again.
     func testAnImportThatReachedTheAccountIsFinishedAndNotRepeated() async throws {
         for phase in ["prepared", "targetImported"] {
-            let guest = try await fillGuest()
+            try writeLegacyGuest(bookmark: "First")
             let session = try await open(account)
             let imported = try await bookmark("Imported", in: session)
-            _ = try writeJournal(phase: phase, bookmarks: [guest.inDefault: imported])
+            _ = try writeJournal(phase: phase, bookmarks: ["First": imported])
             XCTAssertEqual(try journals.guestAccess(guestDirectory: guestDirectory),
                            .requiresTargetRecovery(targetUserID: account))
             try records.remember(accountID: account)
@@ -500,6 +766,86 @@ final class GuestTransferTests: XCTestCase {
         guard case .moved(let mappings) = step else { return XCTFail("\(step)") }
         XCTAssertNotNil(mappings.bookmarkIDs[guest.inDefault])
         XCTAssertFalse(exists(journals.fileURL))
+        _ = try await session.close()
+    }
+
+    /// The import completed and the user deleted its rows since: they do not
+    /// come back.
+    func testACompletedImportIsNotRepeatedWhenItsRowsAreGone() async throws {
+        for phase in ["targetImported", "sourceDirectoryStaged"] {
+            let operation = try writeJournal(phase: phase, bookmarks: ["imported": "deleted-since"])
+            let staged = DataCoreLegacyGuestJournals.stagedDirectory(of: guestDirectory, operationID: operation)
+            if phase == "targetImported" {
+                try writeLegacyGuest(bookmark: "imported")
+            } else {
+                try? FileManager.default.removeItem(at: guestDirectory)
+                try FileManager.default.createDirectory(at: staged, withIntermediateDirectories: true)
+            }
+            let session = try await open(account)
+            let step = await transfer().move(into: session, folderTitle: "x")
+            XCTAssertEqual(step, .nothingOwed, phase)
+            XCTAssertNil(records.read(), phase)
+            XCTAssertFalse(exists(guestDirectory) || exists(staged) || exists(journals.fileURL), phase)
+            let titles = try await titles(session)
+            XCTAssertFalse(titles.contains("imported"), phase)
+            _ = try await session.close()
+        }
+    }
+
+    /// The earlier version's cleanup deletes the staged directory before the
+    /// journal. After a quit between them nothing but its rows says whose the
+    /// directory at the ordinary place is.
+    func testALaterGuestIsKeptWhenTheStagedDirectoryIsAlreadyGone() async throws {
+        try writeLegacyGuest(bookmark: "later")
+        let session = try await open(account)
+        let imported = try await bookmark("Imported", in: session)
+        _ = try writeJournal(phase: "targetImported", bookmarks: ["imported": imported])
+        let step = await transfer().move(into: session, folderTitle: "x")
+        XCTAssertEqual(step, .nothingOwed)
+        XCTAssertTrue(exists(guestDirectory))
+        XCTAssertEqual(moved, [])
+        XCTAssertFalse(exists(journals.fileURL))
+        XCTAssertEqual(try journals.guestAccess(guestDirectory: guestDirectory), .unrestricted)
+        _ = try await session.close()
+    }
+
+    /// This version's own cleanup says that the directory was staged before
+    /// it deletes it.
+    func testTheJournalNamesTheStagedDirectoryBeforeItIsDeleted() async throws {
+        try writeLegacyGuest(bookmark: "imported")
+        let session = try await open(account)
+        let imported = try await bookmark("Imported", in: session)
+        let operation = try writeJournal(phase: "targetImported", bookmarks: ["imported": imported])
+        let staged = DataCoreLegacyGuestJournals.stagedDirectory(of: guestDirectory, operationID: operation)
+        let file = guestDirectory.appendingPathComponent("locked")
+        try Data().write(to: file)
+        try FileManager.default.setAttributes([.immutable: true], ofItemAtPath: file.path)
+        let lockedFile = staged.appendingPathComponent("locked")
+        defer { try? FileManager.default.setAttributes([.immutable: false], ofItemAtPath: lockedFile.path) }
+
+        let step = await transfer().move(into: session, folderTitle: "x")
+        guard case .later = step else { return XCTFail("\(step)") }
+        XCTAssertTrue(exists(staged))
+        XCTAssertEqual(try journals.read()?.phase, .sourceDirectoryStaged)
+        XCTAssertEqual(try journals.guestAccess(guestDirectory: guestDirectory),
+                       .deferredCleanup(targetUserID: account))
+        _ = try await session.close()
+    }
+
+    /// Nothing of the import is in the account, and a guest is at the
+    /// ordinary place beside the staged directory: the journal does not speak
+    /// for that guest.
+    func testAGuestBesideAStagedDirectoryNeedsASignInOfItsOwn() async throws {
+        let operation = UUID()
+        let staged = DataCoreLegacyGuestJournals.stagedDirectory(of: guestDirectory, operationID: operation)
+        try FileManager.default.createDirectory(at: staged, withIntermediateDirectories: true)
+        _ = try await fillGuest()
+        let session = try await open(account)
+        _ = try writeJournal(phase: "prepared", bookmarks: ["g": "never-written"], operation: operation)
+        let step = await transfer().move(into: session, folderTitle: "x")
+        XCTAssertEqual(step, .nothingOwed)
+        XCTAssertNil(records.read())
+        XCTAssertTrue(exists(guestDirectory) && exists(staged) && exists(journals.fileURL))
         _ = try await session.close()
     }
 

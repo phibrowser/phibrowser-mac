@@ -22,6 +22,9 @@ enum DataCoreGuestSignIn {
     private static var guestIsClosed = false
     /// Why the guest's data stays with the guest, until the user is told.
     private static var kept: DataCoreGuestKept?
+    /// Whether the last `move` answered where the rows are, so that the
+    /// windows follow them and the core may discard the mappings.
+    private static var mappingsAreKnown = false
 
     private static var guestDirectory: URL { AccountController.defaultAccount.dataCore.accountDirectory }
     private static var dataDirectory: URL {
@@ -54,30 +57,50 @@ enum DataCoreGuestSignIn {
     /// follows opens it with the data in it. What could not move is owed
     /// (`resumeOwed`).
     static func move(to account: Account) async -> DataCoreGuestMappings {
+        mappingsAreKnown = false
         await running?.value
-        await AccountDataCore.closeAndWait(accountID: DataCoreMountOwner.guestStorageID)
+        let guestIsWhole = await AccountController.defaultAccount.dataCore.closeAfterWrites(within: writesTimeout)
         await AccountDataCore.closeAndWait(accountID: account.userID)
         do {
             try records.remember(accountID: account.userID)
-            let session = try await mount(accountID: account.userID, directory: account.dataCore.accountDirectory)
+        } catch {
+            return take(.later("\(error)"))
+        }
+        guard guestIsWhole else { return take(.later("the guest's last writes did not end")) }
+        let session: AccountSession
+        do {
+            session = try await mount(accountID: account.userID, directory: account.dataCore.accountDirectory)
+        } catch {
+            return take(.later("\(error)"))
+        }
+        let step = await move(into: session, of: account)
+        _ = try? await session.close()
+        return take(step)
+    }
+
+    private static func move(into session: AccountSession, of account: Account) async -> DataCoreGuestTransfer.Step {
+        do {
             // The first rows need the device's Profiles and settings, not the
             // bound account.
             if let rows = SpaceManager.dataCoreFirstRows(owner: LocalStore.defaultProfileId) {
                 _ = try await rows.write(to: session)
             }
-            _ = try await session.followNativeProfiles()
-            let step = await transfer(to: account).move(into: session, folderTitle: folderTitle)
-            _ = try? await session.close()
-            return take(step)
         } catch {
-            return take(.later("\(error)"))
+            return .later("\(error)")
         }
+        return await transfer(to: account).move(into: session, folderTitle: folderTitle)
     }
 
+    /// How long a sign-in waits for the guest's last writes.
+    private static let writesTimeout: Duration = .seconds(5)
+
     /// Ends the transfer of a sign-in, once the account is bound and every
-    /// window follows it.
+    /// window follows it. Without the mappings the windows follow nothing yet:
+    /// the transfer goes on in `resumeOwed`.
     static func finish(for account: Account) async {
-        guard records.read()?.phase == .sent, let session = try? await account.dataCore.session() else { return }
+        guard mappingsAreKnown, records.read()?.phase == .sent,
+              let session = try? await account.dataCore.session() else { return }
+        mappingsAreKnown = false
         await end(transfer(to: account), in: session)
     }
 
@@ -99,10 +122,9 @@ enum DataCoreGuestSignIn {
             let work = transfer(to: account)
             let step = await work.move(into: session, folderTitle: folderTitle)
             let mappings = take(step)
-            if case .moved = step {
-                if AccountController.shared.account === account {
-                    BrowserWindowControllersManager.shared.rebindTabs(to: mappings)
-                }
+            // The windows of an account that is no longer shown follow nothing.
+            if case .moved = step, AccountController.shared.account === account {
+                BrowserWindowControllersManager.shared.rebindTabs(to: mappings)
                 await end(work, in: session)
             }
             tellIfKept()
@@ -111,25 +133,25 @@ enum DataCoreGuestSignIn {
 
     /// Settles a transfer that began before Guest Mode opens the guest's
     /// store again. The account is not signed in, so its store is mounted for
-    /// this alone.
-    static func settleBeforeGuest() async {
+    /// this alone. Answers whether Guest Mode may open.
+    static func settleBeforeGuest() async -> Bool {
         await running?.value
-        guard let record = records.guestReturns() else { return }
+        guard let record = records.guestReturns() else { return true }
         await AccountDataCore.closeAndWait(accountID: DataCoreMountOwner.guestStorageID)
         await AccountDataCore.closeAndWait(accountID: record.accountID)
         let directory = guestDirectory.deletingLastPathComponent()
             .appendingPathComponent(record.accountID, isDirectory: true)
         guard FileManager.default.fileExists(atPath: directory.path) else {
             // The account's data was deleted from this device.
-            try? records.remove()
-            return
+            return (try? records.remove()) != nil
         }
         let session = try? await mount(accountID: record.accountID, directory: directory)
-        await transfer(accountID: record.accountID, moveFiles: {
+        let mayOpen = await transfer(accountID: record.accountID, moveFiles: {
             try ScreenshotMediaStore.moveItems(from: media(in: $0), to: media(in: directory))
         }).settleBeforeGuest(account: session)
         _ = try? await session?.close()
         renewGuest()
+        return mayOpen
     }
 
     // MARK: - The parts
@@ -141,6 +163,7 @@ enum DataCoreGuestSignIn {
         case .moved(let mappings):
             AppLogInfo("[GuestTransfer] in the account: \(mappings.spaceIDs.count) Spaces, "
                 + "\(mappings.bookmarkIDs.count) bookmarks, \(mappings.pins.count) Pins to rebind")
+            mappingsAreKnown = true
             return mappings
         case .later(let reason):
             AppLogWarn("[GuestTransfer] the guest's data is not moved yet: \(reason)")

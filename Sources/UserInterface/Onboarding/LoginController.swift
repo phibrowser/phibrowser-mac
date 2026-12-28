@@ -413,7 +413,7 @@ class LoginController {
     ) async -> GuestModeEntryResult {
         guard !isCompletingAccountTransition else { return .failed }
         if !ApplicationState.shared.isGuest, !auth0Manager.blocksGuestModeEntry {
-            await DataCoreGuestSignIn.settleBeforeGuest()
+            guard await DataCoreGuestSignIn.settleBeforeGuest() else { return .failed }
         }
         return continueAsGuest(metricsReportingPreference: metricsReportingPreference)
     }
@@ -563,13 +563,22 @@ class LoginController {
 
     @MainActor
     private func returnToGuestAfterSettling() async {
-        await DataCoreGuestSignIn.settleBeforeGuest()
+        let mayOpenGuest = await DataCoreGuestSignIn.settleBeforeGuest()
         auth0Manager.discardUncommittedLoginCredentials()
         pendingAuthenticatedAccount = nil
         guestMigrationRecoveryTargetUserID = nil
-        ApplicationState.shared.endGuestMigrationRecovery()
+        if mayOpenGuest {
+            ApplicationState.shared.endGuestMigrationRecovery()
+        } else {
+            // The guest's data is in the account and its directory could not
+            // be cleared: the login gate offers the sign-in and Guest Mode,
+            // which tries again.
+            AppLogError("🔐 [GuestTransfer] Guest access stays closed: the transfer could not be settled")
+            ApplicationState.shared.requireLogin()
+        }
         BrowserWindowControllersManager.shared
             .setGuestTransitionInteractionBlocked(false)
+        if !mayOpenGuest { showLoginWindow() }
     }
 
     /// Commits a completed onboarding flow to browser access.

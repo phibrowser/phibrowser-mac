@@ -1250,6 +1250,9 @@ final class LegacyImportTests: XCTestCase {
         XCTAssertEqual(driver(signedIn).run(), .activated)
         let session = try await AccountSession.open(
             try DataCoreAdmission.request(owner: signedIn.owner, accountDirectory: signedIn.directory))
+        let device = try FakeProfiles(names: [("Default", "Person 1 · 工作")])
+        answerProfiles(of: device, in: session, record: guest.directory.deletingLastPathComponent()
+            .appendingPathComponent("profiles.json"))
         let root = DataCoreDeviceDefaultsSeal.dataRoot(ofAccountDirectory: guest.directory)
         let records = DataCoreGuestTransferRecords(dataDirectory: root)
         try records.remember(accountID: "legacy-account")

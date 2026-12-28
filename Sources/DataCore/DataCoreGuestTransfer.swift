@@ -22,6 +22,11 @@ struct DataCoreGuestTransferRecord: Codable, Equatable, Sendable {
         /// The core was, or is about to be, asked: only the account's store
         /// says whether the data moved.
         case sent
+        /// Guest Mode opened the guest's store again before a `sent` transfer
+        /// could be settled. The guest's data is the guest's own from then
+        /// on: nothing moves, ends or is deleted on the strength of this
+        /// record. Only a new sign-in from Guest Mode asks again.
+        case reopened
     }
 
     var format = 1
@@ -61,11 +66,11 @@ struct DataCoreGuestTransferRecords: Sendable {
     }
 
     /// The sign-in from Guest Mode to `accountID` begins. A transfer to the
-    /// same account that was begun before goes on under its ID; one that was
-    /// owed to another account ends here, because the guest signs in to this
-    /// account now.
+    /// same account that was begun before goes on under its ID, unless the
+    /// guest opened again since; one that was owed to another account ends
+    /// here, because the guest signs in to this account now.
     func remember(accountID: String) throws {
-        if let record = read(), record.accountID == accountID { return }
+        if let record = read(), record.accountID == accountID, record.phase != .reopened { return }
         try write(DataCoreGuestTransferRecord(transfer: UUID(), accountID: accountID, phase: .owed))
     }
 
@@ -75,9 +80,13 @@ struct DataCoreGuestTransferRecords: Sendable {
     /// the account's store first.
     func guestReturns() -> DataCoreGuestTransferRecord? {
         guard let record = read() else { return nil }
-        if record.phase == .sent { return record }
-        try? remove()
-        return nil
+        switch record.phase {
+        case .sent: return record
+        case .reopened: return nil
+        case .owed:
+            try? remove()
+            return nil
+        }
     }
 }
 
@@ -262,8 +271,7 @@ struct DataCoreGuestTransfer {
     var note: (String) -> Void = { _ in }
 
     /// Moves the guest's rows, or finds that they moved before. The guest's
-    /// mount is closed; `session` is the account's, with its first rows and
-    /// the device's Profiles.
+    /// mount is closed; `session` is the account's, with its first rows.
     func move(into session: AccountSession, folderTitle: String) async -> Step {
         switch await journals.settle(in: session, accountID: accountID, guestDirectory: guestDirectory,
                                      closeGuest: closeGuest, moveFiles: moveFiles, note: note) {
@@ -274,24 +282,25 @@ struct DataCoreGuestTransfer {
             // one that it staged is a newer guest's.
             if !guestLeft { try? records.remove() }
         case .notMoved:
-            // The earlier version recorded this account as the target.
+            // The earlier version recorded this account as the target of the
+            // guest at the ordinary place.
             do { try records.remember(accountID: accountID) } catch { return .later("\(error)") }
         }
         guard var record = records.read(), record.accountID == accountID else { return .nothingOwed }
         do {
+            if record.phase == .reopened {
+                let report = try? await session.guestTransferStatus(transfer: record.transfer)
+                note("[GuestTransfer] the guest opened again; in the account: \(report.map(Self.summary) ?? "nothing")")
+                try records.remove()
+                return .nothingOwed
+            }
             if record.phase == .sent {
-                if FileManager.default.fileExists(
-                    atPath: DataCoreGuestDirectory.tombstone(of: guestDirectory, transfer: record.transfer).path) {
-                    // The end was interrupted after the guest's directory went
-                    // aside: what is at its place now is a newer guest's.
-                    try records.remove()
-                    DataCoreGuestDirectory.sweep(beside: guestDirectory)
-                    return .nothingOwed
-                }
+                if try removalWasInterrupted(record) { return .nothingOwed }
                 if let report = try await session.guestTransferStatus(transfer: record.transfer) {
                     return .moved(try await mappings(of: report, in: session))
                 }
             }
+            if let reason = try await profilesAreMissing(in: session) { return .later(reason) }
             if let refused = importLegacyData() { return refused }
             var openedOnce = false
             while true {
@@ -326,6 +335,7 @@ struct DataCoreGuestTransfer {
                 case .later(let reason):
                     return .later(reason)
                 case .retired:
+                    try await moveFiles(guestDirectory)
                     try await removeGuest(record)
                     return .nothingOwed
                 case .openGuestOnce where !openedOnce:
@@ -342,9 +352,33 @@ struct DataCoreGuestTransfer {
         }
     }
 
+    /// Why the account's store does not follow the device's Profiles yet, or
+    /// nil when it does. The core leaves out the guest's rows of a Profile
+    /// that the store holds as gone, and the end then deletes them with the
+    /// guest, so nothing moves on an old list.
+    private func profilesAreMissing(in session: AccountSession) async throws -> String? {
+        for _ in 0..<Self.profileAttempts {
+            let followed = try await session.followNativeProfiles()
+            switch followed.outcome {
+            case .changed, .unchanged:
+                return nil
+            case .held where followed.hold == .sync:
+                // A round is under way. It ends soon.
+                try await Task.sleep(for: .milliseconds(500))
+            default:
+                return "the device's Profiles: \(followed.outcome), \(followed.hold)"
+            }
+        }
+        return "the device's Profiles: a round of sync is under way"
+    }
+
+    private static let profileAttempts = 10
+
     /// Ends a transfer whose rows are in the account, once the app rebound
     /// its own references: the core's finish, then the app's files, then the
-    /// guest's directory. Safe to repeat from any point.
+    /// guest's directory. Safe to repeat from any point. The finish discards
+    /// the mappings for good, so a caller that has windows of the guest calls
+    /// it only after `move` answered `moved` and they follow its mappings.
     func finish(in session: AccountSession) async -> End {
         guard var record = records.read(), record.accountID == accountID, record.phase == .sent else {
             return .nothingMoved
@@ -382,39 +416,70 @@ struct DataCoreGuestTransfer {
     /// Settles a transfer that the core was asked for before Guest Mode opens
     /// the guest's store again: data that is in the account does not show in
     /// Guest Mode a second time. `account` is the account's store, or nil when
-    /// it cannot be opened; the guest then opens as it is, and the record stays.
-    func settleBeforeGuest(account session: AccountSession?) async {
-        guard let record = records.guestReturns() else { return }
-        guard let session else {
-            // A retired guest's store never opens again, so its directory is
-            // due whatever the account's store would say.
-            if await guestIsRetired() {
-                do {
-                    try await moveFiles(guestDirectory)
-                    try await removeGuest(record)
-                } catch {
-                    note("[GuestTransfer] the retired guest's directory stays: \(error)")
-                }
-            }
-            return
-        }
+    /// it cannot be opened. A transfer that cannot be settled now is given up
+    /// durably (`reopened`), because the guest's data is the guest's own from
+    /// here on. Answers whether Guest Mode may open.
+    func settleBeforeGuest(account session: AccountSession?) async -> Bool {
+        guard let record = records.guestReturns() else { return true }
         do {
-            guard try await session.guestTransferStatus(transfer: record.transfer) != nil else {
-                try records.remove()
-                return
+            if try removalWasInterrupted(record) { return true }
+            if let session {
+                if try await session.guestTransferStatus(transfer: record.transfer) == nil {
+                    try records.remove()
+                    return true
+                }
+                let end = await finish(in: session)
+                note("[GuestTransfer] settled before Guest Mode: \(end)")
+                guard case .later = end else { return true }
             }
         } catch {
-            return note("[GuestTransfer] the status could not be read: \(error)")
+            note("[GuestTransfer] not settled: \(error)")
         }
-        note("[GuestTransfer] settled before Guest Mode: \(await finish(in: session))")
+        if await guestIsRetired() {
+            // Its store never opens again, so its directory is due whatever
+            // the account's store would say.
+            do {
+                try await moveFiles(guestDirectory)
+                try await removeGuest(record)
+                return true
+            } catch {
+                note("[GuestTransfer] the retired guest's directory stays: \(error)")
+                return false
+            }
+        }
+        do {
+            try records.write(DataCoreGuestTransferRecord(transfer: record.transfer, accountID: record.accountID,
+                                                          phase: .reopened))
+            return true
+        } catch {
+            note("[GuestTransfer] the record could not be written: \(error)")
+            return (try? records.remove()) != nil
+        }
+    }
+
+    /// Whether the end of `record`'s transfer was interrupted after the
+    /// guest's directory went aside, which is completed then: what is at the
+    /// directory's place now is a newer guest's.
+    private func removalWasInterrupted(_ record: DataCoreGuestTransferRecord) throws -> Bool {
+        let aside = DataCoreGuestDirectory.tombstone(of: guestDirectory, transfer: record.transfer)
+        guard FileManager.default.fileExists(atPath: aside.path) else { return false }
+        try records.remove()
+        DataCoreGuestDirectory.sweep(beside: guestDirectory)
+        return true
     }
 
     private func mappings(of report: Phi_Host_V1_GuestTransferReport,
                           in session: AccountSession) async throws -> DataCoreGuestMappings {
         guard !report.finished else { return .empty }
-        return DataCoreGuestMappings(try await session.allGuestTransferMappings(transfer: report.transfer) ?? [],
-                                     owners: owners)
+        guard let rows = try await session.allGuestTransferMappings(transfer: report.transfer) else {
+            throw MappingsUnread()
+        }
+        return DataCoreGuestMappings(rows, owners: owners)
     }
+
+    /// The core names no mappings of a transfer that it calls unfinished. An
+    /// empty list instead would let the finish discard them.
+    private struct MappingsUnread: Error {}
 
     /// Imports the guest's legacy data as its core store, as Guest Mode does
     /// at its start; nil when the store is there to move.

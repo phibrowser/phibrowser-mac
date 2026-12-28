@@ -77,6 +77,11 @@ holds the order, every answer and the recovery. The contracts that the rest of t
   both directories, `guestTransfer/pending.json`, names the account of the sign-in.
 - After a quit the account's store, not the app, says whether the data moved. Guest Mode settles
   that before it opens the guest's store again, so data that is in the account is not shown twice.
+  When it cannot be settled, the guest's data is the guest's own from then on, and nothing moves or is
+  deleted before a new sign-in from Guest Mode. If that sign-in is to another account, the data is in
+  both; that double is accepted, because it loses nothing.
+- The guest's edits are in its store before the store is closed for the move, and the account's store
+  knows the device's Profiles before anything moves. Otherwise the move is owed.
 - Data that cannot move stays in the guest's store, is shown by Guest Mode, and the user is told.
 - The guest's directory is deleted only after the core retired the guest's store and the windows
   were rebound.

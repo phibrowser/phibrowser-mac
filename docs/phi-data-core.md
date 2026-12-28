@@ -2911,15 +2911,24 @@ directory.
 
 1. The windows are blocked and the promotion fence begins, while the guest is still the local
    account.
-2. The guest's mount closes, and the app waits for the end.
+2. The app waits until the guest's last writes are in its store, for at most five seconds, and closes
+   the guest's mount. A close refuses what the app's write queues still hold, so a guest whose queues
+   did not run empty is not transferred at this sign-in: the transfer is owed. What the store had not
+   taken by then is lost with the close, as at a quit.
 3. The record names the account and a new transfer ID, phase `owed`.
 4. The account's store is mounted, without the account being published. It gets its first rows
-   (`InitializeAccount`, refused by a store that has rows) and the device's Profiles.
-5. The record becomes `sent`, and the core is asked to transfer. The answer's mappings are read.
+   (`InitializeAccount`, refused by a store that has rows).
+5. The store follows the device's native Profile list (`followNativeProfiles`). Only `changed` and
+   `unchanged` go on: the core leaves out a guest's rows of a Profile that the store holds as gone, and
+   the end would then delete them with the guest. A list that cannot be read, or a store that holds the
+   update back, leaves the transfer owed; a round of sync under way is waited for up to five seconds.
+   The record becomes `sent`, and the core is asked to transfer. The answer's mappings are read.
 6. That mount closes. The account is published, and the ordinary bind opens the store with the
    data in it.
 7. Local access resumes, every window is rebound with the mappings, and the sign-in commits.
-8. The core is asked to finish. On `retired` the guest's screenshots move to the account
+8. The core is asked to finish, only when step 5 answered with the mappings, because the finish
+   discards them for good. Without them the windows follow nothing yet, and the transfer goes on as an
+   owed one. On `retired` the guest's screenshots move to the account
    (`Media`), and the guest's directory is moved aside and deleted; the record goes.
 9. The windows are unblocked.
 
@@ -2939,7 +2948,7 @@ account are as they were.
 | `guest_busy`, `target_not_ready`, `target_scope_change_pending`; the account's store cannot be mounted; its legacy data is not imported yet or was refused; a work without an answer | The sign-in completes without the data. The guest's store stays and is not shown. The transfer is asked again under the same ID when the account's store is mounted with first rows, at an activation of the app, and at a later launch |
 | `guest_unreadable` | The guest's store is opened once and closed, which creates a store that was never made and ends one that was not closed properly; then asked once more. A second time: as the next row |
 | `guest_newer`, `too_large`, `source_changed_after_transfer`; a guest's legacy store that cannot be imported; rows that the account's store refuses | The record goes. The guest's data stays in the guest's store, Guest Mode still shows it, and one alert says so |
-| `guest_retired` | The directory is deleted: its data moved before |
+| `guest_retired` | The screenshots move and the directory is deleted: its data moved before |
 | The finish answers `source_changed` | The guest was used after its data moved. Nothing is deleted; as the row on data that stays |
 
 A guest whose legacy data was never imported as the guest's store is imported first, by the same
@@ -2947,24 +2956,28 @@ driver as in Guest Mode ("Settings that cannot be attributed, and the guest's le
 
 **The record** (`guestTransfer/pending.json` in the data directory) is the app's one fact: the
 account that the sign-in was for, the transfer's ID, and whether the core was asked. `owed` means
-that nothing of the guest is in the account; `sent` means that only the account's store can say.
+that nothing of the guest is in the account; `sent` means that only the account's store can say;
+`reopened` means that Guest Mode opened the guest again before a `sent` transfer could be settled.
 Everything else is the core's: after a quit at any point the app reads the status by the stored ID
 and goes on.
 
 | While a transfer is owed | Rule |
 | --- | --- |
-| The same account's next mount | The transfer runs, and open tabs follow the mappings |
+| The same account's next mount | The transfer runs, with the same condition on the Profiles. Open tabs follow the mappings |
 | Guest Mode again, the core never asked (`owed`) | The record is dropped. The guest sees and changes its data, and the guest's next sign-in decides where it goes |
 | Guest Mode again, the core was asked (`sent`) | Settled first, behind the recovery fence. A launch whose stored credentials are that account's completes that sign-in. Otherwise the account's store is mounted for the status alone: without a transfer the guest opens as it is; with one the transfer is finished and Guest Mode starts empty |
-| The same, and the account's store cannot be opened | The guest opens as it is and the record stays. A guest that the core retired is deleted all the same, since its store never opens again |
+| The same, and the transfer cannot be settled (the account's store cannot be opened, a work fails) | The record becomes `reopened` before the guest opens as it is. A guest that the core retired is cleared all the same, since its store never opens again; when its screenshots cannot be moved, Guest Mode stays closed and the login gate shows |
+| A `reopened` record at a later mount of that account | The status is read for the log and the record goes. Nothing moves, ends or is deleted: the guest has been the user's own again since |
+| A new sign-in from Guest Mode to that account | A new transfer ID. The core answers `already_transferred` for a guest that did not change, which is finished as usual, and `source_changed_after_transfer` for one that did, whose data stays in Guest Mode |
 | The account's directory is gone from this device | The record is dropped and the guest stays |
 | A sign-in to another account from the login gate | Nothing moves: that sign-in is not the guest's. The record stays for its account |
 | A sign-in to another account from Guest Mode | The guest signs in to this account now, so the record names it |
 
-So data is never moved into an account that the guest did not sign in to. One case can put data in
-two accounts: a transfer whose outcome is unknown because the first account's store cannot be
-opened, followed by a sign-in from Guest Mode to another account. It was preferred to refusing the
-second sign-in's data, because it loses nothing.
+So data is never moved into an account that the guest did not sign in to. One double is accepted: a
+transfer to account A reached A's store and could not be settled, Guest Mode opened the guest again,
+and the guest then signs in to account B. B's store knows no transfer from this guest, so the guest's
+data moves into B and is in A as well. Nothing is lost, and refusing it would have kept the data from
+the account that the user chose.
 
 **The removal.** The directory is renamed to
 `users/.default-account-id.guest-transfer-<id>.pending-delete` before the record goes, and then
@@ -2974,6 +2987,7 @@ directory at the ordinary place belongs to a newer guest.
 **Rebinding.** The windows keep IDs of the guest's rows: a window's Profile and Space, and a tab's
 bookmark or Pin. The mappings name the account's row for each. A guest's Pin can have several, one
 for each owner in the account's Pin scope, and the tab takes the one that shows at its place.
+
 Mappings are dropped by the core at the finish, which is why the finish follows the rebind; after a
 quit between them the windows are restored without the mappings, as at any launch.
 
@@ -2984,16 +2998,24 @@ and the device's files of the guest except the screenshots. The released legacy 
 
 The legacy client moved a guest's data itself and kept a journal
 (`guestDataMigration/pending.json`). A journal can still be there when this version starts. It is
-ended in the account that it names, before a transfer. Whether the import happened is read from the
-account's rows and not from the journal's phase: the earlier version wrote the phase after the rows,
-so `prepared` can follow a complete import, and the import was one transaction, so one of its rows
-proves all.
+ended in the account that it names, before a transfer. A phase after `prepared` proves that the import
+completed, whatever the user deleted from the account since. `prepared` can follow a complete import
+too, because the earlier version wrote the phase after the rows; only then the account's rows are
+read, and one of them proves all, because the import was one transaction.
+
+The staged directory is the imported guest's by its name. The directory at the ordinary place is that
+guest's only when its legacy store holds a row that the journal lists as read. The earlier version's
+cleanup deleted the staged directory before the journal, so after a quit between them a later guest's
+directory can stand beside a journal that says `targetImported`; it stays, as does one that cannot be
+read. The data can then be in the account and in Guest Mode, which is preferred to a loss. This
+version writes `sourceDirectoryStaged` before it deletes the staged directory, and deletes the journal
+last.
 
 | Found | What happens |
 | --- | --- |
-| A row that the import planned is in the account's store | The guest's data must not move again. The screenshots move, the directory that held the data is deleted (the staged one if there is one, else the ordinary one) and the journal goes |
-| None is | The journal goes, a staged directory without one at the ordinary place is put back, and the transfer above moves the guest's data |
-| The import planned no row | The phase decides: `prepared` as the row before, a later phase as the first |
+| `targetImported` or `sourceDirectoryStaged`; `prepared` with a planned row in the account's store | The guest's data must not move again. The screenshots move, the directory that held the data is deleted (the staged one if there is one, else the ordinary one when it is proven) and the journal goes |
+| `prepared` with none, and at most one of the two directories | The journal goes, a staged directory is put back, and the transfer above moves the guest's data |
+| `prepared` with none, and both directories | The journal and the staged directory wait. The guest at the ordinary place is another one, which Guest Mode opens and which moves only by a sign-in of its own. No version leaves this state by itself |
 | The account's legacy data is not imported yet | It waits for that import, because the rows are in the legacy store until then |
 | The journal cannot be read | Nothing moves and nothing is deleted |
 | The journal names another account | It waits for that account. A later guest beside a staged directory moves normally |

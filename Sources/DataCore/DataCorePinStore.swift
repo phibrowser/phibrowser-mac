@@ -323,6 +323,9 @@ final class DataCorePinStore: PinStore, @unchecked Sendable {
         }
     }
 
+    /// Whether every submitted write has run.
+    var isIdle: Bool { lock.withLock { queue.isEmpty && !draining } }
+
     @MainActor
     private func drain() async {
         let starts = lock.withLock { () -> Bool in

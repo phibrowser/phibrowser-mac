@@ -236,6 +236,9 @@ final class DataCoreBookmarkStore: BookmarkStore, @unchecked Sendable {
         }
     }
 
+    /// Whether every submitted write has run.
+    var isIdle: Bool { lock.withLock { queue.isEmpty && !draining } }
+
     /// Runs the queued writes one at a time, in their order. One drain runs
     /// at a time; a write queued while it runs is taken by it.
     @MainActor

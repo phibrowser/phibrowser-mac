@@ -18,16 +18,19 @@ struct DataCoreLegacyGuestJournal: Decodable, Equatable {
     }
 
     struct Pin: Decodable, Equatable {
+        let sourceGUID: String
         let targetGUID: String
         /// False for a Pin that the account held already.
         let shouldInsert: Bool
     }
 
     struct Rule: Decodable, Equatable {
+        let sourceID: String
         let targetID: String
     }
 
     struct Mappings: Decodable, Equatable {
+        let spaceIDs: [String: String]
         let bookmarkGUIDs: [String: String]
         let pinnedTargets: [Pin]
         let urlRuleTargets: [Rule]
@@ -51,6 +54,15 @@ struct DataCoreLegacyGuestJournal: Decodable, Equatable {
             .union(mappings.insertedSpaceIDs)
             .subtracting([LocalStore.defaultSpaceId])
     }
+
+    /// The IDs of the guest's rows that the import read.
+    var sourceIDs: Set<String> {
+        Set(mappings.bookmarkGUIDs.keys)
+            .union(mappings.pinnedTargets.map(\.sourceGUID))
+            .union(mappings.urlRuleTargets.map(\.sourceID))
+            .union(mappings.spaceIDs.keys)
+            .subtracting([LocalStore.defaultSpaceId])
+    }
 }
 
 struct DataCoreLegacyGuestJournals {
@@ -69,8 +81,8 @@ struct DataCoreLegacyGuestJournals {
         /// The guest's data is in the account, and the directory that held it
         /// is gone. `guestLeft`: a later guest's directory stays.
         case finished(guestLeft: Bool)
-        /// Nothing of the guest reached the account: what is at the ordinary
-        /// place is still to be moved.
+        /// Nothing of the guest reached the account, and that guest is the one
+        /// at the ordinary place: it is still to be moved.
         case notMoved
         case later(String)
     }
@@ -105,18 +117,26 @@ struct DataCoreLegacyGuestJournals {
         switch journal.phase {
         case .sourceDirectoryStaged:
             return .deferredCleanup(targetUserID: target)
-        case .targetImported where FileManager.default.fileExists(atPath: staged.path):
+        case .prepared where FileManager.default.fileExists(atPath: staged.path),
+             .targetImported where FileManager.default.fileExists(atPath: staged.path):
             return .deferredCleanup(targetUserID: target)
         case .prepared, .targetImported:
             return .requiresTargetRecovery(targetUserID: target)
         }
     }
 
-    /// Ends the journal in the store of the account that it names. Whether
-    /// the guest's rows are in the account is read from the account, because
-    /// the earlier version wrote the phase after the rows: a journal that says
-    /// `prepared` can follow a complete import. The import was one
-    /// transaction, so one of its rows proves all of them.
+    /// Ends the journal in the store of the account that it names. A phase
+    /// after `prepared` proves that the import completed, whatever the user
+    /// deleted since. The earlier version wrote that phase after the rows, so
+    /// `prepared` can follow a complete import too: the account's rows say it
+    /// then, and one is enough because the import was one transaction.
+    ///
+    /// The staged directory is the imported guest's by its name. The one at
+    /// the ordinary place is that guest's only when it holds a row that the
+    /// import read (`holdsSource`); otherwise it stays as a current guest's,
+    /// because a double is better than a loss. The journal says that the
+    /// directory is staged before it is deleted, and goes last, so a quit at
+    /// any point leaves the proof that the next step needs.
     func settle(in session: AccountSession, accountID: String, guestDirectory: URL,
                 closeGuest: () async throws -> Void, moveFiles: (URL) async throws -> Void,
                 note: (String) -> Void) async -> Settlement {
@@ -133,38 +153,82 @@ struct DataCoreLegacyGuestJournals {
             let staged = Self.stagedDirectory(of: guestDirectory, operationID: journal.operationID)
             let isStaged = files.fileExists(atPath: staged.path)
             let guestExists = files.fileExists(atPath: guestDirectory.path)
-            let planned = journal.plannedIDs
-            let isMoved = planned.isEmpty
-                ? journal.phase != .prepared
-                : try await !planned.isDisjoint(with: Self.rows(in: session))
+            let isMoved = if journal.phase == .prepared {
+                try await !journal.plannedIDs.isDisjoint(with: Self.rows(in: session))
+            } else {
+                true
+            }
             note("[GuestTransfer] journal of an earlier version: phase \(journal.phase.rawValue), "
-                + "\(planned.count) planned rows, in the account: \(isMoved), staged: \(isStaged)")
+                + "in the account: \(isMoved), staged: \(isStaged), a guest: \(guestExists)")
 
             guard isMoved else {
                 if isStaged {
-                    // Both: the guest at the ordinary place moves first, and
-                    // the staged one after its directory is free.
-                    guard !guestExists else { return .notMoved }
+                    // The guest at the ordinary place is another one, which
+                    // moves by a sign-in of its own; the staged one follows
+                    // when its place is free.
+                    guard !guestExists else { return .none }
                     try files.moveItem(at: staged, to: guestDirectory)
                 }
                 try files.removeItem(at: fileURL)
                 return .notMoved
             }
-            // The directory is the imported one unless that one was staged.
-            let isLaterGuest = guestExists && (isStaged || journal.phase == .sourceDirectoryStaged)
-            if guestExists, !isLaterGuest {
+            if journal.phase == .prepared { try write(.targetImported) }
+            var guestLeft = guestExists
+            if isStaged {
+                try await moveFiles(staged)
+            } else if guestExists, journal.phase != .sourceDirectoryStaged,
+                      Self.holdsSource(of: journal, guestDirectory, note: note) {
                 try await moveFiles(guestDirectory)
                 try await closeGuest()
                 try files.moveItem(at: guestDirectory, to: staged)
-            } else if isStaged {
-                try await moveFiles(staged)
+                guestLeft = false
             }
-            if files.fileExists(atPath: staged.path) { try files.removeItem(at: staged) }
+            if files.fileExists(atPath: staged.path) {
+                try write(.sourceDirectoryStaged)
+                try files.removeItem(at: staged)
+            }
             try files.removeItem(at: fileURL)
-            return .finished(guestLeft: isLaterGuest)
+            return .finished(guestLeft: guestLeft)
         } catch {
             note("[GuestTransfer] the journal of an earlier version stays: \(error)")
             return .later("\(error)")
+        }
+    }
+
+    /// Writes the phase and keeps every other field of the journal.
+    private func write(_ phase: DataCoreLegacyGuestJournal.Phase) throws {
+        guard var journal = try JSONSerialization.jsonObject(with: Data(contentsOf: fileURL)) as? [String: Any] else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        journal["phase"] = phase.rawValue
+        try JSONSerialization.data(withJSONObject: journal).write(to: fileURL, options: .atomic)
+    }
+
+    /// Whether the legacy store in `directory` holds a row that the import
+    /// read. It is read from a copy, as the legacy import reads it. A store
+    /// that is not there or cannot be read proves nothing.
+    private static func holdsSource(of journal: DataCoreLegacyGuestJournal, _ directory: URL,
+                                    note: (String) -> Void) -> Bool {
+        let copy = FileManager.default.temporaryDirectory
+            .appendingPathComponent("guest-proof-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: copy) }
+        do {
+            guard let store = try DataCoreLegacySource.discover(in: directory).seal(into: copy).storeFile else {
+                return false
+            }
+            let ids = try DataCoreLegacyExport.storeRecords(sealedStore: store).records.compactMap {
+                record -> String? in
+                switch record.body {
+                case .macTab(let row)?: return row.guid
+                case .macSpace(let row)?: return row.spaceID
+                case .macURLRule(let row)?: return row.id
+                default: return nil
+                }
+            }
+            return !journal.sourceIDs.isDisjoint(with: ids)
+        } catch {
+            note("[GuestTransfer] the guest's legacy store could not be read: \(error)")
+            return false
         }
     }
 

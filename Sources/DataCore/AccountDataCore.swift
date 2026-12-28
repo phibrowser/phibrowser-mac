@@ -1216,6 +1216,24 @@ final class AccountDataCore: @unchecked Sendable {
         await lock.withLock({ importTask })?.value
     }
 
+    /// Closes the mount as `closeAndWait` does, once the writes that the app
+    /// made are in the store. Answers false when they were not within
+    /// `timeout`; the close then refuses the rest, as every close does.
+    @MainActor
+    func closeAfterWrites(within timeout: Duration) async -> Bool {
+        let isWhole = if let model = readModel {
+            await DataCoreWriteQuiet.wait(within: timeout) {
+                model.writesUnderWay == 0 && bookmarkStore.isIdle && pinStore.isIdle
+            }
+        } else {
+            true
+        }
+        // On the main actor, where the app writes: nothing comes between.
+        _ = close()
+        await closeAndWait()
+        return isWhole
+    }
+
     /// Closes the mount of `accountID`, when this process has one, as
     /// `closeAndWait` does.
     static func closeAndWait(accountID: String) async {

@@ -8,6 +8,18 @@ import PhiDataCore
 import XCTest
 @testable import DataCoreAdapter
 
+/// Answers the session's questions about the device's Profiles from `device`.
+func answerProfiles(of device: FakeProfiles, in session: AccountSession, record: URL) {
+    let effects = DataCoreEffects(
+        answers: session, endpoint: endpoint(),
+        transport: DataCoreURLSessionTransport(configuration: FakeHost.configuration()),
+        deviceKeys: MemoryDeviceKeys(key: nil),
+        streamTransport: DataCoreURLSessionStreams(configuration: FakeHost.configuration()),
+        profiles: DataCoreProfiles(record: DataCoreProfileRecord(fileURL: record), bridge: device,
+                                   store: session.mounted.store))
+    session.onEffect { effects.handle($0) }
+}
+
 /// A synthetic set of native Profiles: each Profile is a real directory in a
 /// temporary directory, so that its identity is a real file identity. A
 /// call can stop for good before or after it acts, as a process that ends

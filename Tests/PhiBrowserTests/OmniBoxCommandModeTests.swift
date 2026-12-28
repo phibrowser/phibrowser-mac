@@ -230,4 +230,138 @@ final class OmniBoxCommandModeTests: XCTestCase {
         XCTAssertEqual(model.state.inputText, "https://example.com/")
         XCTAssertTrue(model.state.suggestions.isEmpty)
     }
+
+    func testEnteringCommandModeBouncesTheBoxAroundItsCenter() throws {
+        let (model, state) = try makeModel()
+        let (controller, editor) = try makeEditor(model, state)
+        controller.prefersReducedMotion = { false }
+        let layer = try XCTUnwrap(controller.view.layer)
+        let key = OmniBoxViewController.modeChangeBounceKey
+        drainUpdates()
+        XCTAssertNil(layer.animation(forKey: key))
+
+        pressTab(editor)
+        XCTAssertNotNil(layer.animation(forKey: key))
+        drainUpdates()
+        // The host resizes the box for the command list once the bounce is running.
+        window?.setContentSize(NSSize(width: 680, height: 240))
+        controller.view.layoutSubtreeIfNeeded()
+        XCTAssertEqual(controller.view.bounds.size, NSSize(width: 680, height: 240))
+
+        let bounce = try XCTUnwrap(layer.animation(forKey: key) as? CASpringAnimation)
+        let target = CATransform3DGetAffineTransform(try XCTUnwrap(bounce.toValue as? NSValue).caTransform3DValue)
+        let center = CGPoint(x: (0.5 - layer.anchorPoint.x) * 680, y: (0.5 - layer.anchorPoint.y) * 240)
+        let moved = center.applying(target)
+        XCTAssertEqual(moved.x, center.x, accuracy: 0.001)
+        XCTAssertEqual(moved.y, center.y, accuracy: 0.001)
+        XCTAssertEqual(target.a, 0.95, accuracy: 0.0001)
+        XCTAssertEqual(bounce.stiffness, 80.57, accuracy: 0.01)
+        XCTAssertEqual(bounce.damping, 16.16, accuracy: 0.01)
+        XCTAssertEqual(bounce.duration, 0.1)
+        XCTAssertTrue(bounce.autoreverses)
+    }
+
+    func testOnlyKeysThatChangeTheModeBounceTheBox() throws {
+        let (model, state) = try makeModel()
+        let (controller, editor) = try makeEditor(model, state)
+        controller.prefersReducedMotion = { false }
+        let layer = try XCTUnwrap(controller.view.layer)
+        let key = OmniBoxViewController.modeChangeBounceKey
+
+        pressTab(editor)
+        layer.removeAnimation(forKey: key)
+        pressTab(editor)
+        XCTAssertNil(layer.animation(forKey: key), "Tab inside command mode changes nothing")
+
+        editor.doCommand(by: #selector(NSTextView.deleteBackward(_:)))
+        XCTAssertFalse(model.isCommandMode)
+        XCTAssertNotNil(layer.animation(forKey: key))
+
+        pressTab(editor)
+        layer.removeAnimation(forKey: key)
+        controller.reset()
+        drainUpdates()
+        XCTAssertFalse(model.isCommandMode)
+        XCTAssertNil(layer.animation(forKey: key), "Closing drops the mode without a bounce")
+    }
+
+    func testEscapeLeavesCommandModeForTheEmptyOmnibox() throws {
+        let (model, state) = try makeModel()
+        let (controller, editor) = try makeEditor(model, state)
+        controller.prefersReducedMotion = { false }
+        let layer = try XCTUnwrap(controller.view.layer)
+        let key = OmniBoxViewController.modeChangeBounceKey
+        XCTAssertFalse(controller.fieldTakesEscape)
+
+        pressTab(editor)
+        editor.insertText("dark", replacementRange: NSRange(location: 0, length: 0))
+        XCTAssertEqual(model.state.suggestions.map(\.command), [.switchToDarkMode])
+        XCTAssertTrue(controller.fieldTakesEscape)
+        layer.removeAnimation(forKey: key)
+
+        editor.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+        XCTAssertFalse(model.isCommandMode)
+        XCTAssertEqual(model.state.inputText, "")
+        XCTAssertEqual(editor.string, "")
+        XCTAssertTrue(model.state.suggestions.isEmpty)
+        XCTAssertNotNil(layer.animation(forKey: key))
+        XCTAssertFalse(controller.fieldTakesEscape, "The next Escape closes the Omnibox")
+    }
+
+    private func badgeAndGlow(in controller: OmniBoxViewController) throws -> (NSView, OmniBoxBadgeGlowView) {
+        let row = try XCTUnwrap(controller.view.subviews.first?.subviews.first)
+        let glow = try XCTUnwrap(row.subviews.compactMap { $0 as? OmniBoxBadgeGlowView }.first)
+        let badge = try XCTUnwrap(row.subviews.first { view in
+            view.subviews.contains { ($0 as? NSTextField)?.stringValue == "Commands" }
+        })
+        return (badge, glow)
+    }
+
+    func testEnteringCommandModeSpreadsAGlowFromTheBadgeInItsColor() throws {
+        let (model, state) = try makeModel()
+        let (controller, editor) = try makeEditor(model, state)
+        controller.prefersReducedMotion = { false }
+        let key = OmniBoxBadgeGlowView.animationKey
+        drainUpdates()
+
+        pressTab(editor)
+        drainUpdates()
+        let (badge, glow) = try badgeAndGlow(in: controller)
+        let layer = try XCTUnwrap(glow.layer)
+        XCTAssertFalse(badge.isHidden)
+        XCTAssertEqual(glow.frame, badge.frame)
+        XCTAssertEqual(try XCTUnwrap(layer.shadowPath).boundingBoxOfPath.size.width, badge.bounds.width, accuracy: 0.01)
+        XCTAssertEqual(layer.shadowOpacity, 0, "A finished glow leaves nothing behind")
+
+        let badgeColor = try XCTUnwrap(badge.layer?.backgroundColor.flatMap { NSColor(cgColor: $0) }?.usingColorSpace(.sRGB))
+        let glowColor = try XCTUnwrap(layer.shadowColor.flatMap { NSColor(cgColor: $0) }?.usingColorSpace(.sRGB))
+        XCTAssertEqual(glowColor.redComponent, badgeColor.redComponent, accuracy: 0.01)
+        XCTAssertEqual(glowColor.greenComponent, badgeColor.greenComponent, accuracy: 0.01)
+        XCTAssertEqual(glowColor.blueComponent, badgeColor.blueComponent, accuracy: 0.01)
+
+        let parts = try XCTUnwrap((layer.animation(forKey: key) as? CAAnimationGroup)?.animations)
+        let spread = try XCTUnwrap(parts.compactMap { $0 as? CABasicAnimation }.first { $0.keyPath == "shadowRadius" })
+        let restRadius = try XCTUnwrap(badge.layer?.shadowRadius)
+        XCTAssertEqual(spread.fromValue as? CGFloat, restRadius)
+        XCTAssertGreaterThan(try XCTUnwrap(spread.toValue as? CGFloat), restRadius)
+        let fade = try XCTUnwrap(parts.compactMap { $0 as? CAKeyframeAnimation }.first { $0.keyPath == "shadowOpacity" })
+        XCTAssertEqual((fade.values as? [NSNumber])?.map(\.doubleValue).last, 0)
+
+        layer.removeAnimation(forKey: key)
+        editor.doCommand(by: #selector(NSTextView.deleteBackward(_:)))
+        drainUpdates()
+        XCTAssertTrue(badge.isHidden)
+        XCTAssertNil(layer.animation(forKey: key), "Leaving the mode spreads nothing")
+    }
+
+    func testReduceMotionSkipsTheModeAnimations() throws {
+        let (model, state) = try makeModel()
+        let (controller, editor) = try makeEditor(model, state)
+        controller.prefersReducedMotion = { true }
+        pressTab(editor)
+        drainUpdates()
+        XCTAssertTrue(model.isCommandMode)
+        XCTAssertNil(controller.view.layer?.animation(forKey: OmniBoxViewController.modeChangeBounceKey))
+        XCTAssertNil(try badgeAndGlow(in: controller).1.layer?.animation(forKey: OmniBoxBadgeGlowView.animationKey))
+    }
 }

@@ -630,6 +630,19 @@ class OmniBoxViewModel: ObservableObject {
         state.clearSuggestions()
     }
 
+    var isInMode: Bool { selectedSearchEngine != nil || isCommandMode }
+
+    /// Leaves a search engine or command mode for the plain, empty Omnibox.
+    @discardableResult
+    func leaveMode() -> Bool {
+        guard isInMode else { return false }
+        keywordSearchDestination = nil
+        selectedSearchEngine = nil
+        leaveCommandMode()
+        state.inputText = ""
+        return true
+    }
+
     private func showCommands(matching query: String) {
         canUseTemporaryText = false
         state.suggestions = browserState.omniboxCommands(matching: query).map(OmniBoxSuggestion.init(command:))

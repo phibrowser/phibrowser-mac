@@ -772,7 +772,8 @@ interrupted backup or restore leaves only a working directory, which the next la
 store can hold any bookmark, setting or deletion, and in a syncing account it is published like an
 edit made on this Mac. What an import must not do is start a destructive action that the user did not
 ask for on this Mac. The app keeps such actions in records and goes on with them at a launch or a
-mount without a question, so an archive brings none:
+mount without a question, so an archive brings none. They are one list in the code
+(`DataCoreResumableWork`), which the check "At rest" of a backup and the import both use:
 
 | In the archive | What it would do by itself | Answer |
 | --- | --- | --- |
@@ -782,8 +783,14 @@ mount without a question, so an archive brings none:
 | `users/<ID>.core-removal.json` | Delete the account's directory | Refused |
 | `users/<ID>/feedbackOutbox`, `users/<ID>/chat-profile-archive` | Send feedback reports, with any file of this Mac that the crafted report names, or archive the conversations of a Profile ID | Left out of the restored folder (`removeResumableWork`): a genuine backup holds them when a delivery waited, and what was delivered since would be sent again |
 | `users/<ID>/core` without a claim, in an archive from before the core | Go on with the import that it describes | Left out: a genuine backup holds it when a version with the core could not import the account and the user went back. The import starts anew |
-| `phi-restored-profiles.json` | Rename native Profiles | Written anew, or removed in an archive from before the core |
-| `guestDataMigration/pending.json` | Nothing on this branch ("The data folder guards (G)") | Kept |
+| `phi-restored-profiles.json` | Rename native Profiles | Left out; the import of a core archive writes its own |
+| `guestDataMigration/`, `users/.<guest>.guest-migration-<operation>.pending-delete` | Close Guest Mode at the launch and accept no sign-in but that of the account that the journal names. The rest of it, the import of the guest's data and the deletion of the guest's directory, does not run on this branch ("The data folder guards (G)") | Left out: a genuine backup holds them when the move of an earlier version had not ended. The guest's directory stays; what had been moved before the backup is in the account as well |
+
+A new record of such work is a new case of the list. `ResumableWorkTests` scans the app's Swift
+sources for the files that name the data folder or an account's directory and for the names that they
+use there, and fails for one that nobody has listed as work or as no work. It does not see a new key
+in a file that is listed already, a name that is put together at run time, or what the core keeps in
+its store.
 
 The store's own journals cannot be read by the app. The core goes on with a removal, a reset, a
 reconfiguration, a replace, an account's deletion, the user's deletion of a Profile and a request to
@@ -891,7 +898,7 @@ An archive from before the core is not bound to physical Profiles, and its store
 The device's sync key is not in a backup: on another Mac a restored syncing account asks to be set
 up again.
 
-Hostless witnesses: `BackupRestoreTests` (with a crafted archive for each record that is refused),
+Hostless witnesses: `BackupRestoreTests` and `ResumableWorkTests` (a crafted archive for each record),
 `RestoredProfilesTests` (on the real core), `ProfileDeletionTests` and, in `LegacySyncImportTests`,
 `testARestoredLegacyFolderNeverProvesTheRunningInstallationsSettings` and
 `testAResetThatOnlyTheStoreHoldsWaitsForItsConfirmation` (a store with a reset under way and no

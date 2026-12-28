@@ -326,6 +326,8 @@ enum GuestDataMigrationGuestAccessDisposition: Equatable {
 
 // MARK: - Durable journal and receipt stores
 
+/// An import of a backup leaves the journal and the staged guest directories
+/// (`sourceDirectoryCleanupPaths`) out by their names (`DataCoreResumableWork`).
 struct GuestDataMigrationJournalStore {
     let rootURL: URL
 

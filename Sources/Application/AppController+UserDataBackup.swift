@@ -892,8 +892,6 @@ extension AppController {
                 let remaps = try await repairLegacyProfiles(prepared.expected, created: &created)
                 AppLogInfo("[Manage User Data] user data import applying profile remaps: \(formatProfileIdRemaps(remaps))")
                 try applyImportedProfileIdRemaps(remaps, in: prepared.folder)
-                try? FileManager.default.removeItem(
-                    at: prepared.folder.appendingPathComponent(DataCoreRestoredProfiles.fileName))
             }
             let (current, folder) = (PhiUserDataFolder.url, prepared.folder)
             let safety = PhiUserDataFolder.parent.appendingPathComponent(DataCoreFolderSwap.safetyName(Date()),

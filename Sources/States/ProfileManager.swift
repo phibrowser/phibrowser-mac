@@ -510,7 +510,7 @@ final class ProfileManager: ObservableObject {
     }
 
     /// An import of a backup leaves it out by its directory's name
-    /// (`DataCoreBackupArchive`).
+    /// (`DataCoreResumableWork`).
     private static func chatArchiveJournal(_ account: Account) -> ProfileChatArchiveJournal {
         ProfileChatArchiveJournal(fileURL: account.userDataStorage
             .appendingPathComponent("chat-profile-archive", isDirectory: true)

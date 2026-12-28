@@ -14,6 +14,105 @@ import PhiDataCore
 /// an archive. The core's store files are opaque here: they are found by
 /// name and copied, never opened.
 
+/// Every record in the data folder that a launch, a mount or a sign-in goes on
+/// with by itself. One list for both sides: a backup waits for the work that
+/// is `refused` (`DataCoreFolderRest`), and an import takes an archive with
+/// none of it (`DataCoreBackupArchive`). A new record of such work is a new
+/// case here; `ResumableWorkTests` fails while a record of the app's sources
+/// is in no list.
+enum DataCoreResumableWork: CaseIterable, Sendable {
+    /// Ends the deletion of an account by removing its directory.
+    case accountRemoval
+    /// Removes this device, resets the account's synced data, or clears the
+    /// sync setup.
+    case syncCleanup
+    /// Replaces the local data at a pairing.
+    case pairingReplace
+    /// Deletes Profiles with their Spaces.
+    case profileDeletions
+    /// Sends the feedback reports that were not delivered yet, each with the
+    /// files that its manifest names.
+    case feedbackReports
+    /// Archives the conversations of deleted Profiles in the account.
+    case chatArchives
+    /// Ends a move of a guest's data into an account by an earlier version:
+    /// closes Guest Mode and binds the next sign-in to that account; the move
+    /// itself would import the data and delete the guest's directory.
+    case guestMigration
+    /// Renames native Profiles after a restore. An import writes its own.
+    case restoredProfiles
+    /// Goes on with the import of an account's legacy data.
+    case legacyImport
+
+    enum Handling: Equatable, Sendable {
+        /// A backup waits until it ended, so an archive with it is no backup.
+        case refused
+        /// A backup can hold it, and an import leaves it out.
+        case leftOut
+        /// The same, but only in an archive from before the core. In another
+        /// one the record belongs to a store in use.
+        case leftOutOfLegacy
+    }
+
+    var handling: Handling {
+        switch self {
+        case .accountRemoval, .syncCleanup, .pairingReplace, .profileDeletions: .refused
+        case .feedbackReports, .chatArchives, .guestMigration, .restoredProfiles: .leftOut
+        case .legacyImport: .leftOutOfLegacy
+        }
+    }
+
+    /// The records of this work in `dataRoot` that hold any, over every
+    /// account directory. One that cannot be read counts.
+    func records(in dataRoot: URL, fileManager: FileManager = .default) -> [URL] {
+        let users = dataRoot.appendingPathComponent("users", isDirectory: true)
+        let entries = ((try? fileManager.contentsOfDirectory(atPath: users.path)) ?? [])
+            .map { users.appendingPathComponent($0, isDirectory: true) }
+        func present(_ urls: [URL]) -> [URL] { urls.filter { fileManager.fileExists(atPath: $0.path) } }
+        func inCore(_ name: String) -> [URL] {
+            present(entries.map {
+                $0.appendingPathComponent(DataCoreAdmission.directoryName, isDirectory: true)
+                    .appendingPathComponent(name)
+            })
+        }
+        switch self {
+        case .accountRemoval:
+            // Beside the account's directory, which may be gone already; and
+            // looked up as a mount does it, because the volume may take
+            // another spelling of the name for the same file.
+            return entries.filter { $0.lastPathComponent.hasSuffix(DataCoreAccountRemovalMarker.suffix) }
+                + entries.filter { DataCoreAccountRemovalMarker(accountDirectory: $0).isRecorded }
+        case .syncCleanup:
+            // The mere file is no proof: it stays after a finished removal
+            // (its barrier holds until this device is set up again).
+            return inCore(DataCoreCleanupRecord.fileName).filter {
+                (try? DataCoreCleanupRecord(fileURL: $0).read()).map(DataCoreFolderRest.unfinished) ?? true
+            }
+        case .pairingReplace:
+            return inCore(DataCoreReplaceRecord.fileName)
+        case .profileDeletions:
+            // The file stays with no entry.
+            return inCore(DataCoreProfileDeletionRecord.fileName).filter {
+                (try? DataCoreProfileDeletionRecord(fileURL: $0).read())?.entries.isEmpty != true
+            }
+        case .feedbackReports: // `FeedbackOutbox`
+            return present(entries.map { $0.appendingPathComponent("feedbackOutbox", isDirectory: true) })
+        case .chatArchives: // `ProfileManager.chatArchiveJournal`
+            return present(entries.map { $0.appendingPathComponent("chat-profile-archive", isDirectory: true) })
+        case .guestMigration: // `GuestDataMigrationJournalStore`, and the directories that it was about to delete
+            return present([dataRoot.appendingPathComponent("guestDataMigration", isDirectory: true)])
+                + entries.filter {
+                    let name = $0.lastPathComponent.lowercased()
+                    return name.hasPrefix(".") && name.contains(".guest-migration-") && name.hasSuffix(".pending-delete")
+                }
+        case .restoredProfiles:
+            return present([dataRoot.appendingPathComponent(DataCoreRestoredProfiles.fileName)])
+        case .legacyImport:
+            return present(entries.map { $0.appendingPathComponent(DataCoreAdmission.directoryName, isDirectory: true) })
+        }
+    }
+}
+
 /// Whether work on the data folder is unfinished, so that a copy would hold
 /// it half done and a restore would run it again.
 enum DataCoreFolderRest {
@@ -28,37 +127,11 @@ enum DataCoreFolderRest {
         case unfinished
     }
 
-    /// What the app's own records in `dataRoot` say, over every account
-    /// directory. A record that cannot be read counts as unfinished.
-    ///
-    /// The mere file is not the proof for two of them: `sync-cleanup.json`
-    /// stays after a finished removal (its barrier holds until this device
-    /// is set up again) and `profile-deletions.json` stays with no entry.
-    ///
-    /// An unpacked archive is asked the same (`DataCoreBackupArchive`): what
-    /// these records order is done at the next launch or mount without a
-    /// question.
+    /// What the app's own records in `dataRoot` say (`DataCoreResumableWork`).
     static func recorded(dataRoot: URL, fileManager: FileManager = .default) -> Busy? {
-        let users = dataRoot.appendingPathComponent("users", isDirectory: true)
-        for entry in (try? fileManager.contentsOfDirectory(atPath: users.path)) ?? [] {
-            // Beside the account's directory, which may be gone already.
-            if entry.hasSuffix(DataCoreAccountRemovalMarker.suffix) { return .unfinished }
-            // Looked up as a mount does it: the volume may take another
-            // spelling of the name for the same file.
-            if DataCoreAccountRemovalMarker(accountDirectory: users.appendingPathComponent(entry, isDirectory: true))
-                .isRecorded { return .unfinished }
-            let core = users.appendingPathComponent(entry, isDirectory: true)
-                .appendingPathComponent(DataCoreAdmission.directoryName, isDirectory: true)
-            guard fileManager.fileExists(atPath: core.path) else { continue }
-            let cleanup = DataCoreCleanupRecord(fileURL: core.appendingPathComponent(DataCoreCleanupRecord.fileName))
-            guard let contents = try? cleanup.read(), !unfinished(contents) else { return .unfinished }
-            let replace = DataCoreReplaceRecord(fileURL: core.appendingPathComponent(DataCoreReplaceRecord.fileName))
-            if fileManager.fileExists(atPath: replace.fileURL.path) { return .unfinished }
-            let deletions = DataCoreProfileDeletionRecord(
-                fileURL: core.appendingPathComponent(DataCoreProfileDeletionRecord.fileName))
-            guard let open = try? deletions.read(), open.entries.isEmpty else { return .unfinished }
-        }
-        return nil
+        DataCoreResumableWork.allCases.contains {
+            $0.handling == .refused && !$0.records(in: dataRoot, fileManager: fileManager).isEmpty
+        } ? .unfinished : nil
     }
 
     /// A cleanup is unfinished while the record keeps it to be sent again, or
@@ -315,8 +388,8 @@ enum DataCoreBackupArchive: Equatable {
     /// directories: a link would let the restored folder reach outside
     /// itself.
     ///
-    /// A folder with a record of unfinished work is refused. A backup never
-    /// holds one (`DataCoreFolderRest`), and the app would carry the work out
+    /// A folder with a record of work that a backup waits for is refused. A
+    /// backup never holds one (`DataCoreResumableWork`), and the app would carry the work out
     /// by itself: remove this device, reset the account, delete Profiles, an
     /// account's directory or the local data.
     static func inspect(_ directory: URL, dataSchema: UInt32, bundleIdentifier: String,
@@ -349,33 +422,26 @@ enum DataCoreBackupArchive: Equatable {
         return .core(manifest)
     }
 
-    /// Removes from the unpacked folder what the app would go on with by
-    /// itself and a genuine backup can hold, so that it is no reason to
-    /// refuse one. Throws when something of it stays.
+    /// Removes from the unpacked folder the work that a genuine backup can
+    /// hold (`DataCoreResumableWork`), so that it is no reason to refuse one.
+    /// Throws when something of it stays.
     ///
-    /// - The feedback reports and the archivings of a deleted Profile's
-    ///   conversations that were not delivered yet. A launch sends them to
-    ///   the service, a report with whatever files its manifest names; and
-    ///   what was delivered after the backup would be sent again.
-    /// - In an archive from before the core, `core/` of an account that has
-    ///   no claim: a version with the core tried to import the account and
-    ///   could not, and the user went back to the version that made the
-    ///   backup. The import starts anew from the legacy data beside it, and
-    ///   goes on with no store that the archive brought.
+    /// - What was delivered to the service after the backup would be sent
+    ///   again.
+    /// - A guest's data that a move had brought into the account is there
+    ///   already; before that, the guest's directory still holds it.
+    /// - An archive from before the core holds `core/` when a version with the
+    ///   core tried to import the account and could not, and the user went
+    ///   back. The import starts anew from the legacy data beside it.
     func removeResumableWork(from folder: URL, fileManager: FileManager = .default) throws {
-        let users = folder.appendingPathComponent("users", isDirectory: true)
-        let names = Self.deliveries + (self == .legacy ? [DataCoreAdmission.directoryName] : [])
-        for entry in try fileManager.contentsOfDirectory(atPath: users.path) {
-            for name in names {
-                let url = users.appendingPathComponent(entry).appendingPathComponent(name)
-                guard fileManager.fileExists(atPath: url.path) else { continue }
-                try fileManager.removeItem(at: url)
+        for work in DataCoreResumableWork.allCases {
+            guard work.handling == .leftOut || (work.handling == .leftOutOfLegacy && self == .legacy) else { continue }
+            for record in work.records(in: folder, fileManager: fileManager) {
+                try fileManager.removeItem(at: record)
             }
+            guard work.records(in: folder, fileManager: fileManager).isEmpty else { throw Refusal.damaged }
         }
     }
-
-    /// `FeedbackOutbox` and `ProfileManager.chatArchiveJournal`.
-    private static let deliveries = ["feedbackOutbox", "chat-profile-archive"]
 
     /// The size of all files under `directory`, and whether it holds nothing
     /// but regular files and directories that can be read. Follows no link.

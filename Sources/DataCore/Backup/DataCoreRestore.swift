@@ -227,7 +227,8 @@ struct DataCoreRestoredProfiles: Codable, Equatable, Sendable {
         }
     }
 
-    /// Writes it into the unpacked folder, over whatever the archive had.
+    /// Writes it into the unpacked folder. The archive's own was left out
+    /// (`DataCoreResumableWork.restoredProfiles`).
     func write(into folder: URL) throws {
         try JSONEncoder().encode(self).write(to: folder.appendingPathComponent(Self.fileName), options: .atomic)
     }

@@ -64,12 +64,11 @@ without them an official build would not install the core and would fail to reso
 **Architectures.** The core's library is arm64 only, as `Phi Framework` is, and the official
 builds pass `ARCHS=arm64`. A Release build for both architectures does not link.
 
-**The pin now** is a source pin (`source_only: true`) of the core's unreleased commit `82f8b89`
-(ABI 1.71, data schema 13): `MakeProfileDeviceOnly` and the Profile rows' `in_account` and
-`leaving_account` ("Converting a Profile between the user and the agents"), and the adoption,
-without a round that the user asks for, of a Profile that another device added while this Mac was
-closed. The download script cannot install a source pin; a release pin replaces it before the
-merge into `dev`.
+**The pin now** is the core's public release `v0.8.0` (`1b0886f`, ABI 1.71, data schema 13):
+`MakeProfileDeviceOnly` and the Profile rows' `in_account` and `leaving_account` ("Converting a
+Profile between the user and the agents"), an import that keeps a legacy Profile of the agents on
+the device, and the adoption, without a round that the user asks for, of a Profile that another
+device added while this Mac was closed.
 
 | Release before it | What it brought |
 | --- | --- |

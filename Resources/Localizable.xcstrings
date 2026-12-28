@@ -143438,7 +143438,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Phi deletes this Mac’s Spaces, bookmarks, pinned tabs, URL rules, synced settings and the Profiles your account doesn’t have, then downloads your account’s. This can’t be undone. Your other devices aren’t affected."
+            "value" : "Phi deletes this Mac’s Spaces, bookmarks, pinned tabs, URL rules, synced settings and the Profiles your account doesn’t have, then downloads your account’s. Data moved in from Guest Mode is deleted too. This can’t be undone. Your other devices aren’t affected."
           }
         },
         "es" : {

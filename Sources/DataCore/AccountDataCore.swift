@@ -8,6 +8,7 @@ import Combine
 import CryptoKit
 import Foundation
 import PhiDataCore
+import PostHog
 import Security
 
 /// The data core of one account on the integration branch
@@ -1158,12 +1159,14 @@ final class AccountDataCore: @unchecked Sendable {
     /// (`DataCoreMigrationDriver`); caller holds `lock`. An activation mounts;
     /// any other outcome keeps the account unavailable with the outcome's
     /// problem and the legacy files untouched, until someone opens it again
-    /// ("Try Again", the next bind), which runs the import again.
+    /// ("Try Again", the next bind), which runs the import again. Each attempt
+    /// is reported once (`DataCoreImportReport`).
     private func startImport(owner: DataCoreMountOwner, attempt: Int) {
         guard let number = importTurn.begin() else { return }
         storeProblem.set(.importing, attempt: attempt)
         let directory = accountDirectory
         let build = DataCoreMigrationDriver.buildIdentity
+        let isGuest = owner == .guest
         let previousImport = importTask
         let previousClose = closing
         importTask = Task.detached(priority: .utility) { [weak self] in
@@ -1172,7 +1175,12 @@ final class AccountDataCore: @unchecked Sendable {
             await previousImport?.value
             let outcome = DataCoreMigrationDriver(
                 accountDirectory: directory, backend: owner.backend, storageID: owner.storageID,
-                appBuild: build, note: { AppLogInfo($0) }).run()
+                appBuild: build, note: { AppLogInfo($0) },
+                onReport: { report in
+                    PostHogSDK.shared.capture(
+                        DataCoreImportReport.eventName,
+                        properties: report.properties(isGuest: isGuest, core: try? CoreClient.info()))
+                }).run()
             // An import that a close stopped changes nothing of the account.
             guard let self, self.lock.withLock({ self.importTurn.end(number) }) else { return }
             if outcome == .activated {

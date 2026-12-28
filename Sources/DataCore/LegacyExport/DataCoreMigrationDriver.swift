@@ -127,6 +127,17 @@ final class DataCoreMigrationDriver {
     /// The device's live defaults, read only when the device-level seal is
     /// absent or unreadable (`DataCoreDeviceDefaultsSeal.sourceSeal`).
     let devicePersistentDomain: () -> [String: Any]?
+    /// Takes what this run reports of the import attempt (docs/analytics.md,
+    /// "Data core import"): the end of the run when this build has not
+    /// reported that end of this source yet, and before it, once, that an
+    /// earlier run never ended. Never for a run that was asked to stop.
+    let onReport: (DataCoreImportReport) -> Void
+    /// What this run found, for `onReport`.
+    private var report = DataCoreImportReport()
+    /// What the host remembers of the import's reports, and the attempt that
+    /// this run works on; nil before the source's files are digested.
+    private var memory: DataCoreImportReportMemory?
+    private var attemptID = Data()
     private let fileManager = FileManager.default
     /// The digest of the source's files without the device defaults' seal:
     /// the name under which this run's seals are kept.
@@ -135,7 +146,9 @@ final class DataCoreMigrationDriver {
     init(accountDirectory: URL, backend: String, storageID: String, appBuild: String,
          isStopped: @escaping () -> Bool = { Task.isCancelled },
          note: @escaping (String) -> Void = { _ in },
-         devicePersistentDomain: @escaping () -> [String: Any]? = DataCoreDeviceDefaultsSeal.appPersistentDomain) {
+         devicePersistentDomain: @escaping () -> [String: Any]? = DataCoreDeviceDefaultsSeal.appPersistentDomain,
+         onReport: @escaping (DataCoreImportReport) -> Void = { _ in }) {
+        self.onReport = onReport
         self.note = note
         self.devicePersistentDomain = devicePersistentDomain
         self.accountDirectory = accountDirectory
@@ -148,35 +161,56 @@ final class DataCoreMigrationDriver {
     private var core: URL { accountDirectory.appendingPathComponent(DataCoreAdmission.directoryName, isDirectory: true) }
     private var work: URL { core.appendingPathComponent("migration", isDirectory: true) }
     private var markerURL: URL { work.appendingPathComponent("marker.json") }
+    private var reportURL: URL { work.appendingPathComponent("report.json") }
     private func attemptDirectory(_ migration: Data) -> URL { work.appendingPathComponent(hex(migration), isDirectory: true) }
 
-    /// One run: open the migration session, act on the journal's status
-    /// until the account is activated or an outcome stops the run, and close
-    /// the session.
+    /// One run (`migrate`) and its report.
     func run() -> Outcome {
+        let started = DispatchTime.now().uptimeNanoseconds
+        let outcome = migrate()
+        report.seconds = Double(DispatchTime.now().uptimeNanoseconds - started) / 1e9
+        finishReport(outcome)
+        return outcome
+    }
+
+    /// Opens the migration session, acts on the journal's status until the
+    /// account is activated or an outcome stops the run, and closes the
+    /// session.
+    private func migrate() -> Outcome {
         var source: DataCoreLegacySource
         do {
             source = try DataCoreLegacySource.discover(in: accountDirectory)
             fileDigest = try source.digest()
         } catch {
+            report.sourceProblem = error as? DataCoreLegacySource.Problem == .twoStores ? "two_stores" : "unreadable_files"
+            report.name(error)
             return log(.unreadableSource("discovery: \(type(of: error))"))
         }
+        report.sourceBytes = source.digestedFiles.reduce(0) { sum, file in
+            sum + (((try? fileManager.attributesOfItem(atPath: file.path))?[.size] as? NSNumber)?.int64Value ?? 0)
+        }
+        report.hasSyncState = !source.syncFiles.isEmpty
+        report.step = .defaults
         // Before anything else: the account's and the device's listed
         // defaults as they are now. The device's seal joins the source, so
         // the digest that the core records covers it.
         do {
             try fileManager.createDirectory(at: work, withIntermediateDirectories: true)
+            beginReport()
             source = source.including(deviceDefaults: try sealDefaults())
         } catch {
+            report.fail("host_error", error)
             return log(.failed("defaults: \(type(of: error))"))
         }
         let digest: Data
         do {
             digest = try source.digest()
         } catch {
+            report.fail("host_error", error)
             return log(.failed("digest: \(type(of: error))"))
         }
         let client: CoreClient
+        reached(.session)
         do {
             let store = core.appendingPathComponent(DataCoreAdmission.storeDirectoryName, isDirectory: true)
             try fileManager.createDirectory(at: store, withIntermediateDirectories: true)
@@ -188,13 +222,18 @@ final class DataCoreMigrationDriver {
             request.migration = true
             client = try CoreClient(request)
         } catch {
+            report.fail("session_not_opened", error)
             return log(.failed("session: \(type(of: error))"))
         }
         defer { close(client) }
         var status: Phi_Host_V1_MigrationStatus
         switch waitForSession(client) {
-        case .some(let first): status = first
-        case .none: return log(isStopped() ? .stopped : .failed("the migration session did not open"))
+        case .some(let first):
+            status = first
+            report.resumed = first.hasAttempt && !first.attempt.abandoned
+        case .none:
+            report.fail("session_not_opened")
+            return log(isStopped() ? .stopped : .failed("the migration session did not open"))
         }
         // Each pass takes one step; a migration needs about ten.
         for _ in 0..<64 {
@@ -204,6 +243,7 @@ final class DataCoreMigrationDriver {
             case .done(let outcome): return log(outcome)
             }
         }
+        report.fail("too_many_steps")
         return log(.failed("too many steps"))
     }
 
@@ -215,8 +255,13 @@ final class DataCoreMigrationDriver {
     private func next(status: Phi_Host_V1_MigrationStatus, source: DataCoreLegacySource, digest: Data,
                       client: CoreClient) -> Step {
         let attempt = status.hasAttempt ? status.attempt : nil
+        if let attempt, !attempt.abandoned {
+            attemptID = attempt.migration
+            report.refusals = attempt.refusals
+        }
         if status.authority == .core {
             guard let attempt, [.coreActive, .retained].contains(attempt.stage) else {
+                report.fail("unknown_core_store")
                 return .done(.failed("the core owns a store that no import of this directory made"))
             }
             if attempt.stage == .coreActive {
@@ -267,6 +312,7 @@ final class DataCoreMigrationDriver {
                 $0.verificationDigest = attempt.verificationDigest
             }))
         default:
+            report.fail("unexpected_stage_\(DataCoreImportReport.tag(attempt.stage))")
             return .done(.failed("stage \(attempt.stage)"))
         }
     }
@@ -283,6 +329,7 @@ final class DataCoreMigrationDriver {
     private func begin(_ client: CoreClient, digest: Data) -> Step {
         // A version-4 UUID: 122 random bits from the system's generator.
         let migration = withUnsafeBytes(of: UUID().uuid) { Data($0) }
+        report.resumed = false
         return ask(client, .begin(.with {
             $0.migration = migration
             $0.source = .with {
@@ -298,6 +345,7 @@ final class DataCoreMigrationDriver {
     private func seal(_ client: CoreClient, attempt: Phi_Host_V1_MigrationAttempt,
                       source: DataCoreLegacySource, digest: Data) -> Step {
         let export: DataCoreLegacyExport.Export
+        reached(.export)
         do {
             if let kept = try readExport(attempt.migration) {
                 export = kept
@@ -316,6 +364,7 @@ final class DataCoreMigrationDriver {
                 writeMarker(marker)
                 note("[PhiDataCore] legacy import: store format \(sealed.recordedFormat.map(String.init) ?? "unknown") before the copy's migration; \(source.otherSyncEntries) other sync entries not exported")
                 guard let store = sealed.storeFile else {
+                    report.sourceProblem = "no_store"
                     return .done(record(.unreadableSource("no store"), attempt: attempt.migration, digest: digest,
                                         source: source))
                 }
@@ -323,6 +372,12 @@ final class DataCoreMigrationDriver {
                 do {
                     stored = try DataCoreLegacyExport.storeRecords(sealedStore: store)
                 } catch {
+                    report.sourceProblem = "unreadable_store"
+                    if case DataCoreLegacyExport.Problem.unreadableStore(let name) = error {
+                        report.errorDomain = DataCoreImportReport.sanitized(name)
+                    } else {
+                        report.name(error)
+                    }
                     return .done(record(.unreadableSource(String(describing: error)), attempt: attempt.migration,
                                         digest: digest, source: source))
                 }
@@ -342,9 +397,11 @@ final class DataCoreMigrationDriver {
                 writeMarker(marker)
             }
         } catch {
+            report.fail("host_error", error)
             return .done(record(.failed("export: \(type(of: error))"), attempt: attempt.migration, digest: digest,
                                 source: source))
         }
+        report.rows = export.counts
         return ask(client, .submitManifest(.with {
             $0.migration = attempt.migration
             $0.manifest = export.manifest
@@ -360,6 +417,7 @@ final class DataCoreMigrationDriver {
             // attempt cannot go on; begin again.
             return abort(client, attempt.migration)
         }
+        report.rows = export.counts
         let staged = Set(status.export.staged)
         for (index, chunk) in export.chunks.enumerated() where !staged.contains(UInt32(index)) {
             if isStopped() { return .done(.stopped) }
@@ -395,6 +453,7 @@ final class DataCoreMigrationDriver {
     /// carry-over of the tab archives, which reads it once the claim names
     /// the import and removes it when done (`DataCoreArchiveCarryOver`).
     private func finish(_ migration: Data) -> Step {
+        reached(.claim)
         DataCoreArchiveCarryOver.keepSealedCopy(
             attemptDirectory(migration).appendingPathComponent("sealed", isDirectory: true),
             accountDirectory: accountDirectory, fileManager: fileManager)
@@ -402,6 +461,7 @@ final class DataCoreMigrationDriver {
         do {
             try Data("{\"imported_migration\":\"\(hex(migration))\"}\n".utf8).write(to: claim, options: .atomic)
         } catch {
+            report.fail("host_error", error)
             return .done(.failed("claim: \(type(of: error))"))
         }
         // Nothing of the host's but the marker stays here: this attempt's
@@ -431,31 +491,50 @@ final class DataCoreMigrationDriver {
     /// Submits one migration step and waits for its answer: the status after
     /// it, or the outcome that ends the run.
     private func ask(_ client: CoreClient, _ step: Phi_Host_V1_MigrationRequest.OneOf_Step) -> Step {
+        reached(Self.reportStep(of: step))
         let ticket: UInt64
         do {
             ticket = try client.submit(.with { $0.migration = .with { $0.step = step } })
         } catch {
+            report.fail("not_submitted", error)
             return .done(.failed("submit: \(type(of: error))"))
         }
         while true {
             let event: Phi_Host_V1_Event?
-            do { event = try client.poll(waitMs: 200) } catch { return .done(.failed("poll: \(type(of: error))")) }
+            do { event = try client.poll(waitMs: 200) } catch {
+                report.fail("not_polled", error)
+                return .done(.failed("poll: \(type(of: error))"))
+            }
             guard let event else { continue }
             guard case .completed(let completed)? = event.kind, completed.ticket == ticket else { continue }
             guard case .migration(let answer)? = completed.result else {
+                report.fail("not_taken")
                 return .done(.failed("the step was not taken"))
             }
             switch answer.outcome {
             case .done:
-                return answer.hasStatus ? .status(answer.status) : .done(.failed("no status"))
+                guard answer.hasStatus else {
+                    report.fail("no_status")
+                    return .done(.failed("no status"))
+                }
+                noteAnswer(to: step, answer.status.attempt)
+                return .status(answer.status)
             case .targetNotMountable:
+                report.mountRefusal = answer.mountRefusal
                 return .done(.waitsForSyncImport)
             case .verificationFailed:
+                report.fail("verification_failed")
+                for mismatch in answer.mismatches {
+                    report.mismatches["\(mismatch.entity).\(mismatch.property)", default: 0] += mismatch.count
+                }
                 let names = answer.mismatches.map { "\($0.entity).\($0.property):\($0.count)" }
                 return .done(.failed("verification: \(names.joined(separator: ","))"))
             case .invalidExport:
+                report.fail("invalid_export")
+                report.exportProblem = answer.problem
                 return .done(.failed("invalid export: \(answer.problem)"))
             default:
+                report.fail("answer_\(DataCoreImportReport.tag(answer.outcome))")
                 return .done(.failed("\(answer.outcome)"))
             }
         }
@@ -510,7 +589,9 @@ final class DataCoreMigrationDriver {
             chunks.append(bytes)
         }
         return DataCoreLegacyExport.Export(manifest: manifestBytes, digest: DataCoreLegacyExport.sha256(manifestBytes),
-                                           chunks: chunks, counts: [:])
+                                           chunks: chunks,
+                                           counts: Dictionary(manifest.counts.map { ($0.kind, $0.count) },
+                                                              uniquingKeysWith: +))
     }
 
     // MARK: The seals of the defaults
@@ -647,6 +728,94 @@ final class DataCoreMigrationDriver {
         let entries = attempt.shownComparison.differences.map { "\($0.surface):\($0.kind):\($0.count)" }
         note("[PhiDataCore] legacy import of account \(storageID): shown differences "
             + entries.joined(separator: " "))
+    }
+
+    // MARK: The report
+
+    /// The run begins: marks it as running, and reports once that the run
+    /// before never ended by itself.
+    private func beginReport() {
+        var memory = DataCoreImportReportMemory.read(at: reportURL, appBuild: appBuild, source: hex(fileDigest))
+        if let last = memory.running {
+            memory.interruptedRuns += 1
+            var interrupted = DataCoreImportReport()
+            interrupted.outcome = .interrupted
+            interrupted.step = DataCoreImportReport.Step(rawValue: last) ?? .discovery
+            interrupted.interruptedRuns = memory.interruptedRuns
+            interrupted.sourceBytes = report.sourceBytes
+            interrupted.hasSyncState = report.hasSyncState
+            if memory.isNews(interrupted.end) { onReport(interrupted) }
+        }
+        report.interruptedRuns = memory.interruptedRuns
+        memory.running = report.step.rawValue
+        memory.write(to: reportURL)
+        self.memory = memory
+    }
+
+    /// The run reached `step`: remembered, so that a run that never ends by
+    /// itself can be told by the next one.
+    private func reached(_ step: DataCoreImportReport.Step) {
+        guard report.step != step else { return }
+        report.step = step
+        memory?.running = step.rawValue
+        memory?.write(to: reportURL)
+    }
+
+    private static func reportStep(of step: Phi_Host_V1_MigrationRequest.OneOf_Step) -> DataCoreImportReport.Step {
+        switch step {
+        case .begin: return .begin
+        case .submitManifest: return .manifest
+        case .importChunk: return .chunks
+        case .buildTarget: return .build
+        case .verifyTarget: return .verify
+        case .activateTarget: return .activate
+        case .abort: return .abort
+        default: return .session
+        }
+    }
+
+    /// What the core says only in the answer to one step: which rules refused
+    /// what and what the import changed (the build), and how what it shows
+    /// differs (the verification).
+    private func noteAnswer(to step: Phi_Host_V1_MigrationRequest.OneOf_Step, _ attempt: Phi_Host_V1_MigrationAttempt) {
+        switch step {
+        case .buildTarget:
+            report.refusalDetails = attempt.refusalDetails
+            report.dispositions = attempt.dispositions
+        case .verifyTarget:
+            report.shownDifferences = attempt.hasShownComparison ? attempt.shownComparison.differences : nil
+        default:
+            break
+        }
+    }
+
+    /// The run ended: hands its report out unless this build reported the
+    /// same end of this source before.
+    private func finishReport(_ outcome: Outcome) {
+        switch outcome {
+        case .activated: report.outcome = .completed
+        case .needsRepair: report.outcome = .refused
+        case .waitsForSyncImport: report.outcome = .notMountable
+        case .unreadableSource: report.outcome = .sourceUnreadable
+        case .failed: report.outcome = .failed
+        case .stopped: break
+        }
+        // The marker has what an earlier run of this attempt read of the store.
+        if let marker = readMarker(), marker.migration == hex(attemptID) {
+            report.storeFormat = marker.foundFormat
+            report.otherSyncEntries = marker.otherSyncEntries
+            report.outOfScopeRows = marker.outOfScopeRows ?? [:]
+        }
+        // The activation removed the memory with the driver's other files, and
+        // the claim keeps the import from running again.
+        if outcome == .activated { return onReport(report) }
+        var memory = self.memory
+            ?? DataCoreImportReportMemory.read(at: reportURL, appBuild: appBuild, source: hex(fileDigest))
+        memory.running = nil
+        let reports = outcome != .stopped && memory.isNews(report.end)
+        try? fileManager.createDirectory(at: work, withIntermediateDirectories: true)
+        memory.write(to: reportURL)
+        if reports { onReport(report) }
     }
 
     private func log(_ outcome: Outcome) -> Outcome {

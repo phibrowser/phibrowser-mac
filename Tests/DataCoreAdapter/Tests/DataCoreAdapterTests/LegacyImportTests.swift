@@ -212,7 +212,8 @@ final class LegacyImportTests: XCTestCase {
     }
 
     private func driver(_ account: Account, build: String = "1", isStopped: @escaping () -> Bool = { false },
-                        note: @escaping (String) -> Void = { _ in }) -> DataCoreMigrationDriver {
+                        note: @escaping (String) -> Void = { _ in },
+                        onReport: @escaping (DataCoreImportReport) -> Void = { _ in }) -> DataCoreMigrationDriver {
         // As the app's first `AccountDataCore.shared(for:)`: the device-level
         // seal of the device's defaults, once per data root.
         DataCoreDeviceDefaultsSeal.ensure(
@@ -223,7 +224,18 @@ final class LegacyImportTests: XCTestCase {
                                        isStopped: isStopped, note: note,
                                        devicePersistentDomain: { [suite = account.suite] in
                                            UserDefaults().persistentDomain(forName: suite)
-                                       })
+                                       }, onReport: onReport)
+    }
+
+    /// The properties of the events that a run with these arguments sends.
+    private func events(_ account: Account, build: String = "1", isStopped: @escaping () -> Bool = { false },
+                        ending: DataCoreMigrationDriver.Outcome? = nil, file: StaticString = #filePath,
+                        line: UInt = #line) throws -> [[String: Any]] {
+        var reports: [DataCoreImportReport] = []
+        let outcome = driver(account, build: build, isStopped: isStopped, onReport: { reports.append($0) }).run()
+        if let ending { XCTAssertEqual(outcome, ending, file: file, line: line) }
+        let core = try CoreClient.info()
+        return reports.map { $0.properties(isGuest: false, core: core) }
     }
 
     /// The live preference file of the account.
@@ -255,6 +267,122 @@ final class LegacyImportTests: XCTestCase {
         let first = await DataCoreFirstData.read(session, families: [.profiles, .spaces, .pins, .bookmarks, .rules])
         _ = try await session.close()
         return first.snapshots
+    }
+
+    // MARK: The report of an import (docs/analytics.md, "Data core import")
+
+    /// A completed import is one event with the counts of what it read, no
+    /// text of the store or its defaults, and no file left behind; a run
+    /// that was stopped before it says nothing.
+    func testACompletedImportReportsItsCountsOnceAndNoContent() throws {
+        let account = try account()
+        try neverSynced(account, rule: true, archives: true)
+        var checks = 0
+        XCTAssertTrue(try events(account, isStopped: { checks += 1; return checks > 3 }, ending: .stopped).isEmpty)
+        let sent = try events(account, ending: .activated)
+        XCTAssertEqual(sent.count, 1)
+        let event = try XCTUnwrap(sent.first)
+        let expected: [String: Any] = [
+            "outcome": "completed", "resumed": true, "interrupted_runs": 0, "store_format": 15, "is_guest": false,
+            "has_sync_state": false, "other_sync_entries": 0, "rows_profile": 1, "rows_space": 2, "rows_tab": 8,
+            "rows_url_rule": 1, "rows_data_settings": 1, "rows_tab_archive": 2, "rows_tab_archive_preference": 1,
+            "rows_tab_archive_activity": 3, "refusal_details": [String](), "refusal_details_truncated": false,
+            "shown_differences": [String](), "shown_difference_total": 0,
+        ]
+        for (name, value) in expected {
+            XCTAssertEqual(event[name] as? NSObject, value as? NSObject, name)
+        }
+        XCTAssertNotNil(event["duration_seconds"])
+        XCTAssertNil(event["last_step"])
+        XCTAssertNil(event["failure"])
+        let text = "\(event)"
+        for content in ["Work", "Person", "example", "folder", "pin-left", "Default", "ocean", "legacy-account",
+                        account.directory.path, Self.archivePayload] {
+            XCTAssertFalse(text.contains(content), content)
+        }
+        let work = account.directory.appendingPathComponent("core/migration")
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: work.path), ["marker.json"])
+    }
+
+    /// A proven device setting that the core cannot read (a layout mode that
+    /// no build writes) does not refuse the store: the import takes the value
+    /// that the legacy client used in its place and says so.
+    func testAProvenSettingThatTheCoreCannotReadIsRepaired() throws {
+        let account = try account()
+        try neverSynced(account)
+        account.device.set(account.owner.storageID, forKey: "phi.sync.cursorAccount")
+        let sent = try events(account, ending: .activated)
+        XCTAssertEqual(sent.first?["dispositions"] as? [String], ["76:5:2:1"])
+    }
+
+    /// The same end of the same source is one event for a build, however
+    /// often the import is tried again; another build reports it again.
+    func testAFailureThatRepeatsIsReportedOnceForEachBuild() throws {
+        let account = try account()
+        try neverSynced(account)
+        XCTAssertTrue(try events(account, isStopped: { true }, ending: .stopped).isEmpty)
+        let seal = account.directory.appendingPathComponent("core/migration")
+            .appendingPathComponent(try XCTUnwrap(defaultsSeals(account).first))
+        for (build, count) in [("1", 1), ("1", 0), ("2", 1)] {
+            // The failing run removes the seal that it cannot read.
+            try Data("not a property list".utf8).write(to: seal)
+            let sent = try events(account, build: build)
+            XCTAssertEqual(sent.count, count, build)
+            if let event = sent.first {
+                XCTAssertEqual(event["outcome"] as? String, "failed")
+                XCTAssertEqual(event["last_step"] as? String, "export")
+                XCTAssertEqual(event["failure"] as? String, "host_error")
+                XCTAssertEqual(event["error_domain"] as? String, "NSCocoaErrorDomain")
+            }
+        }
+    }
+
+    /// A run that never ended by itself is told by the next one, which goes
+    /// on and reports its own end.
+    func testARunThatNeverEndedIsReportedByTheNext() throws {
+        let account = try account()
+        try neverSynced(account)
+        XCTAssertTrue(try events(account, isStopped: { true }, ending: .stopped).isEmpty)
+        // As a killed run leaves it.
+        let url = account.directory.appendingPathComponent("core/migration/report.json")
+        var memory = try JSONDecoder().decode(DataCoreImportReportMemory.self, from: Data(contentsOf: url))
+        XCTAssertNil(memory.running, "a stopped run ended by itself")
+        memory.running = "build"
+        memory.write(to: url)
+        let sent = try events(account, ending: .activated)
+        XCTAssertEqual(sent.map { $0["outcome"] as? String }, ["interrupted", "completed"])
+        XCTAssertEqual(sent.first?["last_step"] as? String, "build")
+        XCTAssertEqual(sent.map { $0["interrupted_runs"] as? Int }, [1, 1])
+    }
+
+    /// While a run works, the step it reached is on disk.
+    func testTheRunningStepIsRememberedWhileTheRunWorks() throws {
+        let account = try account()
+        try neverSynced(account)
+        let url = account.directory.appendingPathComponent("core/migration/report.json")
+        var steps: [String] = []
+        _ = try events(account, isStopped: {
+            if let data = try? Data(contentsOf: url),
+               let step = try? JSONDecoder().decode(DataCoreImportReportMemory.self, from: data).running,
+               steps.last != step { steps.append(step) }
+            return false
+        }, ending: .activated)
+        XCTAssertEqual(steps, ["session", "begin", "manifest", "build", "verify", "activate"])
+    }
+
+    /// A store that this version cannot read.
+    func testAnUnreadableStoreIsReportedOnce() throws {
+        let account = try account()
+        let directory = account.directory.appendingPathComponent("localDB", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try Data("not a database".utf8).write(to: directory.appendingPathComponent("LocalStore.sqlite"))
+        let sent = try events(account)
+        XCTAssertEqual(sent.count, 1)
+        XCTAssertEqual(sent.first?["outcome"] as? String, "source_unreadable")
+        XCTAssertEqual(sent.first?["source_problem"] as? String, "unreadable_store")
+        XCTAssertEqual(sent.first?["last_step"] as? String, "export")
+        XCTAssertNotNil(sent.first?["error_domain"])
+        XCTAssertTrue(try events(account).isEmpty)
     }
 
     // MARK: Witnesses

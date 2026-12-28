@@ -155,6 +155,7 @@ are out of scope.
 | `sync_attention_snapshot` | An entered problem is still present 24 hours after entry or the last snapshot; the entry properties plus `age_seconds` since entry. Not sent on the data core's integration branch, which removed the reporter with the legacy engine (`docs/phi-data-core.md`, "The removal of the legacy layers") | `Sources/Sync/SyncAttentionReporter.swift` |
 | `sync_attention_cleared` | An entered problem has been absent for 60 seconds; the entry properties plus `duration_seconds` since entry and `cleared_by` (`resolved` / `upgrade`). Not sent on the data core's integration branch, which removed the reporter with the legacy engine (`docs/phi-data-core.md`, "The removal of the legacy layers") | `Sources/Sync/SyncAttentionReporter.swift` |
 | `data_core_import_check_finished` | Builds with `PHI_DATA_CORE_IMPORT_CHECK` only: the background check of whether the signed-in account's legacy store would import into the data core ended, was skipped, or an earlier run never finished; at most once per account, app build and core revision. See [Data core import check](#data-core-import-check). Not sent on the data core's integration branch, where no configuration compiles the check (`docs/data-core-import-check.md`) | `Sources/DataCore/ImportCheck/DataCoreImportCheck.swift` |
+| `data_core_import_finished` | An import of an account's (or the guest's) legacy store into the data core ended, or an earlier run of it never ended by itself; once for each different end per app build and source, not at every launch. See [Data core import](#data-core-import) | `Sources/DataCore/LegacyExport/DataCoreImportReport.swift` |
 | *Framework-originated events* | Received through the bridge delegate; see [Framework-originated events](#framework-originated-events) | `Sources/ChromiumBridge/ChromiumAnalyticsRelay.swift` |
 
 For `highlight_link_copied`, the fraction of events with `is_short_link = true`
@@ -209,6 +210,49 @@ name, identifier, URL or account. Their dedupe rules and the reasons that also r
 macOS System Settings is not observable as a user action inside the running
 process; the next launch's `user_defaults_snapshot.app_language` reports the
 language actually active for that process.
+
+## Data core import
+
+`data_core_import_finished` reports how one attempt to import an account's
+legacy store into the data core ended ([Phi data core](phi-data-core.md), "The
+import of legacy data"). It carries numbers and closed names only: never a
+title, address, name, identifier, path or account, and nothing that says which
+Space or Profile. Users with metrics reporting off are reported anonymously, as
+for every native event. The build is told by the automatic `$app_namespace`
+(Canary or release) and `$app_version`.
+
+One app build reports the same end of the same source once, however often the
+import is tried again: the end is `outcome`, with `last_step` for `failed`, and
+`failure`. A run that a sign-out or quit stopped in time reports nothing.
+
+| Property | When | Type and values |
+| --- | --- | --- |
+| `outcome` | always | String: `completed` (the data is the core's now), `refused` (the core refused the store: it needs a repair), `not_mountable` (the core would not open the result), `source_unreadable` (the legacy store cannot be read), `failed` (a step failed), `interrupted` (an earlier run never ended by itself: quit, crash or kill; the run that sends it goes on and reports its own end) |
+| `report_version` | always | Integer, `1`; raised when this event's meaning changes |
+| `core_version`, `core_abi` | always | Strings: the linked core's version (`0.8.0`) and ABI (`1.71`), or `unknown` |
+| `is_guest` | always | Boolean: the guest's store, not an account's |
+| `resumed` | always | Boolean: this run went on with an attempt that an earlier run began |
+| `interrupted_runs` | always | Integer: runs of this import, by this build, that never ended by themselves |
+| `duration_seconds` | not `interrupted` | Number, one decimal: this run, without earlier ones |
+| `last_step` | not `completed` | String: `discovery`, `defaults`, `session`, `begin`, `export`, `manifest`, `chunks`, `build`, `verify`, `activate`, `claim`, `abort`; for `interrupted` the step that the lost run had reached |
+| `failure` | `failed` | String: `host_error`, `session_not_opened`, `not_submitted`, `not_polled`, `not_taken`, `no_status`, `unknown_core_store`, `too_many_steps`, `verification_failed`, `invalid_export`, `unexpected_stage_<stage>`, `answer_<outcome>` (names of the core's schema) |
+| `error_domain`, `error_code` | an error of the system or the app is behind the end | String: the error's domain, for a Swift error its type's name; integer: its code |
+| `source_problem` | `source_unreadable` | String: `two_stores`, `unreadable_files`, `no_store`, `unreadable_store`; absent when the answer is an earlier run's |
+| `export_problem` | `failure` is `invalid_export` | String: the core's `LegacyExportProblem` |
+| `mismatch_total`, `mismatch_fields` | `failure` is `verification_failed` | Integer; list of at most 20 strings `Entity.property` of the legacy schema |
+| `mount_refusal` | `not_mountable` | String: the core's `MigrationMountRefusal` |
+| `refusal_<class>`, `refusal_total` | `refused` | Integers: records per refusal class of the core (`dangling_reference`, `wrong_kind`, `folder_cycle`, `duplicate_identity`, `default_space`, `unsupported_value`, `unplaced`, `profile_deletion_in_progress`, `pin_scope_migration_pending`, `pin_identity_divergent`, `sync_state_unsupported`), and their sum |
+| `refusal_details` | the core answered the build step in this run | List of at most 64 strings `"<reason>:<record kind>:<count>"`: decimal codes of `MigrationRefusalReason` and `MigrationRecordKind` in the linked core's `include/phi_host.proto`, sorted by the codes; empty when nothing was refused |
+| `refusal_details_truncated` | with `refusal_details` | Boolean: entries beyond 64 were cut |
+| `dispositions` | the core answered the build step in this run | What the import changed or left out: list of at most 64 strings `"<reason>:<record kind>:<action>:<count>"` (the action is a code of `MigrationDispositionAction`: 1 left out because the legacy client did not show it, 2 repaired, 3 sync bookkeeping dropped, 4 left out although shown, 5 a pending deletion given up); empty for a healthy store |
+| `dispositions_truncated` | with `dispositions` | Boolean: entries beyond 64 were cut |
+| `shown_differences` | the core compared, in this run | How what the import shows differs from what the legacy client showed: list of strings `"<surface>:<kind>:<count>"` (codes of `MigrationShownSurface` and `MigrationShownDifferenceKind`); empty when both show the same |
+| `shown_difference_total` | with `shown_differences` | Integer: the sum of the counts |
+| `store_size_bucket` | the source was read | String: `lt_1mb`, `1mb_10mb`, `10mb_100mb`, `100mb_1gb`, `ge_1gb`: the legacy store with its sidecars and sync files |
+| `has_sync_state` | the source was read | Boolean: listed `sync/` files exist |
+| `store_format`, `other_sync_entries` | the export began | Integers: the legacy store format (15 is the last); entries of `sync/` that the import does not know |
+| `rows_profile`, `rows_space`, `rows_tab`, `rows_url_rule`, `rows_data_settings`, `rows_file_part`, `rows_default` | this run built, read or sent the export | Integers: exported records by kind |
+| `rows_tab_archive`, `rows_tab_archive_preference`, `rows_tab_archive_activity` | the store was read | Integers: rows that the core does not hold; the app carries the archives over itself |
 
 ## Data core import check
 

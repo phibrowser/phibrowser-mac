@@ -1440,6 +1440,25 @@ the attempt and begins again, so a later build never activates a target that an 
 | `TARGET_NOT_MOUNTABLE` (since M6-4 no longer every synced account; below) | `importWaitsForSync` | "…can be imported by a later version. Your data is unchanged." |
 | Verification failed, invalid export, unreadable copy, any failed step (tried again by "Try Again" and at the next bind, except the unreadable copy) | `importFailed` | "…couldn’t be imported. Your data is unchanged." |
 
+**The report.** Each end of an import is one PostHog event, `data_core_import_finished`
+([Analytics](analytics.md#data-core-import) lists the properties): the driver fills a
+`DataCoreImportReport` as it goes and hands it to `AccountDataCore`, which sends it. It holds
+numbers and closed names only: no title, address, name, identifier or path of the user's data, and
+nothing that says which Space or Profile. What the core says in one answer only (the refusal
+details and dispositions of the build, the shown differences of the verification) is taken from
+that answer. `core/migration/report.json` (`DataCoreImportReportMemory`) keeps, for this build and
+this source, the ends that were already reported and the step that a run has reached:
+
+- An end that repeats (a failure tried again at every launch, a refusal answered from the marker)
+  is reported once for a build and source; another build or a changed source reports it again.
+- A run that never ended by itself (a quit that did not leave it time to stop, a crash, a kill) is
+  found by the next run, which reports `interrupted` once with the step it had reached, goes on and
+  reports its own end. A run that a close stopped in time reports nothing; the next run's report
+  says `resumed`.
+- An activation is always reported, and removes the file with the driver's other files. A crash
+  between the claim and the event loses that event. A file that cannot be written loses no event
+  but may repeat one.
+
 After the import, a round that cannot send an item of this Mac for want of its local state
 (core ABI 1.57, `SYNC_PROBLEM_LOCAL_STATE_MISSING`) shows in the Sync pane's problem line as
 "Some items on this Mac can’t be sent yet", and the round log names it (`localStateMissing`); such a

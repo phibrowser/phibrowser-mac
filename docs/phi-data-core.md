@@ -33,32 +33,42 @@ Install the core before the first client build, and again after the pin moves:
 sh scripts/download_phi_data_core.sh
 ```
 
-On the branch `feat/profile-out-of-account` (2026-12-25) the pin is a source pin
-(`source_only: true`) of the core's unreleased commit `ce95eed` of its private development
-repository (ABI 1.71, data schema 13): `MakeProfileDeviceOnly` and the Profile rows'
-`in_account` and `leaving_account` (see "Converting a Profile between the user and the
-agents"). Since `ce95eed` (no ABI change) the core also adopts by itself a Profile that
-another device added while this Mac was closed: the first round after a launch brings it
-just after the launch's own Profile pass, and the core now asks for a pass again thirty
-seconds later instead of waiting for a round that the user asks for (a device run of
-2026-12-25 saw "Waiting to sync" until Sync Now). It is built locally: the sibling `../phi-data-core` is a link to a checkout of
-that commit with its built binding, and the download script cannot install it. A release
-pin replaces it once the core releases that work. Before that branch, since 2026-12-20,
-the pin named the core's public release `v0.7.0` (public revision `aa256d5`, ABI 1.70): an
-import shows what the legacy client showed and says what it dropped or changed (see
-"Import as shown" below). The release before it, `v0.6.0`
-(`a64c90f`, ABI 1.69), brought a third answer to the device key effects for a secret
-store that cannot be read now (`deviceKeyUnavailable`, ABI 1.67; see "Effects the app
-answers"), a call that derives a device key's public key (ABI 1.68, not used here), and
-an import that drops a deleted URL rule of a missing Space when nothing of it is owed to
-the account, where it refused the store before, with a refusal detail in its report that
-this line does not read (ABI 1.69). The releases before that were
-`v0.5.0` (`823f8e2`, ABI 1.66), whose `SetSpaceTheme` can keep a Space's palette
-(`keep_palette`, which the launch's pin of the global theme sends), `v0.4.0`
-(`b8de1a0`, ABI 1.65), which holds the Space palette fix, and `v0.3.0` (`580d488`,
-ABI 1.64). A build needs neither the core's internal repository
-nor a Rust toolchain. An existing sibling must be a clean clone of the pinned commit;
-the script asks for anything else to be moved away.
+The script reads `PackageCollection/PhiDataCore.pin.json` and installs a shallow clone of the
+pinned tag, whose commit must be the pinned revision, and the release asset
+`PhiCore.xcframework.zip`, whose SHA-256 must be the pinned one before it is unpacked into
+`bindings/swift/PhiCore.xcframework`. It records the asset's SHA-256 beside the library
+(`release-asset.sha256`): a library of the pinned revision from another asset, or without that
+record (a local build), is replaced by the pinned asset. It ends with the pin check, never
+overwrites a directory that is not a clean clone of the pinned commit, and asks for anything
+else to be moved away. It needs `curl`, `git`, `ditto`, `shasum` and `/usr/bin/python3`, no
+credentials and no Rust toolchain. `PHI_DATA_CORE_DIR` names another destination for a trial;
+the build uses only the sibling.
+
+**Official builds.** The release tooling runs that script before it builds a configuration whose
+xcconfig holds the exact line `PHI_DATA_CORE_IMPORT_CHECK = YES` (`Release` and
+`Release-Canary`), and it needs a pin with a release. The name comes from the background import
+check that the development line had before the cutover. The check is removed and nothing in the
+build reads the setting or the environment variable of that name, so a build is the same with
+and without them. The two lines stay until the tooling recognises the core in another way:
+without them an official build would not install the core and would fail to resolve its packages.
+
+**Architectures.** The core's library is arm64 only, as `Phi Framework` is, and the official
+builds pass `ARCHS=arm64`. A Release build for both architectures does not link.
+
+**The pin now** is a source pin (`source_only: true`) of the core's unreleased commit `82f8b89`
+(ABI 1.71, data schema 13): `MakeProfileDeviceOnly` and the Profile rows' `in_account` and
+`leaving_account` ("Converting a Profile between the user and the agents"), and the adoption,
+without a round that the user asks for, of a Profile that another device added while this Mac was
+closed. The download script cannot install a source pin; a release pin replaces it before the
+merge into `dev`.
+
+| Release before it | What it brought |
+| --- | --- |
+| `v0.7.0` (`aa256d5`, ABI 1.70) | An import shows what the legacy client showed and says what it dropped or changed ("Import as shown") |
+| `v0.6.0` (`a64c90f`, ABI 1.69) | A third answer to the device key effects for a secret store that cannot be read now (`deviceKeyUnavailable`, ABI 1.67); a call that derives a device key's public key (1.68, not used here); the refusal detail of an import (1.69) |
+| `v0.5.0` (`823f8e2`, ABI 1.66) | `SetSpaceTheme` can keep a Space's palette (`keep_palette`, which the launch's pin of the global theme sends) |
+| `v0.4.0` (`b8de1a0`, ABI 1.65) | The Space palette fix |
+| `v0.3.0` (`580d488`, ABI 1.64) | The first release that this code pinned |
 
 A commit of the core that has no release yet can be pinned from a local build: in a
 clean sibling checkout at that commit run `bash scripts/setup_host_tools.sh` once and
@@ -1346,22 +1356,46 @@ them for a proven account and keeps them as evidence otherwise); the parked devi
 read. Handles are the entity's
 letter and an ordinal in a fixed order. Chunks fill up to 4,096 records and 8 MiB.
 
-The Mac exporter omits a stale hidden bookmark root when a non-default Space already
-has a valid root and the empty placeholder belongs to a different Profile. The old
-bookmark list selects both the Space and its owning Profile, so that placeholder was
-unreachable. The filter applies before assigning export handles, including the
-Profile's tab list. Linked roots, child folders, folders with children, and folders
-with sync identities or edit stamps remain subject to the normal import checks.
-The original store stays intact. A changed app build retries an earlier refusal.
+**Rows left out of the export.** The exporter (`DataCoreLegacyExport.tabsForExport`) leaves out the empty hidden
+bookmark roots that no legacy bookmark list can show. Exported, each would
+have refused the whole store with a core before ABI 1.70; a later core leaves it
+out itself. A row is left out when all of these
+hold:
 
-The exporter also omits the empty hidden root of a Profile that no longer has a row.
-The legacy deletion of a Profile (`deleteProfileRowCascadeThrowing`) removes the
-Profile's row and its rows without a Space; the Profile's root is stamped with the
-default Space, so it stays, with its relationship emptied. Exported, each such root is
-refused three times (`dangling_reference`, `wrong_kind`, `unplaced`). The same
-conditions apply as above: no children, no link, no sync identity, no edit stamp. Both
-cases share `DataCoreLegacyExport.tabsForExport`, which the development line's import
-check uses as well.
+1. It is a root folder as `LocalStore.bookmarkRoot` makes it: no parent, index
+   0, the folder placeholder address, the Phi source, no override title. The
+   title is not compared, because it is localized when the root is made.
+2. It holds nothing and was never synced or edited: no children, no sync
+   identity, no edit stamp, and a GUID that no other row has.
+3. No Profile or Space names it as its bookmark root.
+4. No bookmark list shows it. A Space's list selects the rows whose `profile`
+   relationship is the Space's Profile and whose `spaceId` is the Space's ID,
+   so the row is left out only when no Space has its `spaceId` together with
+   the Profile of its relationship (or its relationship is empty).
+
+| Leftover | How it arises | What the core answered |
+| --- | --- | --- |
+| The root of a Space under another Profile, beside the Space's real root | The Space moved to another Profile, or a window of another Profile (an agent's shadow window, a kiosk window) bound a bookmark list to the Space | `unplaced`, one per root |
+| The hidden root of a Profile that no longer has a row | The user deleted the Profile. `deleteProfileRowCascadeThrowing` removes the Profile's row and its rows without a Space; the root is stamped with the default Space and stays, its relationship emptied | `dangling_reference`, `wrong_kind` and `unplaced`, one of each per root |
+| A root of a Space that no longer exists | `bookmarkRoot(…createIfNeeded: true)` does not check that the Space exists (the import writers do); a bookmark list bound late to a Space whose deletion already ran (`createDefaultRootDir`) makes it | `unplaced` and `dangling_reference`, one of each per root |
+| The root of a Profile whose row was deleted and created again | The deletion keeps the root, its relationship emptied; `profile(with:…createIfNeeded: true)` creates the Profile's row again without linking it | `unplaced` and `wrong_kind`, one of each per root |
+
+What stays in the export and is judged by the core (which, since ABI 1.70, leaves
+out what no legacy list shows): every root that
+holds a bookmark or folder, was synced or edited, or is named by a Profile or
+Space; an empty unlinked root that a Space's list does show (a duplicate root,
+or the root of a Space that has not linked it yet, which the list shows as its
+root); every Pin, Pin backup and URL rule (the core itself drops a deleted URL
+rule of a Space that no longer exists when nothing is owed to the account, and
+refuses it only while its deletion is still owed). Such a root cannot be filled by sync
+or an import either: both write only into a Space that exists for the root's
+Profile (`importTargetSpaceIsWritable`, and the sync landing's own check), and
+they link the root they write into. So nothing a user can see or made is left
+out. The store itself is never changed, and `rows_tab` counts the exported
+rows.
+
+The rule and the core's answers are witnessed with synthetic stores
+(`LegacyLeftoverTests`, `LegacyImportTests`).
 
 **Import as shown (2026-12-16, core ABI 1.70).** The core no longer refuses a store whose
 content it can read: it imports a malformed store as the legacy client showed it, leaves out
@@ -3429,7 +3463,7 @@ the merge; how they are realised is the implementer's.
 
 | Dev change | On this branch |
 | --- | --- |
-| The data core import check (`55e63040`, `f7025995`; [Data core import check](data-core-import-check.md)): official builds of dev export the live legacy store and run the core's import in a temporary directory, then report an analytics event | **Not compiled in any configuration.** This branch imports the legacy store for real at the bind ("The import of legacy data"), so the check would repeat it and report from builds of another kind. Dev's files stay in the tree byte for byte (`Sources/DataCore/ImportCheck`, `Tests/DataCoreImportCheck`, `build-scripts/test-data-core-import-check.sh`, `scripts/check_data_core_import_check_debug_only.py`, the two pin input lists, the `#if PHI_DATA_CORE_IMPORT_CHECK` start in `AppController`), so that later merges of dev stay quiet. `Configs/Shared.xcconfig` pins `PHI_DATA_CORE_IMPORT_CHECK_ENABLED = NO` for every configuration, where dev derives it from `PHI_DATA_CORE_IMPORT_CHECK`; `Release.xcconfig` and `Release-Canary.xcconfig` keep dev's `PHI_DATA_CORE_IMPORT_CHECK = YES`, which then changes nothing, and so does the same setting on the command line. The exclusion list for `NO` names `DataCoreImportCheck*.swift` only: dev also excludes `DataCoreLegacyExport.swift`, which this branch's import uses |
+| The data core import check (`55e63040`, `f7025995`): official builds of dev export the live legacy store and run the core's import in a temporary directory, then report an analytics event | (The cutover removed the check on 2026-12-27; what follows was so until then.) **Not compiled in any configuration.** This branch imports the legacy store for real at the bind ("The import of legacy data"), so the check would repeat it and report from builds of another kind. Dev's files stay in the tree byte for byte (`Sources/DataCore/ImportCheck`, `Tests/DataCoreImportCheck`, `build-scripts/test-data-core-import-check.sh`, `scripts/check_data_core_import_check_debug_only.py`, the two pin input lists, the `#if PHI_DATA_CORE_IMPORT_CHECK` start in `AppController`), so that later merges of dev stay quiet. `Configs/Shared.xcconfig` pins `PHI_DATA_CORE_IMPORT_CHECK_ENABLED = NO` for every configuration, where dev derives it from `PHI_DATA_CORE_IMPORT_CHECK`; `Release.xcconfig` and `Release-Canary.xcconfig` keep dev's `PHI_DATA_CORE_IMPORT_CHECK = YES`, which then changes nothing, and so does the same setting on the command line. The exclusion list for `NO` names `DataCoreImportCheck*.swift` only: dev also excludes `DataCoreLegacyExport.swift`, which this branch's import uses |
 | The conditional `PhiDataCore` package of dev's `PackageCollection/Package.swift` (named only when the build's environment holds `PHI_DATA_CORE_IMPORT_CHECK=YES`) | Not taken: the manifest names the package for every build, as before ("Dependency") |
 | Dev's pin check build phase (it checks only in builds with the check, reads its inputs from `scripts/data-core-pin-inputs-YES.xcfilelist` or the empty `-NO` list, and compares `DataCoreImportCheck.pinnedCoreRevision` with the pin) | Not taken: the branch's phase (same object in the project) runs in every build with its own inputs and checks the pin only. The two input lists are in the tree and named by nothing. `DataCoreImportCheck.pinnedCoreRevision` names dev's core `v0.2.0`; nothing here compares it |
 | Dev's pin `v0.2.0` and its copies of `scripts/check_phi_data_core.py`, `scripts/download_phi_data_core.sh` and their two tests | The branch's: the pin stays `v0.4.0`. The branch's four scripts were dev's plus `source_only` pins (`--pin-source`); `PHI_DATA_CORE_DIR` and the asset record were on both. Nothing of dev's is lost |

@@ -1,7 +1,6 @@
 #!/bin/sh
-# Installs the pinned Phi data core beside this repository for builds with the
-# data core import check (docs/data-core-import-check.md, "What an official
-# build needs"):
+# Installs the pinned Phi data core, which every build of the app needs, beside
+# this repository (docs/phi-data-core.md, "Dependency"):
 #
 #   1. a shallow clone of the pinned tag of the public repository, whose commit
 #      must be the pinned revision (the Swift package `bindings/swift`, its

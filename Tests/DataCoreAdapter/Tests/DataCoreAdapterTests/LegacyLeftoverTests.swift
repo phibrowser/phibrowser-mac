@@ -1,21 +1,24 @@
 // Copyright 2026 Phinomenon Inc.
 import Foundation
+import PhiDataCore
 import SwiftData
 import XCTest
 
-@testable import DataCoreImportCheck
+@testable import DataCoreAdapter
 
-/// Legacy store leftovers and what the import check makes of them. Each test
+/// Legacy store leftovers and what the import makes of them. Each test
 /// writes, in a temporary synthetic store, the rows that a legacy client code
-/// path leaves behind, runs the check's driver with the linked core and
-/// asserts that the store would import, shows what the legacy client showed,
-/// and what the import would leave out or repair. The empty roots that no
+/// path leaves behind, runs the import with the linked core and asserts that
+/// the store is imported, shows what the legacy client showed, and what the
+/// import left out or repaired. The empty roots that no
 /// list can show are left out of the export
 /// (`DataCoreLegacyExport.tabsForExport`); the tests named `testAn…IsLeftOut`
 /// show that. Every other leftover is exported, and the core (ABI 1.70)
 /// leaves out what no legacy list showed; an earlier core refused the store.
-final class LeftoverReproductionTests: XCTestCase {
+final class LegacyLeftoverTests: XCTestCase {
     private var roots: [URL] = []
+    /// The report of each device's one import.
+    private var reports: [URL: DataCoreImportReport] = [:]
 
     override func tearDown() {
         roots.forEach { try? FileManager.default.removeItem(at: $0) }
@@ -24,7 +27,6 @@ final class LeftoverReproductionTests: XCTestCase {
 
     private struct Device {
         let dataRoot: URL
-        let workRoot: URL
         let directory: URL
     }
 
@@ -38,9 +40,7 @@ final class LeftoverReproductionTests: XCTestCase {
                                                 withIntermediateDirectories: true)
         try Data("{\"manifestVersion\":1,\"activeStoreFormatVersion\":15,\"backups\":[]}".utf8)
             .write(to: directory.appendingPathComponent("localDB/LocalStoreCompatibility.json"))
-        return Device(dataRoot: dataRoot,
-                      workRoot: root.appendingPathComponent("Caches/data-core-import-check", isDirectory: true),
-                      directory: directory)
+        return Device(dataRoot: dataRoot, directory: directory)
     }
 
     private static func date(_ seconds: Double) -> Date { Date(timeIntervalSinceReferenceDate: 780_000_000 + seconds) }
@@ -89,8 +89,8 @@ final class LeftoverReproductionTests: XCTestCase {
         func root(_ guid: String, profileID: String, space: String, owner: ProfileModel?,
                   title: String = "Bookmarks") -> TabDataModel {
             let tab = TabDataModel(title: title, guid: guid, index: 0, url: URL(string: "https://bookmark.phi/folder")!,
-                                   favicon: nil, createdDate: LeftoverReproductionTests.date(60),
-                                   updatedDate: LeftoverReproductionTests.date(60))
+                                   favicon: nil, createdDate: LegacyLeftoverTests.date(60),
+                                   updatedDate: LegacyLeftoverTests.date(60))
             tab.type = TabDataType.bookmarkFolder.rawValue
             tab.profileId = profileID
             tab.spaceId = space
@@ -103,8 +103,8 @@ final class LeftoverReproductionTests: XCTestCase {
         @discardableResult
         func bookmark(_ guid: String, parent: TabDataModel) -> TabDataModel {
             let tab = TabDataModel(title: "Page", guid: guid, index: 0, url: URL(string: "https://example.com/page")!,
-                                   favicon: nil, createdDate: LeftoverReproductionTests.date(70),
-                                   updatedDate: LeftoverReproductionTests.date(70))
+                                   favicon: nil, createdDate: LegacyLeftoverTests.date(70),
+                                   updatedDate: LegacyLeftoverTests.date(70))
             tab.type = TabDataType.bookmark.rawValue
             tab.profileId = parent.profileId
             tab.spaceId = parent.spaceId
@@ -117,8 +117,8 @@ final class LeftoverReproductionTests: XCTestCase {
         @discardableResult
         func pin(_ guid: String, profileID: String?, space: String?, owner: ProfileModel?) -> TabDataModel {
             let tab = TabDataModel(title: "Pinned", guid: guid, index: 0, url: URL(string: "https://pinned.example/")!,
-                                   favicon: nil, createdDate: LeftoverReproductionTests.date(80),
-                                   updatedDate: LeftoverReproductionTests.date(80))
+                                   favicon: nil, createdDate: LegacyLeftoverTests.date(80),
+                                   updatedDate: LegacyLeftoverTests.date(80))
             tab.type = TabDataType.pinnedTab.rawValue
             tab.profileId = profileID
             tab.spaceId = space
@@ -129,34 +129,43 @@ final class LeftoverReproductionTests: XCTestCase {
         }
     }
 
-    private func run(_ device: Device) -> DataCoreImportCheckDriver.Report {
-        var configuration = DataCoreImportCheckDriver.Configuration()
-        configuration.copyRetryDelays = [0]
-        return DataCoreImportCheckDriver(
-            accountDirectory: device.directory, dataRoot: device.dataRoot, workRoot: device.workRoot,
-            backend: "staging", storageID: "synthetic-account", configuration: configuration,
-            isCancelled: { false }, devicePersistentDomain: { [:] }).run()
+    /// The import of the device's store, run once: an imported store is not
+    /// imported again.
+    private func run(_ device: Device) -> DataCoreImportReport {
+        if let report = reports[device.directory] { return report }
+        DataCoreDeviceDefaultsSeal.ensure(dataRoot: device.dataRoot, persistentDomain: { [:] })
+        var sent: [DataCoreImportReport] = []
+        _ = DataCoreMigrationDriver(
+            accountDirectory: device.directory, backend: "staging", storageID: "synthetic-account", appBuild: "1",
+            isStopped: { false }, devicePersistentDomain: { [:] }, onReport: { sent.append($0) }).run()
+        XCTAssertEqual(sent.count, 1)
+        let report = sent.first ?? DataCoreImportReport()
+        reports[device.directory] = report
+        return report
     }
 
     /// The tab rows that reached the export.
     private func exportedTabs(_ device: Device) -> UInt64? { run(device).rows[.macTab] }
 
-    /// What the import would change or leave out, as (reason, record kind,
+    /// What the import changed or left out, as (reason, record kind,
     /// action, count) codes in the core's order: action 1 is left out because
     /// no legacy list shows it, 2 repaired.
     private func dispositions(_ device: Device) -> [[UInt64]]? {
-        run(device).dispositions?.map { [UInt64($0.reason), UInt64($0.record), UInt64($0.action), $0.count] }
+        run(device).dispositions?.map {
+            [UInt64($0.reason.rawValue), UInt64($0.record.rawValue), UInt64($0.action.rawValue), $0.count]
+        }
     }
 
-    /// The refusal counts by class code, or nil when the store would import;
+    /// The refusal counts by class code, or nil when the store was imported;
     /// then the import shows what the legacy client showed.
     private func refusals(_ device: Device, file: StaticString = #filePath, line: UInt = #line) -> [Int: UInt64]? {
         let report = run(device)
         switch report.outcome {
-        case .wouldImport:
+        case .completed:
             XCTAssertEqual(report.shownDifferences, [], file: file, line: line)
             return nil
-        case .needsRepair(let counts): return counts
+        case .refused:
+            return Dictionary(report.refusals.map { ($0.class.rawValue, $0.count) }, uniquingKeysWith: +)
         default:
             XCTFail("unexpected outcome \(report.outcome)", file: file, line: line)
             return [:]
@@ -165,15 +174,15 @@ final class LeftoverReproductionTests: XCTestCase {
 
     // MARK: Controls
 
-    func testTheBaseStoreWouldImport() throws {
+    func testTheBaseStoreIsImported() throws {
         let device = try device()
         try store(device) { _, _ in }
         XCTAssertNil(refusals(device))
     }
 
     /// A soft-deleted rule whose Space still exists is accepted: the refusal
-    /// of the reproduction below comes from the missing Space alone.
-    func testASoftDeletedRuleOfALiveSpaceWouldImport() throws {
+    /// of an earlier core below came from the missing Space alone.
+    func testASoftDeletedRuleOfALiveSpaceIsImported() throws {
         let device = try device()
         try store(device) { context, _ in
             context.insert(SpaceURLRule(id: "rule-live", spaceId: "work", host: "live.example", sortOrder: 0,
@@ -349,12 +358,12 @@ final class LeftoverReproductionTests: XCTestCase {
         XCTAssertEqual(dispositions(device), [[8, 9, 1, 1]])
     }
 
-    // MARK: Combinations of the reports' counts
+    // MARK: Combinations that earlier reports counted
 
     /// One unplaced and one dangling reference: on core 0.2.0 without the
     /// exporter's rule above, a soft-deleted rule of a deleted Space beside a
     /// stale root of another title gave exactly that; now the root is left
-    /// out and the core drops the rule, so the store would import.
+    /// out and the core drops the rule, so the store is imported.
     func testARuleBesideAStaleRootOfTheEarlierReportsNowImports() throws {
         let device = try device()
         try store(device) { context, base in

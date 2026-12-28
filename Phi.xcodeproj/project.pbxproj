@@ -9,11 +9,6 @@
 /* Begin PBXBuildFile section */
 		CA7DF0170000000000000003 /* ShareTechMono-Regular.ttf in Copy Fonts */ = {isa = PBXBuildFile; fileRef = CA7DF0170000000000000001 /* ShareTechMono-Regular.ttf */; };
 		CA7DF0170000000000000004 /* ShareTechMono-OFL.txt in Copy Fonts */ = {isa = PBXBuildFile; fileRef = CA7DF0170000000000000002 /* ShareTechMono-OFL.txt */; };
-		DC1C00000000000000000002 /* DataCoreImportCheck.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC1C00000000000000000001 /* DataCoreImportCheck.swift */; };
-		DC1C00000000000000000004 /* DataCoreImportCheckDriver.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC1C00000000000000000003 /* DataCoreImportCheckDriver.swift */; };
-		DC1C00000000000000000006 /* DataCoreImportCheckScheduler.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC1C00000000000000000005 /* DataCoreImportCheckScheduler.swift */; };
-		DC1C00000000000000000008 /* DataCoreImportCheckLocalTrigger.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC1C00000000000000000007 /* DataCoreImportCheckLocalTrigger.swift */; };
-		DC1C0000000000000000000A /* DataCoreImportCheckLiveInputs.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC1C00000000000000000009 /* DataCoreImportCheckLiveInputs.swift */; };
 		0030C990F8B560D80EF61471 /* SpaceUndo/RenameUndoCommands.swift in Sources */ = {isa = PBXBuildFile; fileRef = DBE1CAEF53BA90CD72110713 /* SpaceUndo/RenameUndoCommands.swift */; };
 		032F940519944127A19A4AD6 /* ShortcutsStatusSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 02871C6C7E9D44C08F43D639 /* ShortcutsStatusSection.swift */; };
 		04FE4637EFE3A1396687DD63 /* AISettingsConnectorViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = D8FCAEAE328C802016D87943 /* AISettingsConnectorViewModel.swift */; };
@@ -1621,11 +1616,6 @@
 		DB90EAB144A61C14E0121401 /* SyncProfileMappingPause.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SyncProfileMappingPause.swift; sourceTree = "<group>"; };
 		DBE1CAEF53BA90CD72110713 /* SpaceUndo/RenameUndoCommands.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpaceUndo/RenameUndoCommands.swift; sourceTree = "<group>"; };
 		DC0A00000000000000000071 /* DataCoreLegacyExport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DataCoreLegacyExport.swift; sourceTree = "<group>"; };
-		DC1C00000000000000000001 /* DataCoreImportCheck.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DataCoreImportCheck.swift; sourceTree = "<group>"; };
-		DC1C00000000000000000003 /* DataCoreImportCheckDriver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DataCoreImportCheckDriver.swift; sourceTree = "<group>"; };
-		DC1C00000000000000000005 /* DataCoreImportCheckScheduler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DataCoreImportCheckScheduler.swift; sourceTree = "<group>"; };
-		DC1C00000000000000000007 /* DataCoreImportCheckLocalTrigger.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DataCoreImportCheckLocalTrigger.swift; sourceTree = "<group>"; };
-		DC1C00000000000000000009 /* DataCoreImportCheckLiveInputs.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DataCoreImportCheckLiveInputs.swift; sourceTree = "<group>"; };
 		DEBE00000000000000000002 /* DeveloperSettingViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeveloperSettingViewController.swift; sourceTree = "<group>"; };
 		DEBE00000000000000000003 /* DeveloperSettingHostingViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeveloperSettingHostingViewController.swift; sourceTree = "<group>"; };
 		DEBE00000000000000000004 /* DeveloperSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeveloperSettingsView.swift; sourceTree = "<group>"; };
@@ -3443,18 +3433,6 @@
 			path = Devices;
 			sourceTree = "<group>";
 		};
-		DC1C00000000000000000010 /* ImportCheck */ = {
-			isa = PBXGroup;
-			children = (
-				DC1C00000000000000000001 /* DataCoreImportCheck.swift */,
-				DC1C00000000000000000003 /* DataCoreImportCheckDriver.swift */,
-				DC1C00000000000000000009 /* DataCoreImportCheckLiveInputs.swift */,
-				DC1C00000000000000000007 /* DataCoreImportCheckLocalTrigger.swift */,
-				DC1C00000000000000000005 /* DataCoreImportCheckScheduler.swift */,
-			);
-			path = ImportCheck;
-			sourceTree = "<group>";
-		};
 		DEBE00000000000000000001 /* Developer */ = {
 			isa = PBXGroup;
 			children = (
@@ -3528,7 +3506,6 @@
 				DC0A00000000000000000065 /* DataCoreSyncBackend.swift */,
 				DC0A0000000000000000006D /* DataCoreAccountDeletion.swift */,
 				DC0A0000000000000000006F /* DataCoreHeldInput.swift */,
-				DC1C00000000000000000010 /* ImportCheck */,
 				DC0A00000000000000000075 /* LegacyExport */,
 				E2201CD37819E22BC9A5F2FC /* DeviceKeyStore.swift */,
 			);
@@ -3845,11 +3822,6 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				DC1C00000000000000000002 /* DataCoreImportCheck.swift in Sources */,
-				DC1C00000000000000000004 /* DataCoreImportCheckDriver.swift in Sources */,
-				DC1C00000000000000000006 /* DataCoreImportCheckScheduler.swift in Sources */,
-				DC1C00000000000000000008 /* DataCoreImportCheckLocalTrigger.swift in Sources */,
-				DC1C0000000000000000000A /* DataCoreImportCheckLiveInputs.swift in Sources */,
 				9043B2C7319C4AA4813373C7 /* TabArchiveSettingsView.swift in Sources */,
 				DA2484AC034A4B8B8720361A /* LocalArchiveProvider.swift in Sources */,
 				D5934BF56D9F4D0B9D519531 /* TabArchiveCoordinator.swift in Sources */,

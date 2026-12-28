@@ -1,4 +1,0 @@
-# Everything here is made by build-scripts/test-data-core-import-check.sh.
-.build/
-.deps/
-Package.resolved

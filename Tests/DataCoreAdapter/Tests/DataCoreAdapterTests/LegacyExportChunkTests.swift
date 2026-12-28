@@ -3,9 +3,9 @@ import Foundation
 import PhiDataCore
 import XCTest
 
-@testable import DataCoreImportCheck
+@testable import DataCoreAdapter
 
-/// How the export fills its chunks (docs/data-core-import-check.md): by the
+/// How the export fills its chunks (docs/phi-data-core.md): by the
 /// format's two bounds, exactly as a chunk measures when it is serialized
 /// whole, and in a time that grows with the records and not with their square.
 final class LegacyExportChunkTests: XCTestCase {

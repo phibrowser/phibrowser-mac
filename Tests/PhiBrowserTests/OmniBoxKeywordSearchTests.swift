@@ -55,6 +55,63 @@ final class OmniBoxKeywordSearchTests: XCTestCase {
         deliver([engineResult(keyword: "baidu", name: "Baidu")], query: "baidu", to: state)
     }
 
+    func testTabIntoASearchEngineAndBackspaceOutBounceTheBox() throws {
+        let (model, state) = try makeModel()
+        let controller = OmniBoxViewController(viewModel: model, state: state)
+        controller.prefersReducedMotion = { false }
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 680, height: 200),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentViewController = controller
+        defer { window.close() }
+        let layer = try XCTUnwrap(controller.view.layer)
+        let key = OmniBoxViewController.modeChangeBounceKey
+        let input = try XCTUnwrap(controller.view.subviews.first?.subviews.flatMap(\.subviews)
+            .compactMap { $0 as? OmniBoxTextField }.first)
+        let editor = NSTextView()
+        suggestBaidu(model, state)
+        editor.string = "baidu"
+        XCTAssertNil(layer.animation(forKey: key))
+        XCTAssertTrue(input.control(input.textFiled, textView: editor,
+                                    doCommandBy: #selector(NSTextView.insertTab(_:))))
+        XCTAssertEqual(model.selectedSearchEngine?.name, "Baidu")
+        XCTAssertNotNil(layer.animation(forKey: key))
+
+        layer.removeAnimation(forKey: key)
+        editor.string = ""
+        XCTAssertTrue(input.control(input.textFiled, textView: editor,
+                                    doCommandBy: #selector(NSTextView.deleteBackward(_:))))
+        XCTAssertNil(model.selectedSearchEngine)
+        XCTAssertNotNil(layer.animation(forKey: key))
+    }
+
+    func testEscapeLeavesASearchEngineForTheEmptyOmnibox() throws {
+        let (model, state) = try makeModel()
+        let controller = OmniBoxViewController(viewModel: model, state: state)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 680, height: 200),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentViewController = controller
+        defer { window.close() }
+        let input = try XCTUnwrap(controller.view.subviews.first?.subviews.flatMap(\.subviews)
+            .compactMap { $0 as? OmniBoxTextField }.first)
+        let editor = NSTextView()
+        let escape = #selector(NSResponder.cancelOperation(_:))
+        suggestBaidu(model, state)
+        editor.string = "baidu"
+        XCTAssertFalse(input.control(input.textFiled, textView: editor, doCommandBy: escape))
+        XCTAssertEqual(model.state.inputText, "baidu")
+        XCTAssertTrue(input.control(input.textFiled, textView: editor,
+                                    doCommandBy: #selector(NSTextView.insertTab(_:))))
+        model.updateInputText("weather")
+
+        XCTAssertTrue(input.control(input.textFiled, textView: editor, doCommandBy: escape))
+        XCTAssertNil(model.selectedSearchEngine)
+        XCTAssertEqual(model.state.inputText, "")
+        XCTAssertEqual(input.stringValue, "")
+        XCTAssertFalse(input.control(input.textFiled, textView: editor, doCommandBy: escape))
+    }
+
     func testPresentationRefreshesSpaceShortcutPreference() throws {
         var enabled = true
         var reads = 0
@@ -167,6 +224,7 @@ final class OmniBoxKeywordSearchTests: XCTestCase {
     func testSpaceKeyPreservesQueryAndLeavesInputMethodAndOtherWindowsAlone() throws {
         let (model, state) = try makeModel(spaceShortcutProvider: { true })
         let controller = OmniBoxViewController(viewModel: model, state: state)
+        controller.prefersReducedMotion = { false }
         controller.prepareForPresentation()
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 680, height: 200),
                               styleMask: [.titled], backing: .buffered, defer: false)
@@ -206,7 +264,9 @@ final class OmniBoxKeywordSearchTests: XCTestCase {
         XCTAssertTrue(window.firstResponder === editor)
         XCTAssertFalse(editor.hasMarkedText())
         input.selectToEnd()
+        XCTAssertNil(controller.view.layer?.animation(forKey: OmniBoxViewController.modeChangeBounceKey))
         XCTAssertTrue(controller.handleKeywordSearchSpaceKeyDown(try spaceEvent()))
+        XCTAssertNotNil(controller.view.layer?.animation(forKey: OmniBoxViewController.modeChangeBounceKey))
         XCTAssertEqual(model.selectedSearchEngine?.keyword, "bing.com")
         XCTAssertEqual(input.stringValue, query)
         XCTAssertEqual(editor.string, query)

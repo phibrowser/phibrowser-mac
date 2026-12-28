@@ -7,6 +7,44 @@ import Cocoa
 import Combine
 import SnapKit
 
+/// A glow that leaves the mode badge's outline, spreading as it fades out.
+final class OmniBoxBadgeGlowView: NSView {
+    static let animationKey = "omniBoxBadgeGlow"
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        clipsToBounds = false
+        layer?.shadowOffset = .zero
+        layer?.shadowOpacity = 0
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    /// Starts from the badge's resting shadow, `radius` wide.
+    func play(color: CGColor, from radius: CGFloat) {
+        guard let layer, !bounds.isEmpty else { return }
+        layer.shadowColor = color
+        layer.shadowPath = CGPath(roundedRect: bounds, cornerWidth: bounds.height / 2,
+                                  cornerHeight: bounds.height / 2, transform: nil)
+        let spread = CABasicAnimation(keyPath: "shadowRadius")
+        spread.fromValue = radius
+        spread.toValue = radius + 24
+        let fade = CAKeyframeAnimation(keyPath: "shadowOpacity")
+        fade.values = [0, 0.8, 0]
+        fade.keyTimes = [0, 0.15, 1]
+        let glow = CAAnimationGroup()
+        glow.animations = [spread, fade]
+        glow.duration = 0.8
+        glow.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        layer.add(glow, forKey: Self.animationKey)
+    }
+}
+
 class OmniBoxViewController: NSViewController {
     private let viewModel: OmniBoxViewModel
     private var cancellables = Set<AnyCancellable>()
@@ -89,6 +127,7 @@ class OmniBoxViewController: NSViewController {
     }()
 
     private let searchEngineBadge = NSView()
+    private let badgeGlow = OmniBoxBadgeGlowView()
     private let searchEngineLabel = NSTextField(labelWithString: "")
     private let keywordHintLabel = NSTextField(labelWithString: "")
     
@@ -102,6 +141,10 @@ class OmniBoxViewController: NSViewController {
     
     private weak var browserState: BrowserState?
     private let showsSwitchToTabHint: Bool
+
+    static let modeChangeBounceKey = "omniBoxModeChangeBounce"
+    var prefersReducedMotion: () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+    private var modeChangeBounceStart: CFTimeInterval = 0
     // MARK: - Initialization
     init(viewModel: OmniBoxViewModel, state: BrowserState?) {
         self.viewModel = viewModel
@@ -145,6 +188,14 @@ class OmniBoxViewController: NSViewController {
         }
     }
     
+    override func viewDidLayout() {
+        super.viewDidLayout()
+        // Changing mode also resizes the box, after its bounce has started.
+        if view.layer?.animation(forKey: Self.modeChangeBounceKey) != nil {
+            applyModeChangeBounce()
+        }
+    }
+
     override func viewDidDisappear() {
         super.viewDidDisappear()
         viewModel.reset()
@@ -163,6 +214,7 @@ class OmniBoxViewController: NSViewController {
         inputeAreaContainer.addSubview(searchEngineBadge)
         searchEngineBadge.addSubview(searchEngineLabel)
         inputeAreaContainer.addSubview(keywordHintLabel)
+        inputeAreaContainer.addSubview(badgeGlow, positioned: .below, relativeTo: nil)
         searchEngineBadge.wantsLayer = true
         searchEngineBadge.clipsToBounds = false
         searchEngineBadge.layer?.shadowOffset = .zero
@@ -257,6 +309,9 @@ class OmniBoxViewController: NSViewController {
             make.centerY.equalTo(iconImageView)
             make.height.equalTo(Self.searchEngineBadgeHeight)
             make.width.lessThanOrEqualTo(160)
+        }
+        badgeGlow.snp.makeConstraints { make in
+            make.edges.equalTo(searchEngineBadge)
         }
         searchEngineLabel.snp.makeConstraints { make in
             make.leading.trailing.equalToSuperview().inset(10)
@@ -371,9 +426,17 @@ class OmniBoxViewController: NSViewController {
               viewModel.acceptKeywordSearchWithSpace() else { return false }
         textField.updateDisplayText(viewModel.state.inputText)
         textField.selectToEnd()
+        playModeChangeBounce()
         return true
     }
     
+    /// Whether Escape belongs to the field: in a search engine or command mode
+    /// it leaves the mode there, after the input method, before it may close
+    /// the box.
+    var fieldTakesEscape: Bool {
+        viewModel.isInMode && textField.textFiled.currentEditor() != nil
+    }
+
     /// Routes submissions to `handler` instead of this window (see
     /// `OmniBoxViewModel.submissionURLHandler`); nil restores normal opens.
     /// A handed-off submission never switches to an open tab, so the hint
@@ -445,6 +508,7 @@ class OmniBoxViewController: NSViewController {
     private func updateKeywordSearchUI(engine: OmniBoxKeywordSearchEngine?, isCommandMode: Bool,
                                        hint: OmniBoxKeywordSearchEngine?) {
         updatePlaceholder()
+        let wasBadgeHidden = searchEngineBadge.isHidden
         if engine != nil {
             iconImageView.image = NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: nil)
         }
@@ -471,6 +535,43 @@ class OmniBoxViewController: NSViewController {
             }
             make.centerY.equalTo(iconImageView)
         }
+        if wasBadgeHidden, !searchEngineBadge.isHidden, !prefersReducedMotion() {
+            inputeAreaContainer.layoutSubtreeIfNeeded()
+            badgeGlow.play(color: accent.resolve(in: view).cgColor,
+                           from: searchEngineBadge.layer?.shadowRadius ?? 0)
+        }
+    }
+
+    /// Answers the key that enters or leaves a search engine or command mode.
+    private func playModeChangeBounce() {
+        guard !prefersReducedMotion() else { return }
+        modeChangeBounceStart = CACurrentMediaTime()
+        applyModeChangeBounce()
+    }
+
+    /// Arc's command bar bounce: a spring toward 0.95 (damping ratio 0.9,
+    /// response 0.7 s) cut off after 0.1 s and played back, so the whole box
+    /// dips about 1% and is back within 0.2 s.
+    private func applyModeChangeBounce() {
+        guard let layer = view.layer else { return }
+        let targetScale: CGFloat = 0.95
+        let response = 0.7, dampingRatio = 0.9
+        // AppKit does not anchor backing layers at their center, so the
+        // target carries the shift that keeps the box's center in place.
+        let center = CGPoint(x: (0.5 - layer.anchorPoint.x) * view.bounds.width,
+                             y: (0.5 - layer.anchorPoint.y) * view.bounds.height)
+        let target = CATransform3DScale(
+            CATransform3DMakeTranslation(center.x * (1 - targetScale), center.y * (1 - targetScale), 0),
+            targetScale, targetScale, 1)
+        let bounce = CASpringAnimation(keyPath: "transform")
+        bounce.stiffness = pow(2 * .pi / response, 2)
+        bounce.damping = 4 * .pi * dampingRatio / response
+        bounce.fromValue = NSValue(caTransform3D: CATransform3DIdentity)
+        bounce.toValue = NSValue(caTransform3D: target)
+        bounce.duration = 0.1
+        bounce.autoreverses = true
+        bounce.beginTime = layer.convertTime(modeChangeBounceStart, from: nil)
+        layer.add(bounce, forKey: Self.modeChangeBounceKey)
     }
     
     private func updateSuggestions(_ suggestions: [OmniBoxSuggestion]) {
@@ -545,18 +646,29 @@ class OmniBoxViewController: NSViewController {
 extension OmniBoxViewController: OmniBoxTextFieldDelegate {
     func omniBoxTextFieldDidReceiveTabEvent(_ textField: OmniBoxTextField) -> Bool {
         // Another Tab in command mode must not move focus out of the field.
-        if viewModel.isCommandMode || viewModel.enterCommandMode() { return true }
-        guard viewModel.acceptKeywordSearch() else { return false }
-        textField.updateDisplayText(viewModel.state.inputText)
-        textField.selectToEnd()
+        if viewModel.isCommandMode { return true }
+        if !viewModel.enterCommandMode() {
+            guard viewModel.acceptKeywordSearch() else { return false }
+            textField.updateDisplayText(viewModel.state.inputText)
+            textField.selectToEnd()
+        }
+        playModeChangeBounce()
         return true
     }
 
     func omniBoxTextFieldDidReceiveEmptyBackspaceEvent(_ textField: OmniBoxTextField) -> Bool {
-        if viewModel.exitCommandModeIfEmpty() { return true }
-        guard viewModel.exitKeywordSearchIfEmpty() else { return false }
-        textField.updateDisplayText(viewModel.state.inputText)
-        textField.selectToEnd()
+        if !viewModel.exitCommandModeIfEmpty() {
+            guard viewModel.exitKeywordSearchIfEmpty() else { return false }
+            textField.updateDisplayText(viewModel.state.inputText)
+            textField.selectToEnd()
+        }
+        playModeChangeBounce()
+        return true
+    }
+
+    func omniBoxTextFieldDidReceiveEscapeEvent(_ textField: OmniBoxTextField) -> Bool {
+        guard viewModel.leaveMode() else { return false }
+        playModeChangeBounce()
         return true
     }
 

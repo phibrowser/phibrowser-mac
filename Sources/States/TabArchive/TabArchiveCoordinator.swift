@@ -243,7 +243,7 @@ final class TabArchiveCoordinator {
                     // A Kiosk archive is silent: closing it must not hand focus back to the opener app.
                     // TODO: Chromium activates a Kiosk whose page shows a beforeunload prompt, so that
                     // close is not silent yet.
-                    (state.windowController as? KioskBrowserWindowController)?.returnApplication = nil
+                    (state.windowController as? KioskBrowserWindowController)?.keepFocusInPhiOnClose()
                 }
                 for member in members { closeTab(member) }
                 try await waitUntil(timeout: closeTimeout, paused: { state.windowController?.window?.attachedSheet != nil }) {

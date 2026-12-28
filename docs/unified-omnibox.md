@@ -195,8 +195,8 @@ does not make displayed rows stale.
 - Phi ranking is one layer, `ResultComposer`, run on `controller->result()`
   after each Chromium publish. It is pure functions over plain structs.
 - Ordinary rows keep their Chromium order. The composer may put one native row
-  on top, insert one block of native rows, append commands, hide plain history
-  duplicates and trim the tail.
+  or one command on top, insert one block of native rows and one of commands,
+  append commands, hide plain history duplicates and trim the tail.
 - Native rows are compared only with native rows.
 
 ### Native matching
@@ -222,7 +222,9 @@ Order among natives:
 
 `ComposeParams` defaults: `rank_mode = full`, `native_budget = 3`,
 `max_rows = 8`, strong-match length 3 Latin or 2 CJK characters,
-`command_budget = 2`, `min_command_chars = 2` (1 with CJK).
+`command_budget = 2`, `min_command_chars = 2` (1 with CJK),
+`command_block_budget = 2`, `command_weak_budget = 1`,
+`frequent_command_uses = 3`.
 
 1. **Gate.** `rank_mode = off`, keyword mode, `@` input or zero suggest: return
    Chromium's result unchanged.
@@ -248,15 +250,50 @@ Order among natives:
    a split action row.
 6. **Trim** to `max_rows` from the ordinary tail. Row 0 and the verbatim row
    are kept; Q1 natives only fill vacant slots.
-7. **Commands.** Up to `command_budget` commands go after the rows. When the
-   list is full, a command of Q2 or better replaces the last plain search
-   suggestion that is not row 0, not verbatim and not a split action parent.
-   The remaining commands only fill vacant slots and never replace a row: once
-   Chromium is done, or before that if the previous request ended with them,
-   so typing does not shrink and regrow the list.
+7. **Commands** (`PlaceCommands`, after the natives). Commands need
+   `min_command_chars` and are off for a forced query. Quality is 3 for a
+   title prefix and 2 when every input word starts a title word. Q1 is a weak
+   match, of three kinds: the input starts the title's initials (`os` for
+   "Open Settings"; one word of two or more letters), keywords are needed, or
+   an input of three or more characters (two for CJK) appears anywhere in the
+   title (`cat` in "Duplicate tab"). CJK titles have no spaces, so CJK input
+   inside a title is a weak match too: only the start of such a title is Q3.
+   Commands are ordered by
+   `(last chosen, quality, use count, kind of weak match, shorter title, id)`.
+   A command is strong when its title matches (Q2 or Q3) an input of
+   strong-match length, when it ran at least `frequent_command_uses` times, or
+   when it was the last choice for this input.
+   - **Top.** The first command takes row 0 as the default when it is strong,
+     no native took the top, and `D` is a search row or missing. Never when
+     `D` is a navigation row, when the last choice for this input was another
+     row, when the command must be picked explicitly
+     (`OmniboxCommand.canBeOmniboxDefault`), or in a document-bound (NTP)
+     session, whose client has not negotiated a default command.
+   - **Block.** Up to `command_block_budget` other strong commands go right
+     below the default row and the rows after it that search for what the user
+     typed: Chromium's verbatim row, or the past search with the same text
+     that replaces it. A slot left free there goes to the best remaining
+     command (`command_weak_budget`), so a short or weak match is visible but
+     never the default. The top and the block may push out the last ordinary
+     rows that are none of those rows.
+   - **Tail.** The rest go after the rows. `command_budget` counts the top
+     and the block as well, without limiting them: while fewer commands than
+     that are shown, one more may be appended. When the list is full, such a
+     command of Q2 or better replaces the last plain search suggestion that is
+     not one of those rows and not a split action parent. Commands past the
+     budget only fill vacant slots: once
+     Chromium is done, or before that if the previous request ended with them,
+     so typing does not shrink and regrow the list.
+   - In `fill_only` mode there is no top and no block.
 8. **Default.** Row 0 is the default when allowed. A native top uses its
-   inline completion unless inline is prevented or the open pin's current URL
-   differs from its pinned URL.
+   inline completion unless Chromium refused it (inline prevented, or the input
+   ends in a space) or the open pin's current URL differs from its pinned URL.
+   A command top has no inline text.
+
+**Trailing space.** Chromium does not let a row with an inline completion be
+the default when the input ends in whitespace, so `open` may complete to
+`open.spotify.com` while `open ` falls back to the search row, which a strong
+command can replace. Both inputs share one learning text.
 
 ### Stability
 
@@ -264,8 +301,9 @@ Chromium publishes several passes per keystroke. The composer adds no movement
 of its own:
 
 - the native candidate list is computed once per request;
-- within one input text, a native top stays on top while it is a candidate,
-  and an ordinary top cannot be taken later (late snapshot, refresh);
+- within one input text, a native or command top stays on top while it is a
+  candidate, and an ordinary top cannot be taken later (late snapshot,
+  refresh);
 - the native block keeps its position within a request, and later ordinary
   rows go below it;
 - commands shown earlier in a request keep their slot;
@@ -279,14 +317,18 @@ the last choice per normalized input (at most 256 bytes), in one JSON file per
 account and profile. It is outside SwiftData and the FIFO, so a write never makes
 results stale, and it is not synced.
 
-- Phi records the chosen native entity, or an ordinary row chosen while native
-  rows were shown.
+- Phi records the chosen native entity or command, or an ordinary row chosen
+  while native rows or a leading command were shown.
 - The snapshot carries the entries for the current candidates, within a
   256 KiB budget. If they do not fit, they are dropped; the snapshot is not.
 - Chromium uses the most recent entry from the last 90 days whose text starts
   with the input.
 - At most 2000 entries, 90-day expiry. Deleting browsing history removes entries
   in the same time range (`omniboxHistoryDeleted`).
+- The same file counts how often each command ran from the Omnibox (normal
+  search, command mode, NTP; not shortcuts or menus). The count is sent with
+  the command catalog. A command not run for 90 days starts again from zero;
+  deleting browsing history keeps the counts. Incognito windows do not count.
 
 ## Commands
 
@@ -294,18 +336,25 @@ The Mac Omnibox offers Phi commands
 ([BrowserState+OmniboxCommand.swift](../Sources/States/BrowserState+OmniboxCommand.swift)):
 Manage extensions, the split commands (add, vertical, left, top, remove), the
 appearance and layout switches, and actions from Settings > Shortcuts such as
-Copy URL, Reopen closed tab and History, which run the shortcut's own action
-(`OmniboxCommand.shortcut`). Each has a localized title and English keywords,
-so it matches in any language. Only commands that can run in the current state
-are sent.
+Copy URL, Reopen closed tab and Open History, which run the shortcut's own
+action (`OmniboxCommand.shortcut`). Each has a localized title and English
+keywords, so it matches in any language. Only commands that can run in the
+current state are sent, each with its use count and whether it may be the
+default.
 
-A command is never the default and never inline. Selecting it closes the
-Omnibox; Phi validates it again and runs it on a later main-actor turn. The NTP
-offers the same commands; they act on the NTP tab.
+A command is never inline. In the Mac Omnibox it can be the default (see
+Composition); Organize tabs with AI and Clear all tabs must be picked. Selecting
+a command closes the Omnibox; Phi validates it again and runs it on a later
+main-actor turn. The NTP offers the same commands, never as the default; they
+act on the NTP tab. A presentation that hands its submission off as a URL (the
+new Kiosk picker) begins its session with `commands: false`: Chromium then
+matches pins and bookmarks only.
 
 **Command mode.** Tab in an empty Mac Omnibox lists only commands.
-`OmniBoxViewModel` matches them locally by title word and keyword prefix
-(`BrowserState.omniboxCommands(matching:)`), so nothing is sent to Chromium. The
+`OmniBoxViewModel` matches them locally
+(`BrowserState.omniboxCommands(matching:)`): title words first, then initials,
+keywords and substrings of the title, as in normal search. Nothing is sent to
+Chromium. The
 first row is selected, Enter runs it, and Backspace on an empty query returns to
 normal search. It is unavailable while the Omnibox picks a page for a split pane
 or a new Kiosk, and in the native new tab page.
@@ -316,7 +365,7 @@ or a new Kiosk, and in the native new tab page.
 | --- | --- |
 | Ordinary | `FrozenNavigation` saved with the snapshot: URL, input, transition and dispositions. Selection never reads the live controller. |
 | Pin or bookmark | Chromium calls `executeNativeOmniboxSession` with the frozen entity. Phi validates it in the FIFO, then `BrowserState.dispatchOmniboxEntity` revalidates the binding and scope and focuses the bound tab or creates a tab bound to the entity (`createOmniboxEntityTab` / `activateOmniboxEntityTab`). A split goes through `openPinnedSplit` or `openBookmark` instead, or with `duplicateSplit` through `duplicateOmniboxSplit`. |
-| Command | `executeNativeOmniboxCommand` → `BrowserState.scheduleOmniboxCommand`. |
+| Command | `executeNativeOmniboxCommand` → `BrowserState.scheduleOmniboxCommand`, which also counts the run and records the command as the choice for the input. |
 
 `accepted` means the action was submitted once, not that it completed. A pin is
 always open-or-focus: it is never navigated back to its pinned URL. Grouped
@@ -348,6 +397,10 @@ non-address-bar opens, and Cmd+L on an NTP or `about:blank`. Cmd+L on a page,
 a presented Peek, the split pane picker and group overview use legacy
 suggestions. The route is re-evaluated when the Omnibox target changes.
 
+**Query text.** The unified session receives the input without leading
+whitespace and with one trailing space when the input ends in whitespace
+(`OmniBoxViewModel.searchText`); legacy suggestions receive the trimmed input.
+
 **Split rows.** A row with `panes` shows the joined title without a URL, a
 composed favicon (two panes side by side; three as panes 1 and 2 stacked beside
 pane 3; four in a grid).
@@ -358,7 +411,12 @@ split, "Hold ⌘ to switch to Pin/Bookmark →".
 **Enter before rows are selectable.** If the chosen row belongs to an older
 request, or the current request has no settled default, Enter is held. When the
 current rows arrive it runs once against the default, the row with the same
-`rowKey`, or the typed text. Typing drops it.
+`rowKey`, or the typed text. Typing drops it. A clicked row is only ever
+resolved by its `rowKey`: if it is gone nothing runs.
+
+**Selection across passes.** A row chosen with the arrow keys is followed by
+its `rowKey` when a later pass of the same request moves it. If the row is
+gone the index is kept, unless a command now sits there.
 
 **Recovery.** A session closed for `idle_expired`, `context_changed` or
 `store_closed` is restarted, at most three times per presentation. Any other

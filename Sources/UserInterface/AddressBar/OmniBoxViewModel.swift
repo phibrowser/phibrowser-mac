@@ -145,6 +145,8 @@ class OmniBoxViewModel: ObservableObject {
         let text: String
         /// The explicitly chosen row; nil for the default.
         let rowKey: String?
+        /// A clicked row: without it nothing runs.
+        let requiresRow: Bool
         let commandKeyPressed: Bool
     }
 
@@ -233,7 +235,8 @@ class OmniBoxViewModel: ObservableObject {
             guard status != "accepted" else { return }
             AppLogWarn("[OmniboxV2] selection finished with status: \(status)")
         }
-        client.begin(targetID: browserState.focusingTab?.guid)
+        // A submission that is handed off is a URL: a command cannot answer it.
+        client.begin(targetID: browserState.focusingTab?.guid, offersCommands: submissionURLHandler == nil)
     }
 
     /// A session that expired or lost its context is replaced; one that cannot
@@ -256,8 +259,10 @@ class OmniBoxViewModel: ObservableObject {
     }
 
     /// Holds an Enter until the current query's rows can be selected. Returns
-    /// whether it was held.
-    private func deferV2EnterIfNeeded(for target: OmniBoxSuggestion?, commandKeyPressed: Bool) -> Bool {
+    /// whether it was held. A row the user `picked` by clicking is looked up
+    /// again by its identity, so a stale click never runs another row.
+    private func deferV2EnterIfNeeded(for target: OmniBoxSuggestion?, commandKeyPressed: Bool,
+                                      picked: Bool = false) -> Bool {
         guard routesOmniboxV2, !resumingV2Enter,
               state.inputText.trimmingCharacters(in: .whitespacesAndNewlines).count >= configuration.minInputLength else {
             return false
@@ -272,7 +277,9 @@ class OmniBoxViewModel: ObservableObject {
             (target?.allowedToBeDefault == true && state.suggestions.first?.v2Token == target?.v2Token)
         let sameQuery = target?.v2Token?.request == client?.request
         pendingV2Enter = PendingV2Enter(epoch: presentationEpoch, text: state.inputText,
-                                        rowKey: isDefault || !sameQuery ? nil : target?.v2RowKey,
+                                        rowKey: picked ? target?.v2RowKey
+                                            : (isDefault || !sameQuery ? nil : target?.v2RowKey),
+                                        requiresRow: picked,
                                         commandKeyPressed: commandKeyPressed)
         if client?.isAwaitingSnapshot != true {
             performSearchAtonce()
@@ -291,6 +298,10 @@ class OmniBoxViewModel: ObservableObject {
         resumingV2Enter = true
         defer { resumingV2Enter = false }
         guard let rowKey = pending.rowKey else {
+            guard !pending.requiresRow else {
+                NSSound.beep()
+                return
+            }
             handleEnterPressed(commandKeyPressed: pending.commandKeyPressed)
             return
         }
@@ -362,7 +373,7 @@ class OmniBoxViewModel: ObservableObject {
 
     private func applyIncomingSuggestions(_ results: [[String: Any]], for query: String) {
         guard selectedSearchEngine == nil, !isCommandMode,
-              query == state.inputText.trimmingCharacters(in: .whitespacesAndNewlines),
+              query == Self.searchText(for: state.inputText, unified: routesOmniboxV2),
               searchCoordinator.shouldAcceptResponse(forQuery: query) else {
             logOpenTrace(stage: "response-ignored", details: "query=\(query) reason=stale")
             return
@@ -479,7 +490,7 @@ class OmniBoxViewModel: ObservableObject {
     func clickSuggestionAtIndex(_ index: Int) {
         if index >= 0, index < state.suggestions.count {
             let suggestion = state.suggestions[index]
-            handleNavigationAction(for: suggestion, commandKeyPressed: isCommandKeyPressed)
+            handleNavigationAction(for: suggestion, commandKeyPressed: isCommandKeyPressed, picked: true)
         }
     }
     
@@ -529,7 +540,7 @@ class OmniBoxViewModel: ObservableObject {
               input.count >= configuration.minInputLength else { return false }
         // Chromium owns keyword matching. While its replacement results are pending,
         // retain only query-free hints whose literal keyword still matches this input.
-        return suggestionsQuery == input
+        return suggestionsQuery?.trimmingCharacters(in: .whitespacesAndNewlines) == input
             || (suggestion.url.isEmpty && engine.keyword.lowercased().hasPrefix(input.lowercased()))
     }
 
@@ -633,7 +644,8 @@ class OmniBoxViewModel: ObservableObject {
         finishNavigationAction()
     }
 
-    private func handleNavigationAction(for suggeston: OmniBoxSuggestion, commandKeyPressed: Bool = false) {
+    private func handleNavigationAction(for suggeston: OmniBoxSuggestion, commandKeyPressed: Bool = false,
+                                        picked: Bool = false) {
         if let command = suggeston.command {
             runCommand(command)
             return
@@ -663,13 +675,13 @@ class OmniBoxViewModel: ObservableObject {
             return
         }
         if suggeston.index >= 0 {
-            selectSuggestion(suggeston, commandKeyPressed: commandKeyPressed)
+            selectSuggestion(suggeston, commandKeyPressed: commandKeyPressed, picked: picked)
         } else if !suggeston.url.isEmpty {
             openURL(suggeston.url, switchToTab: suggeston.hasTabMatch, commandKeyPressed: commandKeyPressed)
         }
     }
 
-    private func selectSuggestion(_ suggestion: OmniBoxSuggestion, commandKeyPressed: Bool) {
+    private func selectSuggestion(_ suggestion: OmniBoxSuggestion, commandKeyPressed: Bool, picked: Bool = false) {
         if let submissionURLHandler {
             let url = suggestion.url.isEmpty
                 ? URLProcessor.processUserInput(state.inputText) : suggestion.url
@@ -687,7 +699,7 @@ class OmniBoxViewModel: ObservableObject {
                     commandKeyPressed: commandKeyPressed)
             return
         }
-        if deferV2EnterIfNeeded(for: suggestion, commandKeyPressed: commandKeyPressed) {
+        if deferV2EnterIfNeeded(for: suggestion, commandKeyPressed: commandKeyPressed, picked: picked) {
             return
         }
         let disposition = suggestionDisposition(for: suggestion, commandKeyPressed: commandKeyPressed)
@@ -911,7 +923,7 @@ class OmniBoxViewModel: ObservableObject {
             // The V2 session publishes nothing after a query is done; query again.
             client.delete(token) { [weak self, weak client] deleted in
                 guard deleted, let self, let client, self.presentationEpoch == epoch, self.v2Client === client,
-                      let query = self.suggestionsQuery else { return }
+                      self.suggestionsQuery != nil, let query = self.searchCoordinator.currentQuery else { return }
                 client.query(text: query, preventInline: self.preventInlineCompletion)
             }
             return
@@ -949,41 +961,50 @@ class OmniBoxViewModel: ObservableObject {
             return
         }
 
-        performSearch(for: trimmedText, source: .inputChange)
+        performSearch(for: text, source: .inputChange)
     }
     
     func performSearchAtonce(source: OmniBoxSearchRequestSource = .manualRefresh) {
         performSearch(for: state.inputText, source: source)
     }
     
+    /// The text a search for `input` sends. The unified session gets one
+    /// trailing space when the input ends in whitespace: Chromium then leaves
+    /// a URL completion out of the default, so a Phi command can lead.
+    static func searchText(for input: String, unified: Bool) -> String {
+        let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard unified, !trimmed.isEmpty, input.last?.isWhitespace == true else { return trimmed }
+        return trimmed + " "
+    }
+
     private func performSearch(for query: String, source: OmniBoxSearchRequestSource) {
         guard selectedSearchEngine == nil, !isCommandMode else { return }
-        let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard trimmedQuery.count >= configuration.minInputLength else {
+        guard query.trimmingCharacters(in: .whitespacesAndNewlines).count >= configuration.minInputLength else {
             state.clearSuggestions()
             return
         }
 
         browserState.stopAutoCompletion()
 
-        let request = searchCoordinator.beginRequest(query: trimmedQuery, source: source)
+        let searchText = Self.searchText(for: query, unified: routesOmniboxV2)
+        let request = searchCoordinator.beginRequest(query: searchText, source: source)
         logOpenTrace(
             stage: "request-start",
-            details: "request=\(request.id) source=\(request.source.rawValue) queryLength=\(trimmedQuery.count)"
+            details: "request=\(request.id) source=\(request.source.rawValue) queryLength=\(searchText.count)"
         )
 
         canUseTemporaryText = false
         if routesOmniboxV2 {
             if v2Client == nil { startV2Client() }
-            v2Client?.query(text: trimmedQuery, preventInline: preventInlineCompletion)
+            v2Client?.query(text: searchText, preventInline: preventInlineCompletion)
         } else {
             chromiumBridge?.requestAutoCompleteSuggestions(
-                forText: trimmedQuery,
+                forText: searchText,
                 preventInlineAutoComplete: preventInlineCompletion,
                 windowId: browserState.windowId.int64Value
             )
         }
-        AppLogDebug("omni: requestSuggestions for text:\(trimmedQuery), inlineCompletion: \(!preventInlineCompletion)")
+        AppLogDebug("omni: requestSuggestions for text:\(searchText), inlineCompletion: \(!preventInlineCompletion)")
     }
     
     private func handleSearchResults(results: [[String: Any]]) {
@@ -997,15 +1018,24 @@ class OmniBoxViewModel: ObservableObject {
         let preserveManualSelection = canUseTemporaryText
             && state.selectedIndex >= 0
             && state.selectedIndex < finalSuggestions.count
+        let defaultIndex = finalSuggestions.first?.allowedToBeDefault == true ? 0 : -1
         let newSelectedIndex: Int
         if canUseTemporaryText, let engine = state.selectedSuggestion?.keywordSearchEngine {
             newSelectedIndex = finalSuggestions.firstIndex { $0.keywordSearchEngine == engine } ?? -1
         } else if preserveManualSelection {
-            newSelectedIndex = state.selectedIndex
-        } else if finalSuggestions.first?.allowedToBeDefault == true {
-            newSelectedIndex = 0
+            // A unified row is followed by its identity, since a later pass can
+            // insert rows above it. If it is gone the index is kept, except
+            // on a command, which only runs when it is chosen.
+            let rowKey = state.selectedSuggestion?.v2RowKey
+            if let rowKey, let index = finalSuggestions.firstIndex(where: { $0.v2RowKey == rowKey }) {
+                newSelectedIndex = index
+            } else if rowKey != nil, finalSuggestions[state.selectedIndex].v2Kind == "command" {
+                newSelectedIndex = defaultIndex
+            } else {
+                newSelectedIndex = state.selectedIndex
+            }
         } else {
-            newSelectedIndex = -1
+            newSelectedIndex = defaultIndex
         }
 
         let suggestionsChanged = state.suggestions != finalSuggestions

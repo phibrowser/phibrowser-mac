@@ -727,11 +727,13 @@ typedef NS_ENUM(NSInteger, PhiGhostMaterializeOutcome) {
     NS_SWIFT_NAME(executeNativeOmniboxSession(_:bindingToken:request:windowId:frozenEntityJSON:mutationEpoch:pinScope:learningText:duplicateSplit:completion:));
 /// Runs a Phi command chosen from the native omnibox. `status` is
 /// "accepted" once Phi has taken the command, otherwise "rejected" or "stale".
+/// `learningText` is the normalized input the command was chosen for.
 - (void)executeNativeOmniboxCommand:(NSString*)sessionID
     bindingToken:(NSString*)bindingToken request:(uint64_t)request
     windowId:(int64_t)windowId commandId:(NSString*)commandID
+    learningText:(NSString*)learningText
     completion:(void (^)(NSString* status))completion
-    NS_SWIFT_NAME(executeNativeOmniboxCommand(_:bindingToken:request:windowId:commandId:completion:));
+    NS_SWIFT_NAME(executeNativeOmniboxCommand(_:bindingToken:request:windowId:commandId:learningText:completion:));
 /// An ordinary row was chosen while native rows were shown for this
 /// normalized input; the next matching input prefers no native default.
 - (void)recordOrdinaryOmniboxChoice:(NSString*)sessionID

@@ -64515,7 +64515,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Bookmark manager"
+            "value" : "Open Bookmark manager"
           }
         }
       }
@@ -64527,7 +64527,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Downloads"
+            "value" : "Open Downloads"
           }
         }
       }
@@ -64539,7 +64539,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "History"
+            "value" : "Open History"
           }
         }
       }
@@ -64551,7 +64551,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Library"
+            "value" : "Open Library"
           }
         }
       }
@@ -64563,7 +64563,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Settings"
+            "value" : "Open Settings"
           }
         }
       }

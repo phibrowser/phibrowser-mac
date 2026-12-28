@@ -154677,6 +154677,18 @@
         }
       }
     },
+    "tinker.description" : {
+      "comment" : "Tinker panel - Description under the panel's title: an invitation to adjust the browser's look freely",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Customize your Phi to your heart's content."
+          }
+        }
+      }
+    },
     "tinker.footer.note" : {
       "comment" : "Tinker panel - Note at the bottom: values set in the panel win over the matching settings, and not every combination is designed to look good",
       "extractionState" : "extracted_with_value",
@@ -155218,7 +155230,7 @@
       }
     },
     "tinker.title" : {
-      "comment" : "Tinker panel - Window title; the name of the feature that adjusts small interface details",
+      "comment" : "Tinker panel - Name of the feature that adjusts small interface details; the window's title and the title under the logo",
       "extractionState" : "extracted_with_value",
       "localizations" : {
         "en" : {

@@ -90,7 +90,8 @@ final class TinkerPanelPresenter {
             backing: .buffered,
             defer: false
         )
-        panel.title = NSLocalizedString("tinker.title", value: "Tinker", comment: "Tinker panel - Window title; the name of the feature that adjusts small interface details")
+        panel.title = TinkerView.title
+        panel.titleVisibility = .hidden
         panel.titlebarAppearsTransparent = true
         panel.standardWindowButton(.miniaturizeButton)?.isHidden = true
         panel.standardWindowButton(.zoomButton)?.isHidden = true

@@ -6,6 +6,10 @@
 import SwiftUI
 
 struct TinkerView: View {
+    static var title: String {
+        NSLocalizedString("tinker.title", value: "Tinker", comment: "Tinker panel - Name of the feature that adjusts small interface details; the window's title and the title under the logo")
+    }
+
     // Settings names the same parts where Tinker overrides its text size.
     static var sidebarTitle: String {
         NSLocalizedString("tinker.textSize.sidebar", value: "Sidebar", comment: "Tinker panel - Slider for the text size of the sidebar, in points; also named in Settings when it overrides Text size")
@@ -58,7 +62,7 @@ struct TinkerView: View {
         .scrollBounceBehavior(.basedOnSize)
         .frame(width: 460)
         .frame(minHeight: Self.minHeight, maxHeight: contentHeight ?? .infinity)
-        // Off the title bar's edge, or the content would scroll under the title.
+        // Off the title bar's edge, or the content would scroll under the close button.
         .padding(.top, 1)
         .background {
             Color.clear
@@ -77,6 +81,8 @@ struct TinkerView: View {
 
     private var content: some View {
         VStack(alignment: .leading, spacing: 16) {
+            heading
+
             section(NSLocalizedString("tinker.page.sectionTitle", value: "Page", comment: "Tinker panel - Title of the section that adjusts the margin and corners of the web page area")) {
                 sliderRow(
                     NSLocalizedString("tinker.page.margin", value: "Page margin", comment: "Tinker panel - Slider for the space around the web page area, in points; also named in Settings when it overrides Edge-to-edge content"),
@@ -223,6 +229,29 @@ struct TinkerView: View {
         .padding(.horizontal, 20)
         .padding(.top, 7)
         .padding(.bottom, 20)
+    }
+
+    private var heading: some View {
+        VStack(spacing: 0) {
+            Image(.tinkerLogo)
+                .resizable()
+                .scaledToFit()
+                .frame(height: 48)
+                .accessibilityHidden(true)
+            Text(Self.title)
+                .font(.system(size: 20, weight: .bold))
+                .accessibilityAddTraits(.isHeader)
+                .padding(.top, 10)
+            Text(NSLocalizedString("tinker.description", value: "Customize your Phi to your heart's content.", comment: "Tinker panel - Description under the panel's title: an invitation to adjust the browser's look freely"))
+                .font(.system(size: 13))
+                .themedForeground(.textSecondary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 2)
+        }
+        .themedForeground(.textPrimary)
+        .frame(maxWidth: .infinity)
+        .padding(.bottom, 4)
     }
 
     // MARK: Header buttons

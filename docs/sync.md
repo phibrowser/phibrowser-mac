@@ -1,8 +1,8 @@
 # Native sync contracts
 
-> **On the data core's integration branch** (`integration/phi-data-core`) the legacy key
-> layer, the pairing UI, the legacy Devices pane and the legacy sync engine this page
-> describes are removed, and so are their harnesses; the Rust core syncs instead. This page
+> **This page describes the legacy sync.** The legacy key layer, the pairing UI, the legacy
+> Devices pane and the legacy sync engine are removed, and so are their harnesses; the Rust
+> core syncs instead. This page
 > stays the record of the legacy design. See [Phi data core integration](phi-data-core.md),
 > "The removal of the legacy layers".
 

@@ -141,9 +141,9 @@ Clear separation between these layers is critical.
   queue is serial and non-reentrant, so a nested loop started from inside one of its
   blocks never drains it again and every main-actor continuation the modal is waiting
   for is starved until the modal returns. Schedule the session with
-  `RunLoop.main.perform(inModes:)` instead (the legacy `AppModalPairingHost` did so; on the
-  data core's integration branch it was removed with the legacy key layer, see
-  `docs/phi-data-core.md`, "The removal of the legacy layers"). A synchronous
+  `RunLoop.main.perform(inModes:)` instead (the legacy `AppModalPairingHost` did so
+  until it was removed with the legacy key layer, see `docs/phi-data-core.md`, "The
+  removal of the legacy layers"). A synchronous
   `NSAlert.runModal()` that awaits nothing while it is up is exempt.
 
 ## Chromium Integration Layer
@@ -151,8 +151,7 @@ Clear separation between these layers is critical.
 - Acts as boundary adapter between UI and Chromium
 - Must remain isolated from presentation logic
 
-On the integration branch `integration/phi-data-core` only, the data core's record
-of native Profiles reaches past the bridge in two ways
+The data core's record of native Profiles reaches past the bridge in two ways
 (`Sources/DataCore/DataCoreProfileRecord.swift`, `DataCoreChromiumProfiles.swift`):
 it reads the file identity (file number and birth time) of each Profile's directory
 in Chromium's user data directory, to tell physical Profiles apart, and it keeps one
@@ -204,24 +203,18 @@ Exception — dedicated per-backend clients:
 
 A feature that talks to a distinct backend (not `account`/`connector`/`phi-agent`)
 and needs an injectable `URLSession` for testability MAY own its own client
-(e.g. `IMChannelAPIClient`, `KeyEnvelopeAPIClient` for the sync `/keys/v1`
+(e.g. `IMChannelAPIClient`, the data core's effect transport for the sync
 backend). Such a client must still source its bearer token from `AuthManager`,
 must not duplicate calls already served by `APIClient`, and must not reimplement
 the shared `Response<T>` envelope handling. Authentication stays centralized in
 `AuthManager`; only the transport is local.
 
-`KeyEnvelopeAPIClient` also owns the device-lifecycle calls on that backend
-(`POST /keys/v1/devices/{id}/revoke`, M3-2's self-revoke) and the reset-request
-routes (`/keys/v1/reset-requests/...`, PHI-2002). No second client is
-introduced for them: the exception is per BACKEND, not per endpoint, and the
-bearer token still comes from `AuthManager`.
-
-On the integration branch `integration/phi-data-core` only, the data core's
-effect transport (`Sources/DataCore/DataCoreHTTP.swift`, `DataCoreStream.swift`)
-sends the requests that the core names to the same sync backend, with the token
-from `AuthManager` through `SyncKeyStack.boundToken`. It is the core's client
-that replaces `KeyEnvelopeAPIClient` and `PhiSyncHTTPClient` when the legacy
-engine is removed (`docs/phi-data-core.md`).
+The data core's effect transport (`Sources/DataCore/DataCoreHTTP.swift`,
+`DataCoreStream.swift`) sends the requests that the core names to the sync backend
+(`/keys/v1` and the sync routes), with the token from `AuthManager` through
+`DataCoreSyncBackend.boundToken`. The core decides what is sent; the app makes no
+request of its own to that backend, so no second client is introduced for it: the
+exception is per BACKEND, not per endpoint (`docs/phi-data-core.md`).
 
 ---
 

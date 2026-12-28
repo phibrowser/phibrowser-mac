@@ -143,9 +143,9 @@ to undo, so the key never comes back. Sidecar then sends `sidecar.performUndo`
 with `{ "redo": Bool }`, and Phi runs the window's history if the new tab page
 still has the keyboard. Other inputs on that page keep their own undo.
 
-## On the data core's integration branch
+## With the data core
 
-On `integration/phi-data-core` the commands write bookmarks and Pins through the
+The commands write bookmarks and Pins through the
 bookmark and Pin facades and Spaces and their themes through the core
 ([Phi data core integration](phi-data-core.md), "The merge of the Mac dev line at
 `d19373f7`"). A recreated bookmark, folder or Pin gets its ID from the core; the

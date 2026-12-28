@@ -1,7 +1,7 @@
 # Phi data core: legacy store call sites
 
-Status: **working list of the integration branch** `integration/phi-data-core`. It
-says what the adapter must replace and what the core cannot replace yet. Read
+Status: **the working list of the move to the core**, kept with its dates. It says what the
+adapter had to replace and what the core could not replace then. Read
 [the integration page](phi-data-core.md) first.
 
 Source: a search of `Sources/` at the branch base `574c20c4` on 2026-11-13. The
@@ -119,7 +119,7 @@ Each needs a decision or core work before the legacy store type can go.
 | Backup export and import | The export zips the data directory; the import opens the imported store itself and rewrites Profile IDs (`AppController+UserDataBackup.swift`) | The core's files are in the same directory. A restored core store must get a new store identity, and nothing rewrites Profile IDs in it. The device's record of native Profiles (`Phi Native Profiles.json`) is outside `Phi/` and is not exported; the Profiles that the import makes get incarnations at their first observation. Since slice M1 the import makes its missing Profiles through `AddProfile` in the store that is mounted, which the import then replaces; the store that it puts in place follows the device at its next mount (it takes those Profiles in, and its Profiles that this device lacks are unavailable, their Spaces hidden) |
 | Time Machine | The snapshot copies the data directory; a helper restores it | The same question as the backup import |
 | Clear data and account deletion | Remove the directory and the key items | The core's control files and the session must be closed first |
-| Legacy data of an existing account | The legacy store, the sync cursors under `users/<id>/sync/`, the mappings in the account preference file | The import of the core (its milestone M6). Until then an account with legacy data does not run on this branch |
+| Legacy data of an existing account | The legacy store, the sync cursors under `users/<id>/sync/`, the mappings in the account preference file | The import of the core (its milestone M6). Since M6 it runs at the account's first bind (`phi-data-core.md`, "The import of legacy data") |
 | Tests | The app-hosted tests that named the store | Converted to the core-backed fixture or deleted on 2026-11-22 (see the test section of `phi-data-core.md`) |
 
 ## Spaces inventory (2026-11-17)

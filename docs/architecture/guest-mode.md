@@ -72,7 +72,9 @@ holds the order, every answer and the recovery. The contracts that the rest of t
 - The data is in the account's store before the account is published, so no window shows the
   account without it.
 - A sign-in never waits for data that cannot move now, and never fails for it. What is owed moves
-  when the account's store is ready, at this launch or a later one.
+  when the account's store is ready, at this launch or a later one. The one exception comes before
+  anything moves: when the guest's own last edits cannot be stored, the sign-in is given up and Guest
+  Mode goes on, because closing the guest would lose them.
 - Data is never moved into an account that the guest did not sign in to. One small record outside
   both directories, `guestTransfer/pending.json`, names the account of the sign-in.
 - After a quit the account's store, not the app, says whether the data moved. Guest Mode settles
@@ -81,7 +83,9 @@ holds the order, every answer and the recovery. The contracts that the rest of t
   deleted before a new sign-in from Guest Mode. If that sign-in is to another account, the data is in
   both; that double is accepted, because it loses nothing.
 - The guest's edits are in its store before the store is closed for the move, and the account's store
-  knows the device's Profiles before anything moves. Otherwise the move is owed.
+  knows the device's Profiles before anything moves.
+- While the move is owed, open pages keep what they were opened from without showing it, and follow
+  the account's row when it arrives. Following a row never closes another window.
 - Data that cannot move stays in the guest's store, is shown by Guest Mode, and the user is told.
 - The guest's directory is deleted only after the core retired the guest's store and the windows
   were rebound. The page of a Pin that did not move becomes an ordinary tab.

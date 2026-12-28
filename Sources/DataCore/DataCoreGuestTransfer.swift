@@ -131,6 +131,9 @@ extension DataCoreGuestMappings {
         }
     }
 
+    /// Whether the account has the guest's Pin or bookmark `id`.
+    func has(_ id: String) -> Bool { pins[id]?.isEmpty == false || bookmarkIDs[id] != nil }
+
     /// Whether the account has the guest's row `id` under another ID.
     func moves(_ id: String) -> Bool {
         if let targets = pins[id] { return targets.contains { $0.id != id } }
@@ -283,6 +286,11 @@ struct DataCoreGuestTransfer {
                                      closeGuest: closeGuest, moveFiles: moveFiles, note: note) {
         case .none: break
         case .later(let reason): return .later(reason)
+        case .unproven(let reason):
+            // The guest can be the one that the earlier version moved, so
+            // this sign-in owes nothing. The journal asks again.
+            if records.read()?.phase == .owed { try? records.remove() }
+            return .later(reason)
         case .finished(let guestLeft):
             // The earlier version moved this guest. A directory beside the
             // one that it staged is a newer guest's.

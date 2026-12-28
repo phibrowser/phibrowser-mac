@@ -13973,6 +13973,25 @@ final class SpaceWindowSlot: ObservableObject {
         return true
     }
 
+    /// Gives `controller` a window group of its own for `destinationSpaceId`
+    /// when this group already has another window of that Space: registering
+    /// it here would close that window with its pages. Nil when this group
+    /// can take the replacement.
+    func separateForAccountTransition(
+        _ controller: SpaceSessionWindowController,
+        from sourceSpaceId: String,
+        to destinationSpaceId: String
+    ) -> SpaceWindowSlot? {
+        guard windowsBySpaceId[sourceSpaceId] === controller,
+              let existing = windowsBySpaceId[destinationSpaceId], existing !== controller,
+              let manager else { return nil }
+        let wasShown = activeSpaceId == sourceSpaceId || visibleController === controller
+        let separate = manager.createSlot(initialSpaceId: destinationSpaceId)
+        _ = evictWindow(for: sourceSpaceId, removeSlotIfEmpty: false)
+        if wasShown { activate(spaceId: destinationSpaceId, animated: false) }
+        return separate
+    }
+
     /// Remaps an empty slot captured while browser access was fenced.
     ///
     /// Crash recovery owns a Chromium window before its Native controller can

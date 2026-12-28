@@ -310,16 +310,22 @@ final class DataCoreReadModel {
 /// app's queues still hold, so a caller that deletes the store after it (the
 /// guest at a sign-in) waits first.
 enum DataCoreWriteQuiet {
-    /// Whether `isQuiet` held at two looks in a row before `timeout`: a write
-    /// that follows another (a theme after its Space) begins between them.
+    /// Waits as long as writes end, and answers false once none ended for
+    /// `stall`. The writes have ended when `pending` is 0 at two looks in a
+    /// row: a write that follows another (a theme after its Space) begins
+    /// between them.
     @MainActor
-    static func wait(within timeout: Duration, isQuiet: @MainActor () -> Bool) async -> Bool {
-        let deadline = ContinuousClock.now + timeout
+    static func wait(stall: Duration, pending: @MainActor () -> Int) async -> Bool {
+        var last = Int.max
+        var lastEnd = ContinuousClock.now
         var quietLooks = 0
         while true {
-            quietLooks = isQuiet() ? quietLooks + 1 : 0
+            let count = pending()
+            if count < last { lastEnd = .now }
+            last = count
+            quietLooks = count == 0 ? quietLooks + 1 : 0
             if quietLooks == 2 { return true }
-            guard ContinuousClock.now < deadline else { return false }
+            guard ContinuousClock.now < lastEnd + stall else { return false }
             try? await Task.sleep(for: .milliseconds(20))
         }
     }

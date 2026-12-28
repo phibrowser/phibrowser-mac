@@ -56,17 +56,23 @@ enum DataCoreGuestSignIn {
     /// is closed when this returns, and the account's as well: the bind that
     /// follows opens it with the data in it. What could not move is owed
     /// (`resumeOwed`).
-    static func move(to account: Account) async -> DataCoreGuestMappings {
+    ///
+    /// Nil when the guest's last writes do not end: a close would lose them.
+    /// Nothing changed then and the guest is still open, so the sign-in is
+    /// given up.
+    static func move(to account: Account) async -> DataCoreGuestMappings? {
         mappingsAreKnown = false
         await running?.value
-        let guestIsWhole = await AccountController.defaultAccount.dataCore.closeAfterWrites(within: writesTimeout)
+        guard await AccountController.defaultAccount.dataCore.closeAfterWrites(stall: writeStall) else {
+            AppLogError("[GuestTransfer] the guest's last writes did not end")
+            return nil
+        }
         await AccountDataCore.closeAndWait(accountID: account.userID)
         do {
             try records.remember(accountID: account.userID)
         } catch {
             return take(.later("\(error)"))
         }
-        guard guestIsWhole else { return take(.later("the guest's last writes did not end")) }
         let session: AccountSession
         do {
             session = try await mount(accountID: account.userID, directory: account.dataCore.accountDirectory)
@@ -91,8 +97,15 @@ enum DataCoreGuestSignIn {
         return await transfer(to: account).move(into: session, folderTitle: folderTitle)
     }
 
-    /// How long a sign-in waits for the guest's last writes.
-    private static let writesTimeout: Duration = .seconds(5)
+    /// How long a sign-in waits for the guest's writes while none ends.
+    private static let writeStall: Duration = .seconds(10)
+
+    /// Whether the transfer into `account` goes on after the sign-in, so that
+    /// the windows keep what they need to follow it.
+    static func stillOwes(_ account: Account) -> Bool {
+        guard !mappingsAreKnown, let record = records.read() else { return false }
+        return record.accountID == account.userID && record.phase != .reopened
+    }
 
     /// Ends the transfer of a sign-in, once the account is bound and every
     /// window follows it. Without the mappings the windows follow nothing yet:
@@ -123,15 +136,26 @@ enum DataCoreGuestSignIn {
             let step = await work.move(into: session, folderTitle: folderTitle)
             let mappings = take(step)
             // The windows of an account that is no longer shown follow nothing.
-            if case .moved = step, AccountController.shared.account === account {
+            guard AccountController.shared.account === account else { return }
+            let windows = BrowserWindowControllersManager.shared
+            switch step {
+            case .moved:
                 // A rebuilt window checks its bindings against the lists, so
-                // these show the moved rows first.
+                // these show the moved rows first; and a window that is still
+                // being restored would miss the mappings.
                 await account.dataCore.readModel?.reloadLoaded()
                 await account.dataCore.bookmarkStore.caughtUp()
                 await account.dataCore.pinStore.caughtUp()
+                for _ in 0..<120 where SpaceManager.shared.isSessionRestoreInFlight {
+                    try? await Task.sleep(for: .milliseconds(250))
+                }
                 guard AccountController.shared.account === account else { return }
-                BrowserWindowControllersManager.shared.rebindGuestReferences(to: account, mappings: mappings)
+                windows.settleGuestReferences(in: account, mappings: mappings)
                 await end(work, in: session)
+            case .later:
+                windows.showGuestWindows(in: account)
+            case .nothingOwed, .kept:
+                windows.settleGuestReferences(in: account, mappings: nil)
             }
             tellIfKept()
         }

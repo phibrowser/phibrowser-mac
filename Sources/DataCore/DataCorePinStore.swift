@@ -323,8 +323,8 @@ final class DataCorePinStore: PinStore, @unchecked Sendable {
         }
     }
 
-    /// Whether every submitted write has run.
-    var isIdle: Bool { lock.withLock { queue.isEmpty && !draining } }
+    /// How many submitted writes have not ended.
+    var pendingWrites: Int { lock.withLock { queue.count + (draining ? 1 : 0) } }
 
     /// Waits until the lists show what the read model has loaded, at most
     /// `catchUp`.

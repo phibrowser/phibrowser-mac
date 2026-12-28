@@ -915,7 +915,13 @@ class LoginController {
         // is published: the bind that the publication brings opens a store
         // that holds it, and the windows show the account with the data in it
         // (docs/phi-data-core.md, "The guest's data at a sign-in").
-        let mappings = await DataCoreGuestSignIn.move(to: pendingAccount)
+        guard let mappings = await DataCoreGuestSignIn.move(to: pendingAccount) else {
+            // The guest is open and unchanged; Guest Mode goes on, or the
+            // user tries again.
+            AIChatSidebarStateStore.shared.endGuestAccountTransition()
+            windowManager.setGuestTransitionInteractionBlocked(false)
+            return .guestMigrationFailed("the guest's last writes did not end")
+        }
 
         // The account is published only as a Native local-data owner while the
         // promotion fence keeps identity APIs, telemetry, and network prefetch
@@ -929,7 +935,8 @@ class LoginController {
                 "Guest promotion access could not be resumed"
             )
         }
-        windowManager.rebindWindowControllers(to: pendingAccount, mappings: mappings)
+        windowManager.rebindWindowControllers(to: pendingAccount, mappings: mappings,
+                                              isOwed: DataCoreGuestSignIn.stillOwes(pendingAccount))
 
         pendingAuthenticatedAccount = nil
         ApplicationState.shared.markSignedIn()

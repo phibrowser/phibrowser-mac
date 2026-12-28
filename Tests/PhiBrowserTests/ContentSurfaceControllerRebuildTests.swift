@@ -186,6 +186,90 @@ final class ContentSurfaceControllerRebuildTests: XCTestCase {
         XCTAssertEqual(replacement.browserState.splitBookmarkBindings, ["account-bookmark": "split"])
     }
 
+    /// A split reopened from its Pins: the pages do not say that they are
+    /// pinned, the records do.
+    func testReboundWindowMakesASplitOfMissingPinsAnOrdinaryOne() throws {
+        let registry = BrowserWindowControllersManager.shared
+        let windowId = Self.takeWindowId()
+        let old = makeSpaceInstance(in: makeSlot(), spaceId: "first", windowId: windowId)
+        let tabs = makePinnedSplit(in: old, windowId: windowId)
+        XCTAssertFalse(tabs.contains { $0.isPinned })
+        XCTAssertEqual(old.browserState.splits.map(\.isPinned), [true])
+
+        registry.rebindWindowControllerForTesting(old, to: makeOtherAccount(), mappings: .empty)
+
+        let state = try XCTUnwrap(registry.controller(for: windowId)).browserState
+        XCTAssertEqual(state.splits.map(\.isPinned), [false])
+        XCTAssertEqual(tabs.map(\.guidInLocalDB), [nil, nil])
+        XCTAssertEqual(Set(state.normalTabs.map(\.guid)), Set(tabs.map(\.guid)))
+    }
+
+    /// The transfer goes on after the sign-in: until it lands the pages are
+    /// ordinary ones, and then they follow the rows that they came from.
+    func testTiesOfAnOwedTransferAreKeptUntilItLands() throws {
+        let registry = BrowserWindowControllersManager.shared
+        let windowId = Self.takeWindowId()
+        let old = makeSpaceInstance(in: makeSlot(), spaceId: "first", windowId: windowId)
+        let tabs = makePinnedSplit(in: old, windowId: windowId)
+        let panes = (4..<6).map { Tab(url: "https://example.com/\($0)", isActive: false, index: $0) }
+        for (index, pane) in panes.enumerated() {
+            pane.guid = windowId * 10 + 4 + index
+            old.browserState.handleNewTabFromChromium(pane)
+        }
+        old.browserState.handleSplitCreated(splitId: "from-bookmark", tabIds: panes.map(\.guid),
+                                            layout: .vertical, fractions: [0.5, 0.5])
+        old.browserState.splitBookmarkBindings["guest-bookmark"] = "from-bookmark"
+        let account = makeOtherAccount()
+
+        registry.rebindWindowControllerForTesting(old, to: account, mappings: .empty, ties: .keep)
+
+        let owed = try XCTUnwrap(registry.controller(for: windowId))
+        XCTAssertEqual(owed.browserState.splits.map(\.isPinned), [false, false])
+        XCTAssertEqual(owed.browserState.splitBookmarkBindings, [:])
+        XCTAssertEqual(Set(owed.browserState.normalTabs.map(\.guid)), Set((tabs + panes).map(\.guid)))
+        XCTAssertEqual(tabs.map(\.guidInLocalDB), ["guest-pin-0", "guest-pin-1"])
+        let ties = GuestPageTies.of(account)
+        XCTAssertEqual(ties, GuestPageTies(rows: ["guest-pin-0", "guest-pin-1"],
+                                           splits: ["from-bookmark": "guest-bookmark"], spaces: ["first"]))
+
+        func pin(_ index: Int) -> DataCoreGuestMappings.Pin {
+            .init(id: "account-pin-\(index)", owner: .app, panes: ["account-pin-0", "account-pin-1"])
+        }
+        registry.rebindWindowControllerForTesting(
+            owed, to: account,
+            mappings: DataCoreGuestMappings(bookmarkIDs: ["guest-bookmark": "account-bookmark"],
+                                            pins: ["guest-pin-0": [pin(0)], "guest-pin-1": [pin(1)]]),
+            ties: .land(ties))
+
+        let landed = try XCTUnwrap(registry.controller(for: windowId)).browserState
+        XCTAssertEqual(tabs.map(\.guidInLocalDB), ["account-pin-0", "account-pin-1"])
+        XCTAssertEqual(landed.splitBookmarkBindings, ["account-bookmark": "from-bookmark"])
+    }
+
+    /// The user opened the arrived Space before the guest's window followed
+    /// its Space: neither window closes.
+    func testAWindowWhoseSpaceIsOpenAlreadyGetsAGroupOfItsOwn() throws {
+        let registry = BrowserWindowControllersManager.shared
+        let slot = makeSlot()
+        let guestId = Self.takeWindowId()
+        let openedId = Self.takeWindowId()
+        let guest = makeSpaceInstance(in: slot, spaceId: "guest-space", windowId: guestId)
+        let opened = makeSpaceInstance(in: slot, spaceId: "arrived-space", windowId: openedId)
+
+        registry.rebindWindowControllerForTesting(
+            guest, to: makeOtherAccount(),
+            mappings: DataCoreGuestMappings(spaceIDs: ["guest-space": "arrived-space"]), ties: .land(GuestPageTies()))
+
+        let replacement = try XCTUnwrap(registry.controller(for: guestId) as? SpaceSessionWindowController)
+        XCTAssertEqual(replacement.spaceId, "arrived-space")
+        XCTAssertTrue(slot.windowsBySpaceId["arrived-space"] === opened)
+        XCTAssertNil(slot.windowsBySpaceId["guest-space"])
+        let separate = try XCTUnwrap(replacement.slot)
+        XCTAssertFalse(separate === slot)
+        XCTAssertTrue(separate.windowsBySpaceId["arrived-space"] === replacement)
+        XCTAssertTrue(registry.controller(for: openedId) === opened)
+    }
+
     func testReboundWindowKeepsItsSurface() throws {
         let registry = BrowserWindowControllersManager.shared
         let slot = makeSlot()
@@ -258,6 +342,23 @@ final class ContentSurfaceControllerRebuildTests: XCTestCase {
         return SpaceSessionWindowController(window: slot.shell!.window, windowId: windowId,
             profileId: state.profileId, spaceId: state.spaceId, account: store.account,
             slot: slot, browserState: state, chromiumWindow: chromiumWindow)
+    }
+
+    /// Two pages of a split that was reopened from its Pin records.
+    private func makePinnedSplit(in instance: SpaceSessionWindowController, windowId: Int) -> [Tab] {
+        let state = instance.browserState
+        state.pinnedTabs = (0..<2).map {
+            Tab(url: "https://example.com/\($0)", isActive: false, index: $0, customGuid: "guest-pin-\($0)")
+        }
+        let tabs = (0..<2).map { index in
+            let tab = Tab(url: "https://example.com/\(index)", isActive: index == 0, index: index,
+                          customGuid: "guest-pin-\(index)")
+            tab.guid = windowId * 10 + index
+            state.handleNewTabFromChromium(tab)
+            return tab
+        }
+        state.handleSplitCreated(splitId: "pinned", tabIds: tabs.map(\.guid), layout: .vertical, fractions: [0.5, 0.5])
+        return tabs
     }
 
     /// Shows `instance` in `slot`'s shell and lays its tree out there.

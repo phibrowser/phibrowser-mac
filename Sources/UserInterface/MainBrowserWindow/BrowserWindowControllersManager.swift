@@ -39,6 +39,33 @@ struct DanglingWindow {
     var contentSurfaceView: NSView?
 }
 
+/// The rows of the guest that pages of an account's windows still name while
+/// the transfer is owed. The pages keep the guest's IDs themselves, in
+/// Chromium too, so that both outlive a quit; this says which IDs they are.
+struct GuestPageTies: Equatable {
+    /// Pins and bookmarks named by a page.
+    var rows: Set<String> = []
+    /// The bookmark that each split was opened from, by the split's ID.
+    var splits: [String: String] = [:]
+    /// The Spaces of the guest's windows.
+    var spaces: Set<String> = []
+
+    private static let key = "guestTransferPageTies"
+
+    static func of(_ account: Account) -> GuestPageTies {
+        let saved = account.userDefaults.object(forKey: key) as? [String: Any] ?? [:]
+        return GuestPageTies(rows: Set(saved["rows"] as? [String] ?? []),
+                             splits: saved["splits"] as? [String: String] ?? [:],
+                             spaces: Set(saved["spaces"] as? [String] ?? []))
+    }
+
+    func save(for account: Account) {
+        account.userDefaults.set(
+            self == GuestPageTies() ? nil : ["rows": rows.sorted(), "splits": splits, "spaces": spaces.sorted()],
+            forKey: Self.key)
+    }
+}
+
 class BrowserWindowControllersManager: MainBrowserWindowLookup {
     private struct RebindGroupSnapshot {
         let token: String
@@ -55,6 +82,20 @@ class BrowserWindowControllersManager: MainBrowserWindowLookup {
         let wasVisible: Bool
         let wasMiniaturized: Bool
         let wasKey: Bool
+    }
+
+    /// What a rebuild of a window does with the ties of its pages to rows of
+    /// the guest.
+    enum GuestTies {
+        /// The mappings say all: a row without one is not in the account, and
+        /// its page becomes an ordinary one.
+        case settle
+        /// The transfer is still owed: the pages show as ordinary ones and
+        /// keep the guest's IDs until it ends (`GuestPageTies`).
+        case keep
+        /// The transfer landed after `keep`: the kept ties are settled, every
+        /// other binding is the account's own.
+        case land(GuestPageTies)
     }
 
     static let shared = BrowserWindowControllersManager()
@@ -263,7 +304,8 @@ class BrowserWindowControllersManager: MainBrowserWindowLookup {
     @MainActor
     private func materializeDanglingWindows(
         to account: Account,
-        mappings: DataCoreGuestMappings?
+        mappings: DataCoreGuestMappings?,
+        ties: GuestTies = .settle
     ) {
         assert(Thread.isMainThread)
         AppLogInfo(
@@ -284,7 +326,8 @@ class BrowserWindowControllersManager: MainBrowserWindowLookup {
             processDanglingWindow(
                 danglingWindow,
                 account: account,
-                mappings: mappings
+                mappings: mappings,
+                ties: ties
             )
         }
 
@@ -303,7 +346,7 @@ class BrowserWindowControllersManager: MainBrowserWindowLookup {
         account: Account,
         mappings: DataCoreGuestMappings?
     ) {
-        processDanglingWindow(danglingWindow, account: account, mappings: mappings)
+        processDanglingWindow(danglingWindow, account: account, mappings: mappings, ties: .settle)
     }
     
     /// Restore a dangling window, or close it if no tabs arrived before access.
@@ -311,7 +354,8 @@ class BrowserWindowControllersManager: MainBrowserWindowLookup {
     private func processDanglingWindow(
         _ danglingWindow: DanglingWindow,
         account: Account,
-        mappings: DataCoreGuestMappings?
+        mappings: DataCoreGuestMappings?,
+        ties: GuestTies
     ) {
         AppLogInfo("🪟 [WindowManager] Processing dangling window - windowId: \(danglingWindow.windowId), pending tabs: \(danglingWindow.pendingTabs.count)")
         guard !danglingWindow.pendingTabs.isEmpty else {
@@ -336,8 +380,15 @@ class BrowserWindowControllersManager: MainBrowserWindowLookup {
                 destinationProfileId: destinationProfileId,
                 destinationSpaceId: destinationSpaceId,
                 mappings: mappings,
-                releasesMissingPins: true
+                ties: ties,
+                // No list tells what the pages of this window name. The other
+                // values in the same place are no UUIDs.
+                isRow: { UUID(uuidString: $0) != nil }
             )
+            if case .keep = ties {
+                keepTies(ofSpace: danglingWindow.spaceId, tabs: danglingWindow.pendingTabs, splits: [:],
+                         isRow: { UUID(uuidString: $0) != nil }, for: account)
+            }
             for tab in danglingWindow.pendingTabs {
                 tab.profileId = destinationProfileId
             }
@@ -596,11 +647,13 @@ class BrowserWindowControllersManager: MainBrowserWindowLookup {
     ///
     /// The mappings, empty when nothing of the guest moved yet, are applied
     /// to the Native controller configuration and to every live Chromium
-    /// tab's persisted custom value before replay.
+    /// tab's persisted custom value before replay. `isOwed`: the transfer goes
+    /// on later (`GuestTies.keep`).
     @MainActor
     func rebindWindowControllers(
         to account: Account,
-        mappings: DataCoreGuestMappings
+        mappings: DataCoreGuestMappings,
+        isOwed: Bool
     ) {
         assert(Thread.isMainThread)
         // Hosted: a dormant session has no Browser to carry over, and its
@@ -650,11 +703,14 @@ class BrowserWindowControllersManager: MainBrowserWindowLookup {
             "dangling window(s) to account \(account.userID)"
         )
 
+        let ties: GuestTies = isOwed ? .keep : .settle
+        GuestPageTies().save(for: account)
         for oldController in controllers {
             rebindWindowController(
                 oldController,
                 to: account,
-                mappings: mappings
+                mappings: mappings,
+                ties: ties
             )
         }
         // The promotion observer intentionally left recovery windows
@@ -663,33 +719,100 @@ class BrowserWindowControllersManager: MainBrowserWindowLookup {
         // first controller construction and show each window only once.
         materializeDanglingWindows(
             to: account,
-            mappings: mappings
+            mappings: mappings,
+            ties: ties
         )
     }
 
-    /// Follows a guest's data that moved into the account after its windows
-    /// were rebound. A window that still names a row of the guest (its Space,
-    /// a tab's bookmark or Pin, a split's bookmark) is rebuilt as at the
-    /// sign-in, so that every list of it shows the account's row as open; the
-    /// other windows are the account's own and stay as they are.
+    /// Settles the ties that `GuestTies.keep` left, once the transfer landed
+    /// after the sign-in or will not work (`mappings` nil). A window that
+    /// names a row of the guest that moved (its Space, a tab's bookmark or
+    /// Pin, a split's bookmark) is rebuilt as at the sign-in, so that every
+    /// list of it shows the account's row as open; the other windows are the
+    /// account's own and stay as they are. A page whose row did not move
+    /// becomes an ordinary one.
     @MainActor
-    func rebindGuestReferences(to account: Account, mappings: DataCoreGuestMappings) {
+    func settleGuestReferences(in account: Account, mappings: DataCoreGuestMappings?) {
+        let ties = GuestPageTies.of(account)
+        if let mappings {
+            let controllers = windowControllers
+                .filter { !$0.isDormant && Self.namesGuestRow($0, mappings, ties) }
+                .sorted { $0.windowId < $1.windowId }
+            for controller in controllers {
+                rebindWindowController(controller, to: account, mappings: mappings, ties: .land(ties))
+            }
+        }
+        for state in windowControllers.map(\.browserState) {
+            for tab in state.tabs where tab.guidInLocalDB.map(ties.rows.contains) == true {
+                guard let row = tab.guidInLocalDB, mappings?.has(row) != true, !Self.lists(state, row) else {
+                    continue
+                }
+                state.setBinding(nil, for: tab)
+            }
+        }
+        showWindowsOfMissingSpaces(ties, in: account)
+        GuestPageTies().save(for: account)
+    }
+
+    /// While the transfer goes on being owed, the pages of a guest's window
+    /// whose Space the account does not have are shown in another Space.
+    @MainActor
+    func showGuestWindows(in account: Account) {
+        showWindowsOfMissingSpaces(GuestPageTies.of(account), in: account)
+    }
+
+    /// The Space bar offers no way to a window whose Space is not in the
+    /// account. Its place becomes a Space of the same Profile.
+    @MainActor
+    private func showWindowsOfMissingSpaces(_ ties: GuestPageTies, in account: Account) {
+        let spaces = SpaceManager.shared.spaces
+        let defaultSpaceId = SpaceManager.shared.currentDefaultSpaceId
         let controllers = windowControllers
-            .filter { !$0.isDormant && Self.namesGuestRow($0, mappings) }
+            .filter { controller in
+                !controller.isDormant && controller.browserType == .normal && controller.slot != nil
+                    && ties.spaces.contains(controller.spaceId)
+                    && !spaces.contains { $0.spaceId == controller.spaceId }
+            }
             .sorted { $0.windowId < $1.windowId }
         for controller in controllers {
-            rebindWindowController(controller, to: account, mappings: mappings, isGuestWindow: false)
+            let candidates = spaces.filter { $0.profileId == controller.profileId && !$0.isAnyAgentSpace }
+            guard let space = candidates.first(where: { $0.spaceId == defaultSpaceId }) ?? candidates.first else {
+                continue
+            }
+            rebindWindowController(
+                controller, to: account,
+                mappings: DataCoreGuestMappings(spaceIDs: [controller.spaceId: space.spaceId]),
+                ties: .settle, keepsBindings: true)
         }
     }
 
     @MainActor
-    private static func namesGuestRow(_ controller: BrowserWindowController,
-                                      _ mappings: DataCoreGuestMappings) -> Bool {
+    private static func namesGuestRow(_ controller: BrowserWindowController, _ mappings: DataCoreGuestMappings,
+                                      _ ties: GuestPageTies) -> Bool {
         let state = controller.browserState
         if let space = mappings.spaceIDs[controller.spaceId], space != controller.spaceId { return true }
         return (state.tabs + Array(state.aiChatTabs.values)).contains {
-            $0.guidInLocalDB.map(mappings.moves) == true
-        } || state.splitBookmarkBindings.keys.contains(where: mappings.moves)
+            $0.guidInLocalDB.map { mappings.moves($0) || ties.rows.contains($0) && mappings.has($0) } == true
+        } || state.splits.contains { ties.splits[$0.id].map(mappings.has) == true }
+            || state.splitBookmarkBindings.keys.contains(where: mappings.moves)
+    }
+
+    /// Whether a list of the window shows the Pin or the bookmark `guid`.
+    @MainActor
+    private static func lists(_ state: BrowserState, _ guid: String) -> Bool {
+        state.pinnedTabs.contains { $0.guidInLocalDB == guid }
+            || state.bookmarkManager.bookmark(withGuid: guid) != nil
+    }
+
+    /// Notes what the pages of a guest's window name (`GuestTies.keep`).
+    @MainActor
+    private func keepTies(ofSpace spaceId: String, tabs: [Tab], splits: [String: String],
+                          isRow: (String) -> Bool, for account: Account) {
+        var ties = GuestPageTies.of(account)
+        ties.rows.formUnion(tabs.compactMap(\.guidInLocalDB).filter(isRow))
+        ties.splits.merge(splits) { _, new in new }
+        ties.spaces.insert(spaceId)
+        ties.save(for: account)
     }
 
     /// Runs `rebindWindowController` outside `rebindWindowControllers(to:mappings:)`,
@@ -699,22 +822,24 @@ class BrowserWindowControllersManager: MainBrowserWindowLookup {
     func rebindWindowControllerForTesting(
         _ oldController: BrowserWindowController,
         to account: Account,
-        mappings: DataCoreGuestMappings?
+        mappings: DataCoreGuestMappings?,
+        ties: GuestTies = .settle
     ) {
-        rebindWindowController(oldController, to: account, mappings: mappings)
+        rebindWindowController(oldController, to: account, mappings: mappings, ties: ties)
     }
 
-    /// `isGuestWindow`: the window shows the guest, so a reference without a
-    /// mapping names nothing in the account.
+    /// With `keepsBindings` only the window's own place changes: its pages
+    /// are the account's already.
     @MainActor
     private func rebindWindowController(
         _ oldController: BrowserWindowController,
         to account: Account,
         mappings: DataCoreGuestMappings?,
-        isGuestWindow: Bool = true
+        ties: GuestTies,
+        keepsBindings: Bool = false
     ) {
         oldController.browserState.omniboxNativeSearchAdapter?.close(reason: "context_changed")
-        guard let window = oldController.window else {
+        guard let oldWindow = oldController.window else {
             windowControllers.remove(oldController)
             if activeWindowController === oldController {
                 activeWindowController = nil
@@ -749,26 +874,33 @@ class BrowserWindowControllersManager: MainBrowserWindowLookup {
             mappings?.spaceIDs[oldController.spaceId]
             ?? oldController.spaceId
         let presentation = RebindWindowPresentation(
-            frame: window.frame,
-            level: window.level,
-            alphaValue: window.alphaValue,
-            wasVisible: window.isVisible,
-            wasMiniaturized: window.isMiniaturized,
-            wasKey: window.isKeyWindow
+            frame: oldWindow.frame,
+            level: oldWindow.level,
+            alphaValue: oldWindow.alphaValue,
+            wasVisible: oldWindow.isVisible,
+            wasMiniaturized: oldWindow.isMiniaturized,
+            wasKey: oldWindow.isKeyWindow
         )
         let wasActiveController = activeWindowController === oldController
 
         // Eviction is deliberately side-effect-light: unlike unregisterWindow,
         // it neither hands the slot to a sibling nor starts a close cascade.
+        var slot = oldController.slot
         if let oldSession = oldController as? SpaceSessionWindowController,
            oldController.browserType == .normal
             || oldController.browserType == .incognitoSpace
             || oldController.browserType == .agentSpace {
-            _ = oldController.slot?.prepareAccountTransitionWindowReplacement(
-                oldSession,
-                from: oldController.spaceId,
-                to: destinationSpaceId
-            )
+            if let separate = slot?.separateForAccountTransition(
+                oldSession, from: oldController.spaceId, to: destinationSpaceId
+            ) {
+                slot = separate
+            } else {
+                _ = slot?.prepareAccountTransitionWindowReplacement(
+                    oldSession,
+                    from: oldController.spaceId,
+                    to: destinationSpaceId
+                )
+            }
         }
         // Hosted: the old session's tree and panels leave the shared shell
         // (and Chromium learns it is no longer presented) before the
@@ -776,17 +908,48 @@ class BrowserWindowControllersManager: MainBrowserWindowLookup {
         if oldController.isHosted {
             (oldController as? SpaceSessionWindowController)?.leaveShell()
         }
-        detachWindowControllerForRebind(oldController, window: window)
+        detachWindowControllerForRebind(oldController, window: oldWindow)
+        // A group of its own has a shell of its own.
+        let window = if oldController.isHosted, let slot, slot !== oldController.slot {
+            slot.ensureShell(initialFrame: oldWindow.frame.offsetBy(dx: 24, dy: -24)).window
+        } else {
+            oldWindow
+        }
 
+        // The page's own mark is not reliable for a Pin reopened from its
+        // record, so the lists of the old window decide what a page names.
+        let isRow = { (guid: String) in Self.lists(oldState, guid) }
         let customValueUpdates: [(tab: Tab, guid: String?)]
-        if let mappings {
+        var splitBindings = oldState.splitBookmarkBindings
+        if let mappings, !keepsBindings {
+            if case .keep = ties {
+                keepTies(ofSpace: oldController.spaceId, tabs: tabs,
+                         splits: Dictionary(splitBindings.map { ($0.value, $0.key) }, uniquingKeysWith: { first, _ in first }),
+                         isRow: { guid in isRow(guid) || tabs.contains { $0.isPinned && $0.guidInLocalDB == guid } },
+                         for: account)
+            }
             customValueUpdates = remapLiveLocalDataIdentifiers(
                 in: tabs + aiChatTabs,
                 destinationProfileId: destinationProfileId,
                 destinationSpaceId: destinationSpaceId,
                 mappings: mappings,
-                releasesMissingPins: isGuestWindow
+                ties: ties,
+                isRow: isRow
             )
+            let targets = splitBindings.compactMap { bookmark, split -> (String, String)? in
+                switch ties {
+                case .settle: mappings.bookmarkIDs[bookmark].map { ($0, split) }
+                case .keep: nil
+                case .land: (mappings.bookmarkIDs[bookmark] ?? bookmark, split)
+                }
+            }
+            splitBindings = Dictionary(targets, uniquingKeysWith: { first, _ in first })
+            if case .land(let kept) = ties {
+                for split in splits where !splitBindings.values.contains(split.id) {
+                    guard let target = kept.splits[split.id].flatMap({ mappings.bookmarkIDs[$0] }) else { continue }
+                    splitBindings[target] = split.id
+                }
+            }
         } else {
             customValueUpdates = []
         }
@@ -801,7 +964,7 @@ class BrowserWindowControllersManager: MainBrowserWindowLookup {
             profileId: destinationProfileId,
             spaceId: destinationSpaceId,
             account: account,
-            slot: oldController.slot,
+            slot: slot,
             presentationRequest: (oldState as? KioskBrowserState)?.isWebAuthenticationSession == true
                 ? .webAuthenticationSession : nil,
             chromiumWindow: oldController.hostedChromiumWindow
@@ -820,21 +983,14 @@ class BrowserWindowControllersManager: MainBrowserWindowLookup {
         }
 
         let released = Set(customValueUpdates.filter { $0.guid == nil }.map(\.tab.guid))
-        for split in splits where split.isPinned && released.isDisjoint(with: split.tabIds) {
+        let keepsPinnedSplits = if case .keep = ties { false } else { true }
+        for split in splits where split.isPinned && keepsPinnedSplits && released.isDisjoint(with: split.tabIds) {
             newState.pendingPinnedSplitMarkByCreateId.insert(split.id)
         }
 
         // A split's bookmark is not named by its tabs: the replay binds the
         // split again from the bindings that the account keeps.
-        newState.takeOverSplitBookmarkBindings(
-            oldState.splitBookmarkBindings.reduce(into: [:]) { bindings, binding in
-                let target: String? = if let mappings {
-                    mappings.bookmarkIDs[binding.key] ?? (isGuestWindow ? nil : binding.key)
-                } else {
-                    binding.key
-                }
-                if let target { bindings[target] = binding.value }
-            })
+        newState.takeOverSplitBookmarkBindings(splitBindings)
 
         var previousTabId: Int?
         var restoredTabs: [(tab: Tab, context: NativeTabCreationContext)] = []
@@ -921,28 +1077,45 @@ class BrowserWindowControllersManager: MainBrowserWindowLookup {
         )
     }
 
-    /// With `releasesMissingPins` the page of a Pin that the account does not
-    /// have becomes an ordinary tab (nil): a page that is only marked as
-    /// pinned, without a record, is in no list.
+    /// A page whose row the account does not have becomes an ordinary tab
+    /// (nil): a page that is only marked as pinned, without a record, is in no
+    /// list. `isRow` says which IDs name a Pin or a bookmark of the guest.
     private func remapLiveLocalDataIdentifiers(
         in tabs: [Tab],
         destinationProfileId: String,
         destinationSpaceId: String,
         mappings: DataCoreGuestMappings,
-        releasesMissingPins: Bool
+        ties: GuestTies,
+        isRow: (String) -> Bool
     ) -> [(tab: Tab, guid: String?)] {
         var customValueUpdates: [(tab: Tab, guid: String?)] = []
-        func release(_ tab: Tab) {
-            guard tab.isPinned else { return }
+        func showAsOrdinary(_ tab: Tab) {
             tab.isPinned = false
             tab.splitPartnerGuid = nil
             tab.splitPaneGuids = []
+        }
+        func release(_ tab: Tab) {
+            showAsOrdinary(tab)
             customValueUpdates.append((tab, nil))
         }
         let place = PinPlace(profileId: destinationProfileId, spaceId: destinationSpaceId)
         for tab in tabs {
             guard let sourceGUID = tab.guidInLocalDB, !sourceGUID.isEmpty else {
                 continue
+            }
+            switch ties {
+            case .settle:
+                break
+            case .keep:
+                if tab.isPinned || isRow(sourceGUID) { showAsOrdinary(tab) }
+                continue
+            case .land(let kept):
+                // The user put the page into a tab group in the meantime,
+                // where Chromium allows no bound tab.
+                if kept.rows.contains(sourceGUID), tab.groupToken != nil {
+                    release(tab)
+                    continue
+                }
             }
             let targetGUID: String
             switch mappings.target(of: sourceGUID, at: place) {
@@ -961,7 +1134,11 @@ class BrowserWindowControllersManager: MainBrowserWindowLookup {
                 release(tab)
                 continue
             case .none:
-                if releasesMissingPins { release(tab) }
+                let isTied = switch ties {
+                case .land(let kept): kept.rows.contains(sourceGUID)
+                case .settle, .keep: tab.isPinned || isRow(sourceGUID)
+                }
+                if isTied { release(tab) }
                 continue
             }
             guard targetGUID != sourceGUID else { continue }

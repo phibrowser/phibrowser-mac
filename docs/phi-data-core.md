@@ -2911,10 +2911,11 @@ directory.
 
 1. The windows are blocked and the promotion fence begins, while the guest is still the local
    account.
-2. The app waits until the guest's last writes are in its store, for at most five seconds, and closes
-   the guest's mount. A close refuses what the app's write queues still hold, so a guest whose queues
-   did not run empty is not transferred at this sign-in: the transfer is owed. What the store had not
-   taken by then is lost with the close, as at a quit.
+2. The app waits until the guest's last writes are in its store and closes the guest's mount. The
+   wait has no limit while writes end. When none ended for ten seconds the sign-in is given up,
+   because a close refuses what the app's write queues still hold: nothing is recorded, the guest's
+   mount stays open, the windows are released, and the existing alert of a failed sign-in offers to
+   try again or to stay in Guest Mode.
 3. The record names the account and a new transfer ID, phase `owed`.
 4. The account's store is mounted, without the account being published. It gets its first rows
    (`InitializeAccount`, refused by a store that has rows).
@@ -2963,7 +2964,8 @@ and goes on.
 
 | While a transfer is owed | Rule |
 | --- | --- |
-| The same account's next mount | The transfer runs, with the same condition on the Profiles. A window that still names a row of the guest is rebuilt as at the sign-in; the others stay |
+| The windows | Their pages show as ordinary ones and keep the guest's IDs ("Rebinding") |
+| The same account's next mount | The transfer runs, with the same condition on the Profiles. A window that names a row of the guest is rebuilt as at the sign-in; the others stay |
 | Guest Mode again, the core never asked (`owed`) | The record is dropped. The guest sees and changes its data, and the guest's next sign-in decides where it goes |
 | Guest Mode again, the core was asked (`sent`) | Settled first, behind the recovery fence. A launch whose stored credentials are that account's completes that sign-in. Otherwise the account's store is mounted for the status alone: without a transfer the guest opens as it is; with one the transfer is finished and Guest Mode starts empty |
 | The same, and the transfer cannot be settled (the account's store cannot be opened, a work fails) | The record becomes `reopened` before the guest opens as it is. A guest that the core retired is cleared all the same, since its store never opens again; when its screenshots cannot be moved, Guest Mode stays closed and the login gate shows |
@@ -2989,19 +2991,36 @@ bookmark or Pin. The mappings name the account's row for each. A guest's Pin can
 for each owner in the account's Pin scope, and the tab takes the one that shows at its place. A split
 that was opened from a bookmark is tied to it by the window and not by its tabs; the rebuilt window
 takes that tie over with the mapped bookmark. The page of a Pin that has no mapping (it was left out,
-or nothing moved) becomes an ordinary tab, because a page marked as pinned without a record is in no
-list. Any Space can be mapped to another ID, the default Space included: an account without its
+or nothing will move) becomes an ordinary tab, because a page marked as pinned without a record is in
+no list; so does a split of such pages. What a page is tied to is read from its record in the old
+window's lists: the page of a Pin that was reopened from its record is not marked as pinned itself.
+Any Space can be mapped to another ID, the default Space included: an account without its
 default Space receives the guest's as a new one.
 
 A window keeps its own native Profile, which cannot be changed under open pages. When the guest's
 default Space and the account's belong to different Profiles, the guest's window shows the account's
 default Space on the guest's Profile until it is closed. The released legacy client does the same.
 
-While nothing has moved, a window of a guest's own Space names a Space that the account does not have.
-Its window group shows the default Space, and the window comes back when the transfer brings its Space.
+**While the transfer is owed** the rebuilt windows keep the ties and show none of them. A page keeps
+the guest's ID, in Chromium too, and is in the tab list as an ordinary page, because no list of the
+account has that ID. A split from a bookmark and a split of Pins are ordinary splits. The account's
+defaults on this device (`guestTransferPageTies`) name the kept IDs, the bookmark of each split and
+the Spaces of the guest's windows, so the ties outlive a quit. When the transfer lands, the windows
+that hold a tie are rebuilt with the mappings, after a session restore under way ended; a page that
+the user pinned, saved or put into a tab group since keeps that. A tie without a mapping ends, and so
+does every tie when the transfer will not work. The finish follows this, because the core drops the
+mappings with it.
 
-Mappings are dropped by the core at the finish, which is why the finish follows the rebind; after a
-quit between them the windows are restored without the mappings, as at any launch.
+The window of a guest's own Space names a Space that the account does not have yet. Its window group
+shows the default Space meanwhile, and the window comes back with its Space. When the attempt right
+after the sign-in brings nothing either, the window shows another Space of its Profile instead, the
+default Space first, so that its pages can be reached.
+
+A rebuilt window never closes another one. When its window group already has a window of the Space
+that arrived (the user opened it first), the rebuilt window gets a window group of its own, which
+shows that Space, and its pages keep their ties. Pages are not moved between the two windows: that
+would be Chromium's move of tabs, splits and tab groups, each with its own echo, where a second window
+group with the same Space is an ordinary state.
 
 **What does not move:** what the core leaves out (its design names it), the guest's archived tabs,
 and the device's files of the guest except the screenshots. The released legacy client left the same.
@@ -3018,9 +3037,10 @@ read, and one of them proves all, because the import was one transaction.
 The staged directory is the imported guest's by its name. The directory at the ordinary place is that
 guest's only when its legacy store holds a row that the journal lists as read. The earlier version's
 cleanup deleted the staged directory before the journal, so after a quit between them a later guest's
-directory can stand beside a journal that says `targetImported`; it stays, as does one that cannot be
-read. The data can then be in the account and in Guest Mode, which is preferred to a loss. This
-version writes `sourceDirectoryStaged` before it deletes the staged directory, and deletes the journal
+directory can stand beside a journal that says `targetImported`; it stays. Only a store that was read
+and holds no such row says so. A store that cannot be copied or read proves neither (a full disk, a
+read error): the journal stays, nothing moves and nothing is deleted, the sign-in's own record goes,
+and the next mount of the account looks again. This version writes `sourceDirectoryStaged` before it deletes the staged directory, and deletes the journal
 last.
 
 | Found | What happens |
@@ -3029,6 +3049,7 @@ last.
 | `prepared` with none, and at most one of the two directories | The journal goes, a staged directory is put back, and the transfer above moves the guest's data |
 | `prepared` with none, and both directories | The journal and the staged directory wait. The guest at the ordinary place is another one, which Guest Mode opens and which moves only by a sign-in of its own. No version leaves this state by itself |
 | The account's legacy data is not imported yet | It waits for that import, because the rows are in the legacy store until then |
+| `targetImported`, or `prepared` with a planned row, and the ordinary directory's store cannot be read | Nothing moves and nothing is deleted. The next mount of the account looks again. A guest that turns out to be another one then stays in Guest Mode and moves with a sign-in of its own |
 | The journal cannot be read | Nothing moves and nothing is deleted |
 | The journal names another account | It waits for that account. A later guest beside a staged directory moves normally |
 

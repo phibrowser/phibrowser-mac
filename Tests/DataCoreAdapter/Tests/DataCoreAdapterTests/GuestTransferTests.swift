@@ -555,8 +555,8 @@ final class GuestTransferTests: XCTestCase {
                 editHasAnswer = true
             }
             if waits {
-                let isQuiet = await DataCoreWriteQuiet.wait(within: .seconds(20)) {
-                    model.writesUnderWay == 0 && bookmarks.isIdle
+                let isQuiet = await DataCoreWriteQuiet.wait(stall: .seconds(20)) {
+                    model.writesUnderWay + bookmarks.pendingWrites
                 }
                 XCTAssertTrue(isQuiet)
                 XCTAssertTrue(editHasAnswer, "the wait ended before a Space's edit did")
@@ -584,8 +584,15 @@ final class GuestTransferTests: XCTestCase {
     }
 
     @MainActor
-    func testAWriteThatDoesNotEndIsWaitedForOnlySoLong() async {
-        let isQuiet = await DataCoreWriteQuiet.wait(within: .milliseconds(60)) { false }
+    func testTheWaitGoesOnWhileWritesEndAndStopsWhenNoneDoes() async {
+        let start = ContinuousClock.now
+        var isQuiet = await DataCoreWriteQuiet.wait(stall: .milliseconds(200)) {
+            max(0, 10 - Int((ContinuousClock.now - start) / .milliseconds(100)))
+        }
+        XCTAssertTrue(isQuiet, "a slow queue that makes progress is waited for")
+        XCTAssertGreaterThan(ContinuousClock.now - start, .milliseconds(900))
+
+        isQuiet = await DataCoreWriteQuiet.wait(stall: .milliseconds(60)) { 1 }
         XCTAssertFalse(isQuiet)
     }
 
@@ -831,6 +838,34 @@ final class GuestTransferTests: XCTestCase {
         XCTAssertEqual(try journals.read()?.phase, .sourceDirectoryStaged)
         XCTAssertEqual(try journals.guestAccess(guestDirectory: guestDirectory),
                        .deferredCleanup(targetUserID: account))
+        _ = try await session.close()
+    }
+
+    /// The earlier version imported the guest, and its legacy store cannot be
+    /// read to tell whether the directory is that guest's: nothing moves or
+    /// goes until it can.
+    func testAGuestWhoseIdentityCannotBeProvedNeitherMovesNorGoes() async throws {
+        try writeLegacyGuest(bookmark: "First")
+        let session = try await open(account)
+        let imported = try await bookmark("Imported", in: session)
+        _ = try writeJournal(phase: "targetImported", bookmarks: ["First": imported])
+        let folder = guestDirectory.appendingPathComponent("localDB", isDirectory: true)
+        let store = folder.appendingPathComponent("LocalStore.sqlite")
+        for (locked, open) in [(store, 0o600), (folder, 0o700)] {
+            try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: locked.path)
+            defer { try? FileManager.default.setAttributes([.posixPermissions: open], ofItemAtPath: locked.path) }
+            try records.remember(accountID: account)
+            let step = await transfer().move(into: session, folderTitle: "x")
+            guard case .later = step else { return XCTFail("\(step)") }
+            XCTAssertTrue(exists(journals.fileURL) && exists(guestDirectory))
+            XCTAssertNil(records.read(), "nothing is owed for a guest that may be the imported one")
+            XCTAssertEqual(moved, [])
+        }
+        let step = await transfer().move(into: session, folderTitle: "x")
+        XCTAssertEqual(step, .nothingOwed)
+        XCTAssertFalse(exists(journals.fileURL) || exists(guestDirectory))
+        let all = try await titles(session)
+        XCTAssertFalse(all.contains("First"))
         _ = try await session.close()
     }
 

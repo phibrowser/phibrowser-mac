@@ -85,7 +85,14 @@ struct DataCoreLegacyGuestJournals {
         /// at the ordinary place: it is still to be moved.
         case notMoved
         case later(String)
+        /// The guest's data is in the account, and the legacy store in the
+        /// guest's directory could not be read to tell whether it is that
+        /// guest's. The journal stays, and the next launch looks again.
+        case unproven(String)
     }
+
+    /// Why `holdsSource` has no answer.
+    private struct Unproven: Error { let reason: String }
 
     let fileURL: URL
 
@@ -133,8 +140,9 @@ struct DataCoreLegacyGuestJournals {
     ///
     /// The staged directory is the imported guest's by its name. The one at
     /// the ordinary place is that guest's only when it holds a row that the
-    /// import read (`holdsSource`); otherwise it stays as a current guest's,
-    /// because a double is better than a loss. The journal says that the
+    /// import read (`holdsSource`). One that holds none stays as a current
+    /// guest's. When its store cannot be read, nobody knows, and nothing
+    /// moves or goes. The journal says that the
     /// directory is staged before it is deleted, and goes last, so a quit at
     /// any point leaves the proof that the next step needs.
     func settle(in session: AccountSession, accountID: String, guestDirectory: URL,
@@ -177,7 +185,7 @@ struct DataCoreLegacyGuestJournals {
             if isStaged {
                 try await moveFiles(staged)
             } else if guestExists, journal.phase != .sourceDirectoryStaged,
-                      Self.holdsSource(of: journal, guestDirectory, note: note) {
+                      try Self.holdsSource(of: journal, guestDirectory) {
                 try await moveFiles(guestDirectory)
                 try await closeGuest()
                 try files.moveItem(at: guestDirectory, to: staged)
@@ -189,6 +197,10 @@ struct DataCoreLegacyGuestJournals {
             }
             try files.removeItem(at: fileURL)
             return .finished(guestLeft: guestLeft)
+        } catch let error as Unproven {
+            note("[GuestTransfer] the guest's legacy store could not be read, "
+                + "the journal of an earlier version stays: \(error.reason)")
+            return .unproven(error.reason)
         } catch {
             note("[GuestTransfer] the journal of an earlier version stays: \(error)")
             return .later("\(error)")
@@ -205,14 +217,19 @@ struct DataCoreLegacyGuestJournals {
     }
 
     /// Whether the legacy store in `directory` holds a row that the import
-    /// read. It is read from a copy, as the legacy import reads it. A store
-    /// that is not there or cannot be read proves nothing.
-    private static func holdsSource(of journal: DataCoreLegacyGuestJournal, _ directory: URL,
-                                    note: (String) -> Void) -> Bool {
+    /// read. It is read from a copy, as the legacy import reads it. Only a
+    /// store that was read, or a directory that was listed and has none,
+    /// answers no; every failure throws `Unproven`.
+    private static func holdsSource(of journal: DataCoreLegacyGuestJournal, _ directory: URL) throws -> Bool {
         let copy = FileManager.default.temporaryDirectory
             .appendingPathComponent("guest-proof-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: copy) }
         do {
+            // A file that cannot be reached would look absent.
+            for name in try FileManager.default.contentsOfDirectory(atPath: directory.path) where name == "localDB" {
+                _ = try FileManager.default.contentsOfDirectory(
+                    atPath: directory.appendingPathComponent(name, isDirectory: true).path)
+            }
             guard let store = try DataCoreLegacySource.discover(in: directory).seal(into: copy).storeFile else {
                 return false
             }
@@ -227,8 +244,7 @@ struct DataCoreLegacyGuestJournals {
             }
             return !journal.sourceIDs.isDisjoint(with: ids)
         } catch {
-            note("[GuestTransfer] the guest's legacy store could not be read: \(error)")
-            return false
+            throw Unproven(reason: "\(error)")
         }
     }
 

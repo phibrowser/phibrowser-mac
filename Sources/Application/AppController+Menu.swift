@@ -1888,14 +1888,14 @@ extension AppController {
                 return
             }
             // Guard T1 (docs/phi-data-core.md, "The data folder guards (G)"):
-            // no restore on this branch; the backup stays.
+            // no restore on this branch.
             guard DataCoreDataGuards.restoresTimeMachineBackups else {
                 let refused = NSAlert()
                 refused.messageText = NSLocalizedString("app.timeMachineRestore.unavailable.title",
                     value: "Restoring this backup isn’t available in this version",
                     comment: "Time Machine restore - Alert title when this version refuses a restore")
                 refused.informativeText = NSLocalizedString("app.timeMachineRestore.unavailable.message",
-                    value: "Phi now keeps your data in a new format, and restoring an earlier copy could bring back data that no longer matches your account. The backup is kept; nothing was changed.",
+                    value: "Phi now keeps your data in a new format, and restoring an earlier copy could bring back data that no longer matches your account. Nothing was changed.",
                     comment: "Time Machine restore - Alert message when this version refuses a restore")
                 refused.alertStyle = .informational
                 refused.runModal()

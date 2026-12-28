@@ -6,6 +6,7 @@
 import AppKit
 import Darwin
 import Foundation
+import PhiDataCore
 import SwiftData
 import UniformTypeIdentifiers
 
@@ -32,31 +33,30 @@ private final class PhiUserDataExportSelectionBox {
 }
 
 extension AppController {
-    private struct PhiUserDataDirectoryRecoveryFailure: LocalizedError {
-        let underlying: Error
-        var errorDescription: String? { underlying.localizedDescription }
-    }
-
     private enum PhiUserDataBackupPromptResult {
         case cancel
         case skipBackup
         case performBackup
     }
 
-    private struct PhiUserDataImportStaging {
-        let stagingURL: URL
-        let extractedPhiURL: URL
-        let referencedProfileIds: Set<String>
-        let profileDisplayNames: [String: String]
+    /// An unpacked and judged archive. Nothing of the running data was touched.
+    private struct PhiUserDataImport {
+        let staging: URL
+        let archive: DataCoreBackupArchive
+        /// The Profiles that the archive's stores name.
+        let expected: [DataCoreBackupManifest.Profile]
+        let profiles: DataCoreRestoreProfiles
+
+        /// A legacy archive has none: its models can take another ID.
+        var unavailable: [DataCoreBackupManifest.Profile] {
+            if case .core = archive { profiles.unavailable } else { [] }
+        }
+
+        var folder: URL { staging.appendingPathComponent(DataCoreBackupArchive.folderName, isDirectory: true) }
 
         func cleanup() {
-            try? FileManager.default.removeItem(at: stagingURL)
+            try? FileManager.default.removeItem(at: staging)
         }
-    }
-
-    private struct PhiUserDataProfileRepairResult {
-        let profileIdRemaps: [String: String]
-        let createdProfileIds: [String]
     }
 
     @MainActor
@@ -71,22 +71,12 @@ extension AppController {
 
     @MainActor
     @objc func importUserDataFromBackup(_ sender: Any?) {
-        // Guard I1 (docs/phi-data-core.md, "The data folder guards (G)").
-        guard DataCoreDataGuards.importsUserData else {
-            let refused = NSAlert()
-            refused.messageText = NSLocalizedString("app.userDataImport.unavailable.title",
-                value: "Importing Phi user data isn’t available in this version",
-                comment: "User data import - Alert title when this version refuses an import")
-            refused.informativeText = NSLocalizedString("app.userDataImport.unavailable.message",
-                value: "Phi now keeps your data in a new format that an archive can’t be restored into yet. Nothing was changed.",
-                comment: "User data import - Alert message when this version refuses an import")
-            refused.alertStyle = .informational
-            refused.runModal()
-            return
-        }
         let confirm = NSAlert()
         confirm.messageText = NSLocalizedString("app.userDataImport.confirmation.title", value: "Import Phi User Data?", comment: "User data import - Confirmation alert title before replacing Phi user data from zip")
-        confirm.informativeText = NSLocalizedString("app.userDataImport.confirmation.message", value: "This replaces the Phi user data folder with the archive and restarts Phi. Save your work first.", comment: "User data import - Confirmation alert body warning data replacement and relaunch")
+        confirm.informativeText = String(format: NSLocalizedString("app.userDataImport.confirmation.replaceAllMessage",
+            value: "Everything in Phi’s data on this Mac, for all accounts, is replaced by the backup, and Phi restarts. Save your work first.\n\nYour current data is kept as a safety copy, “Phi Data Before Import” with today’s date, in %@.\n\nIf an account syncs, sync continues. Items that were deleted on your devices after the backup was made won’t come back.",
+            comment: "User data import - Confirmation alert body. The quoted name is a folder name and stays in English. The placeholder is the path of the folder that holds the safety copy"),
+            (PhiUserDataFolder.parent.path as NSString).abbreviatingWithTildeInPath)
         confirm.alertStyle = .warning
         confirm.addButton(withTitle: NSLocalizedString("app.userDataImport.confirmation.importButton", value: "Import...", comment: "User data import - Alert button to open file picker for zip backup"))
         confirm.addButton(withTitle: NSLocalizedString("app.userDataImport.confirmation.cancelButton", value: "Cancel", comment: "User data import - Alert button to cancel importing user data"))
@@ -105,58 +95,60 @@ extension AppController {
             return
         }
 
+        let title = NSLocalizedString("app.userDataImport.progress.title", value: "Importing User Data",
+            comment: "User data import - Title of the progress panel while a backup is checked and put in place")
         do {
-            let staging = try Self.preparePhiUserDataImport(from: zipURL)
-            AppLogInfo("[Debug] Phi user data import prepared: archive=\(zipURL.path) referencedProfiles=\(Self.formatProfileIds(staging.referencedProfileIds))")
-            // Defer Chromium-side extension preinstall for the profiles we
-            // create here: this flow relaunches before an async install can
-            // finish, so let the next launch run it. Read through the bridge by
-            // both the default-apps (preinstalled) path and the iCloud
-            // Passwords auto-install (PhiICloudPasswordsExternalLoader). Defer
-            // clears it on every exit.
-            PhiChromiumCoordinator.shared.isBackupImportInProgress = true
-            BrowserWindowControllersManager.shared.revokeOmniboxContexts(reason: "store_closed")
-            Self.createMissingChromiumProfiles(
-                for: staging.referencedProfileIds,
-                displayNames: staging.profileDisplayNames
-            ) { [weak self] result in
-                guard let self else {
-                    PhiChromiumCoordinator.shared.isBackupImportInProgress = false
-                    staging.cleanup()
-                    return
-                }
-                switch result {
-                case .success(let repairResult):
-                    do {
-                        AppLogInfo("[Debug] Phi user data import applying profile remaps: \(Self.formatProfileIdRemaps(repairResult.profileIdRemaps))")
-                        try Self.applyImportedProfileIdRemaps(repairResult.profileIdRemaps, in: staging.extractedPhiURL)
-                        AppLogInfo("[Debug] Phi user data import replacing Phi data directory")
-                        try Self.replacePhiUserDataDirectory(withExtractedPhiAt: staging.extractedPhiURL)
-                        // Chromium's session files are outside `Phi` and keep
-                        // this process's windows; the next cold start retires
-                        // the ones the imported Spaces cannot claim.
-                        SpaceManager.markChromiumSessionPredatesImport()
-                        staging.cleanup()
-                        AppLogInfo("[Debug] Phi user data imported from \(zipURL.path), relaunching")
-                        Self.relaunchPhiApplication()
-                    } catch {
-                        Self.rollbackCreatedChromiumProfiles(repairResult.createdProfileIds) {
-                            staging.cleanup()
-                            if !(error is PhiUserDataDirectoryRecoveryFailure) {
-                                PhiChromiumCoordinator.shared.isBackupImportInProgress = false
-                            }
-                            self.presentPhiUserDataImportFailure(error)
-                        }
-                    }
-                case .failure(let error):
-                    staging.cleanup()
-                    PhiChromiumCoordinator.shared.isBackupImportInProgress = false
-                    presentPhiUserDataImportFailure(error)
-                }
+            let prepared = try PhiUserDataFolder.run(title) {
+                try await PhiUserDataFolder.requireRest()
+                return try await Self.prepareImport(from: zipURL)
             }
+            guard Self.confirmProfileMismatches(taken: prepared.profiles.taken,
+                                                unavailable: prepared.unavailable, canCancel: true) else {
+                prepared.cleanup()
+                return
+            }
+            let late = try PhiUserDataFolder.run(title) { try await Self.apply(prepared) }
+            AppLogInfo("[Manage User Data] user data imported, relaunching")
+            if !late.isEmpty { _ = Self.confirmProfileMismatches(taken: [], unavailable: late, canCancel: false) }
+            Self.relaunchPhiApplication()
         } catch {
             presentPhiUserDataImportFailure(error)
         }
+    }
+
+    /// Says which Profiles of the backup do not find their own browsing data
+    /// here. Whether to go on; nothing to say goes on.
+    @MainActor
+    private static func confirmProfileMismatches(taken: [DataCoreRestoreProfiles.Taken],
+                                                 unavailable: [DataCoreBackupManifest.Profile],
+                                                 canCancel: Bool) -> Bool {
+        guard !taken.isEmpty || !unavailable.isEmpty else { return true }
+        var lines = taken.map {
+            String(format: NSLocalizedString("app.userDataImport.profiles.usesOtherDataMessage",
+                value: "The Profile “%1$@” from the backup will use the browsing data, such as history and sign-ins, of the Profile “%2$@” on this Mac.",
+                comment: "User data import - One line per Profile of the backup whose place on this Mac belongs to another Profile. The first placeholder is the backup's Profile name, the second the name of this Mac's Profile"),
+                $0.expected.name, $0.native.name)
+        }
+        lines += unavailable.map {
+            String(format: NSLocalizedString("app.userDataImport.profiles.unavailableMessage",
+                value: "The Profile “%@” isn’t on this Mac and can’t be created here. Its Spaces stay hidden; their data is kept.",
+                comment: "User data import - One line per Profile of the backup that this Mac does not have and cannot make. The placeholder is the Profile name"),
+                $0.name)
+        }
+        let alert = NSAlert()
+        alert.messageText = NSLocalizedString("app.userDataImport.profiles.title",
+            value: "Some Profiles in the Backup Don’t Match This Mac",
+            comment: "User data import - Alert title before an import whose Profiles do not all have their own browsing data on this Mac")
+        alert.informativeText = lines.joined(separator: "\n\n")
+        alert.alertStyle = .warning
+        if canCancel {
+            alert.addButton(withTitle: NSLocalizedString("app.userDataImport.confirmation.cancelButton", value: "Cancel", comment: "User data import - Alert button to cancel importing user data"))
+            alert.addButton(withTitle: NSLocalizedString("app.userDataImport.profiles.continueButton", value: "Import Anyway",
+                comment: "User data import - Alert button that imports the backup although some Profiles do not match"))
+            return alert.runModal() == .alertSecondButtonReturn
+        }
+        alert.runModal()
+        return true
     }
 
     @MainActor
@@ -248,26 +240,13 @@ extension AppController {
             )
         }
 
-        var views: [NSView] = [browserCheckbox]
-        if !DataCoreDataGuards.backsUpBrowserData {
-            // Guard E3: say why the browser data cannot be chosen.
-            let note = NSTextField(wrappingLabelWithString: NSLocalizedString(
-                "app.userDataExport.browserDataUnavailable.coreNote",
-                value: "Browser data can’t be backed up in this version. AI data can.",
-                comment: "User data export - Note under the disabled browser data checkbox"))
-            note.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
-            note.textColor = .secondaryLabelColor
-            views.append(note)
-        }
-        views.append(aiCheckbox)
-        let stack = NSStackView(views: views)
+        let stack = NSStackView(views: [browserCheckbox, aiCheckbox])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 8
         stack.translatesAutoresizingMaskIntoConstraints = false
 
-        let container = NSView(frame: NSRect(x: 0, y: 0, width: 320,
-                                             height: DataCoreDataGuards.backsUpBrowserData ? 64 : 88))
+        let container = NSView(frame: NSRect(x: 0, y: 0, width: 320, height: 64))
         container.addSubview(stack)
         NSLayoutConstraint.activate([
             stack.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 12),
@@ -281,14 +260,7 @@ extension AppController {
     @MainActor
     private func performPhiUserDataBackupExport() -> Bool {
         let fm = FileManager.default
-        // Guard E3 (docs/phi-data-core.md, "The data folder guards (G)"):
-        // the browser data stays out of the archive on this branch.
-        let browserDataAvailable = DataCoreDataGuards.backsUpBrowserData && Self.isDirectory(
-            at: URL(
-                fileURLWithPath: FileSystemUtils.phiBrowserDataDirectory(),
-                isDirectory: true
-            )
-        )
+        let browserDataAvailable = Self.isDirectory(at: PhiUserDataFolder.url)
 
         let panel = NSSavePanel()
         panel.canCreateDirectories = true
@@ -360,8 +332,11 @@ extension AppController {
                         ]
                     )
                 }
-                syncCurrentChromiumProfileDisplayNamesToLocalStore()
-                try zipPhiBrowserDataDirectory(to: stagedZIP)
+                try PhiUserDataFolder.run(NSLocalizedString("app.userDataExport.browserDataProgress.title",
+                    value: "Backing Up Browser Data",
+                    comment: "User data export - Title of the progress panel while the browser data is copied and compressed")) {
+                    try await Self.archiveBrowserData(to: stagedZIP)
+                }
             }
 
             if selection.includeAIData {
@@ -617,17 +592,6 @@ extension AppController {
         return "Phi-data-\(dateString).zip"
     }
 
-    @MainActor
-    private func syncCurrentChromiumProfileDisplayNamesToLocalStore() {
-        ProfileManager.shared.refresh()
-        var displayNames: [String: String] = [:]
-        for profile in ProfileManager.shared.profiles {
-            displayNames[profile.profileId] = profile.displayName
-        }
-        AccountController.shared.localDataAccount?.localStorage
-            .upsertProfileDisplayNames(displayNames)
-    }
-
     private static func sanitizedBackupFileNameComponent(_ raw: String) -> String {
         let invalid = CharacterSet(charactersIn: "/:\\?%*|\"<>")
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -635,19 +599,37 @@ extension AppController {
         return replaced.trimmingCharacters(in: CharacterSet(charactersIn: "."))
     }
 
-    private func zipPhiBrowserDataDirectory(to destinationZIP: URL) throws {
-        let fm = FileManager.default
-        let parentURL = URL(fileURLWithPath: FileSystemUtils.applicationSupportDirctory(), isDirectory: true)
-        let phiFolderName = (FileSystemUtils.phiBrowserDataDirectory() as NSString).lastPathComponent
-
-        if fm.fileExists(atPath: destinationZIP.path) {
-            try fm.removeItem(at: destinationZIP)
+    /// Writes the data folder and its manifest into `archive`
+    /// (docs/phi-data-core.md, "Backup and restore of the data folder"): the
+    /// stores are closed only while the folder is copied beside itself, and
+    /// open again while the copy is compressed.
+    @MainActor
+    private static func archiveBrowserData(to archive: URL) async throws {
+        try await PhiUserDataFolder.closeAtRest()
+        let source = PhiUserDataFolder.url
+        let staging: URL
+        do {
+            defer { AccountDataCore.releaseHold() }
+            staging = try PhiUserDataFolder.workingDirectory(DataCoreFolderSwap.backupPrefix)
+            do {
+                try PhiUserDataFolder.manifest().write(to: staging)
+                try await Task.detached {
+                    let links = try DataCoreFolderCopy.copy(
+                        from: source,
+                        to: staging.appendingPathComponent(DataCoreBackupArchive.folderName, isDirectory: true))
+                    if links > 0 { AppLogWarn("[Manage User Data] the backup leaves \(links) symbolic links out") }
+                }.value
+            } catch {
+                try? FileManager.default.removeItem(at: staging)
+                throw error
+            }
         }
-
-        try Self.runZip(
-            arguments: ["-r", "-q", destinationZIP.path, phiFolderName],
-            currentDirectoryURL: parentURL
-        )
+        try await Task.detached {
+            defer { try? FileManager.default.removeItem(at: staging) }
+            try runZip(arguments: ["-r", "-y", "-q", archive.path, DataCoreBackupManifest.fileName,
+                                   DataCoreBackupArchive.folderName],
+                       currentDirectoryURL: staging)
+        }.value
     }
 
     static func appendAIDataArchive(_ tarURL: URL, to destinationZIP: URL) throws {
@@ -846,90 +828,90 @@ extension AppController {
         errorAlert.runModal()
     }
 
-    private static func preparePhiUserDataImport(from zipURL: URL) throws -> PhiUserDataImportStaging {
-        let fm = FileManager.default
-        let staging = fm.temporaryDirectory.appendingPathComponent("PhiDataImport-\(UUID().uuidString)", isDirectory: true)
-        var shouldCleanupStaging = true
-        defer {
-            if shouldCleanupStaging {
-                try? fm.removeItem(at: staging)
-            }
-        }
-        try fm.createDirectory(at: staging, withIntermediateDirectories: true)
-
-        try runUnzip(archive: zipURL, destination: staging)
-        AppLogInfo("[Debug] Phi user data import archive extracted to \(staging.path)")
-
-        let extractedPhi = staging.appendingPathComponent("Phi", isDirectory: true)
-        guard isDirectory(at: extractedPhi) else {
-            throw NSError(
-                domain: "PhiUserDataImport",
-                code: 1,
-                userInfo: [NSLocalizedDescriptionKey: NSLocalizedString("app.userDataImport.invalidArchive.missingTopLevelFolder", value: "The archive does not contain a top-level Phi folder.", comment: "User data import - Error message when zip does not include the expected Phi directory at archive root")]
-            )
-        }
-
+    /// Unpacks the archive beside the data folder and judges it.
+    @MainActor
+    private static func prepareImport(from zipURL: URL) async throws -> PhiUserDataImport {
+        let schema = try CoreClient.info().dataSchema
+        let bundleIdentifier = Bundle.main.bundleIdentifier ?? ""
+        let running = PhiUserDataFolder.url
+        let staging = try PhiUserDataFolder.workingDirectory(DataCoreFolderSwap.importPrefix)
         do {
-            let referencedProfileIds = try importedProfileIds(in: extractedPhi)
-            let profileDisplayNames = try importedProfileDisplayNames(in: extractedPhi)
-            AppLogInfo("[Debug] Phi user data import found referenced profiles: \(formatProfileIds(referencedProfileIds))")
-            shouldCleanupStaging = false
-            return PhiUserDataImportStaging(
-                stagingURL: staging,
-                extractedPhiURL: extractedPhi,
-                referencedProfileIds: referencedProfileIds,
-                profileDisplayNames: profileDisplayNames
-            )
+            let (archive, expected) = try await Task.detached {
+                let archive: DataCoreBackupArchive
+                do {
+                    try DataCoreBackupUnpacker.unpack(zipURL, into: staging)
+                    archive = try DataCoreBackupArchive.inspect(staging, dataSchema: schema,
+                                                                bundleIdentifier: bundleIdentifier)
+                } catch let refusal as DataCoreBackupArchive.Refusal {
+                    AppLogWarn("[Manage User Data] the archive is refused: \(refusal)")
+                    throw PhiUserDataFolderFailure.archive(refusal)
+                }
+                let folder = staging.appendingPathComponent(DataCoreBackupArchive.folderName, isDirectory: true)
+                try DataCoreDeviceDefaultsSeal.distrust(restored: folder, running: running,
+                                                        persistentDomain: DataCoreDeviceDefaultsSeal.appPersistentDomain)
+                switch archive {
+                case .core(let manifest):
+                    return (archive, manifest.profiles)
+                case .legacy:
+                    let names = try importedProfileDisplayNames(in: folder)
+                    return (archive, try importedProfileIds(in: folder).sorted(by: importedProfileRestoreSort).map {
+                        DataCoreBackupManifest.Profile(id: $0, name: names[$0] ?? "", agentOnly: false)
+                    })
+                }
+            }.value
+            let used = (try? await DataCoreChromiumProfiles.record.read().profiles.map(\.basename)) ?? []
+            return PhiUserDataImport(
+                staging: staging, archive: archive, expected: expected,
+                profiles: DataCoreRestoreProfiles(expected: expected, native: try PhiUserDataFolder.nativeProfiles(),
+                                                  usedIDs: Set(used)))
+        } catch {
+            try? FileManager.default.removeItem(at: staging)
+            throw error
         }
     }
 
-    private static func replacePhiUserDataDirectory(withExtractedPhiAt extractedPhi: URL) throws {
-        let fm = FileManager.default
-        let parentURL = URL(fileURLWithPath: FileSystemUtils.applicationSupportDirctory(), isDirectory: true)
-        let phiURL = URL(fileURLWithPath: FileSystemUtils.phiBrowserDataDirectory(), isDirectory: true)
-
-        guard isDirectory(at: extractedPhi) else {
-            throw NSError(
-                domain: "PhiUserDataImport",
-                code: 4,
-                userInfo: [NSLocalizedDescriptionKey: NSLocalizedString("app.userDataImport.invalidArchive.restoredItemNotDirectory", value: "The restored Phi user data is not a directory.", comment: "User data import - Error message when extracted Phi item is not a directory")]
-            )
-        }
-
-        try fm.createDirectory(at: parentURL, withIntermediateDirectories: true)
-        let preparedPhiURL = parentURL.appendingPathComponent(".PhiImportPrepared-\(UUID().uuidString)", isDirectory: true)
-        let previousPhiURL = parentURL.appendingPathComponent(".PhiImportPrevious-\(UUID().uuidString)", isDirectory: true)
-        var movedExistingPhi = false
-
+    /// Closes the stores, makes the native Profiles that the folder needs and
+    /// puts it in place. On success the stores stay closed and the app must
+    /// quit; it answers the Profiles that turned out not to be possible. On a
+    /// failure the running data is as it was and open again.
+    @MainActor
+    private static func apply(_ prepared: PhiUserDataImport) async throws -> [DataCoreBackupManifest.Profile] {
+        defer { prepared.cleanup() }
+        try await PhiUserDataFolder.closeAtRest()
+        // Defer Chromium-side extension preinstall for the profiles we
+        // create here: this flow relaunches before an async install can
+        // finish, so let the next launch run it. Read through the bridge by
+        // both the default-apps (preinstalled) path and the iCloud
+        // Passwords auto-install (PhiICloudPasswordsExternalLoader).
+        PhiChromiumCoordinator.shared.isBackupImportInProgress = true
+        BrowserWindowControllersManager.shared.revokeOmniboxContexts(reason: "store_closed")
+        var created: [String] = []
         do {
-            try fm.copyItem(at: extractedPhi, to: preparedPhiURL)
-            if fm.fileExists(atPath: phiURL.path) {
-                try fm.moveItem(at: phiURL, to: previousPhiURL)
-                movedExistingPhi = true
+            // While the hold stands: a store that is mounted would take a new
+            // native Profile in and register it in its account.
+            var late: [DataCoreBackupManifest.Profile] = []
+            switch prepared.archive {
+            case .core:
+                late = try await createMissingProfiles(prepared.profiles.missing, created: &created)
+            case .legacy:
+                let remaps = try await repairLegacyProfiles(prepared.expected, created: &created)
+                AppLogInfo("[Manage User Data] user data import applying profile remaps: \(formatProfileIdRemaps(remaps))")
+                try applyImportedProfileIdRemaps(remaps, in: prepared.folder)
             }
-            try fm.moveItem(at: preparedPhiURL, to: phiURL)
-            if movedExistingPhi {
-                do {
-                    try fm.removeItem(at: previousPhiURL)
-                } catch {
-                    AppLogWarn("[Debug] Phi user data import left previous Phi data directory at \(previousPhiURL.path): \(error.localizedDescription)")
-                }
-            }
+            let (current, folder) = (PhiUserDataFolder.url, prepared.folder)
+            let safety = PhiUserDataFolder.parent.appendingPathComponent(DataCoreFolderSwap.safetyName(Date()),
+                                                                         isDirectory: true)
+            AccountDataCore.retireFolder()
+            try await Task.detached { try DataCoreFolderSwap.replace(current, with: folder, safety: safety) }.value
+            // Chromium's session files are outside `Phi` and keep
+            // this process's windows; the next cold start retires
+            // the ones the imported Spaces cannot claim.
+            SpaceManager.markChromiumSessionPredatesImport()
+            return late
         } catch {
-            try? fm.removeItem(at: preparedPhiURL)
-            var originalDirectoryRestored = !movedExistingPhi
-            if movedExistingPhi, !fm.fileExists(atPath: phiURL.path), fm.fileExists(atPath: previousPhiURL.path) {
-                do {
-                    try fm.moveItem(at: previousPhiURL, to: phiURL)
-                    originalDirectoryRestored = true
-                    AppLogInfo("[Debug] Phi user data import restored previous Phi data directory after replace failure")
-                } catch {
-                    AppLogWarn("[Debug] Phi user data import failed to restore previous Phi data directory: \(error.localizedDescription)")
-                }
-            }
-            guard originalDirectoryRestored else {
-                throw PhiUserDataDirectoryRecoveryFailure(underlying: error)
-            }
+            await rollbackCreatedProfiles(created)
+            PhiChromiumCoordinator.shared.isBackupImportInProgress = false
+            AccountDataCore.releaseHold()
             throw error
         }
     }
@@ -1035,142 +1017,126 @@ extension AppController {
         return container
     }
 
+    /// Makes the Profiles of a core store under the IDs that it names, in the
+    /// order of their numbers: Chromium gives the next number, so a Profile
+    /// that came too early is deleted again. Answers those that cannot be made
+    /// because their numbers were given before.
     @MainActor
-    private static func createMissingChromiumProfiles(
-        for importedProfileIds: Set<String>,
-        displayNames importedDisplayNames: [String: String],
-        completion: @escaping (Result<PhiUserDataProfileRepairResult, Error>) -> Void
-    ) {
-        let profileManager = ProfileManager.shared
-        profileManager.refresh()
-        let existingProfileIds = Set(profileManager.profiles.map(\.profileId))
-        var pendingProfileIds = Set(importedProfileIds.filter { $0 != LocalStore.defaultProfileId && !existingProfileIds.contains($0) })
-
-        guard !pendingProfileIds.isEmpty else {
-            AppLogInfo("[Debug] Phi user data import profile repair: no missing Chromium profiles")
-            completion(.success(PhiUserDataProfileRepairResult(profileIdRemaps: [:], createdProfileIds: [])))
-            return
-        }
-
-        AppLogInfo("[Debug] Phi user data import profile repair: missingChromiumProfiles=\(formatProfileIds(pendingProfileIds))")
-        var profileIdRemaps: [String: String] = [:]
-        var createdProfileIds: [String] = []
-
-        func failAndRollback(_ error: Error) {
-            rollbackCreatedChromiumProfiles(createdProfileIds) {
-                completion(.failure(error))
+    private static func createMissingProfiles(_ missing: [DataCoreBackupManifest.Profile],
+                                              created: inout [String]) async throws -> [DataCoreBackupManifest.Profile] {
+        for (index, profile) in missing.enumerated() {
+            for _ in 0...DataCoreRestoreProfiles.maximumSkipped {
+                let made = try await createProfile(profile)
+                switch DataCoreRestoreProfiles.made(made, wanted: profile.id) {
+                case .wanted:
+                    created.append(made)
+                case .tooEarly:
+                    await rollbackCreatedProfiles([made])
+                    continue
+                case .passed:
+                    // Its number is used up now, so what it passed is lost too.
+                    await rollbackCreatedProfiles([made])
+                    let lost = missing[index...].filter {
+                        DataCoreRestoreProfiles.made(made, wanted: $0.id) != .tooEarly
+                    }
+                    let rest = missing[index...].filter { DataCoreRestoreProfiles.made(made, wanted: $0.id) == .tooEarly }
+                    return lost + (try await createMissingProfiles(rest, created: &created))
+                }
+                break
             }
         }
+        return missing.filter { !created.contains($0.id) }
+    }
 
-        func createNextProfile() {
-            profileManager.refresh()
-            let existingProfileIds = Set(profileManager.profiles.map(\.profileId))
-            let satisfiedProfileIds = pendingProfileIds.intersection(existingProfileIds)
-            if !satisfiedProfileIds.isEmpty {
-                for profileId in satisfiedProfileIds {
-                    AppLogInfo("[Debug] Phi user data import profile repair satisfied imported profile \(profileId)")
-                    pendingProfileIds.remove(profileId)
-                }
+    /// Makes a native Profile for each Profile of a legacy archive that this
+    /// device does not have. Its models can be rewritten, so a Profile that
+    /// got another ID is mapped to it: the answer is the map.
+    @MainActor
+    private static func repairLegacyProfiles(_ expected: [DataCoreBackupManifest.Profile],
+                                             created: inout [String]) async throws -> [String: String] {
+        ProfileManager.shared.refresh()
+        let existing = Set(ProfileManager.shared.profiles.map(\.profileId))
+        var pending = expected.filter { $0.id != LocalStore.defaultProfileId && !existing.contains($0.id) }
+        var remaps: [String: String] = [:]
+        while let profile = pending.first {
+            let made = try await createProfile(profile)
+            created.append(made)
+            if made != profile.id, let satisfied = pending.firstIndex(where: { $0.id == made }) {
+                // Another missing Profile's ID: it is that one, and this one
+                // is asked for again.
+                pending.remove(at: satisfied)
+                continue
             }
-
-            guard let importedProfileId = pendingProfileIds.sorted(by: importedProfileRestoreSort).first else {
-                AppLogInfo("[Debug] Phi user data import profile repair completed: remaps=\(formatProfileIdRemaps(profileIdRemaps))")
-                completion(.success(PhiUserDataProfileRepairResult(profileIdRemaps: profileIdRemaps, createdProfileIds: createdProfileIds)))
-                return
-            }
-
-            let displayName = restoredProfileDisplayName(
-                for: importedProfileId,
-                importedDisplayName: importedDisplayNames[importedProfileId]
-            )
-            AppLogInfo("[Debug] Phi user data import profile repair creating Chromium profile for \(importedProfileId)")
-            profileManager.addProfile(displayName: displayName) { newProfileId in
-                guard let newProfileId else {
-                    failAndRollback(profileRepairError("Failed to create Chromium profile for imported profile \(importedProfileId)."))
-                    return
-                }
-                createdProfileIds.append(newProfileId)
-
-                if newProfileId == importedProfileId {
-                    pendingProfileIds.remove(importedProfileId)
-                    AppLogInfo("[Debug] Phi user data import profile repair created Chromium profile \(newProfileId)")
-                } else if pendingProfileIds.contains(newProfileId) {
-                    pendingProfileIds.remove(newProfileId)
-                    AppLogInfo("[Debug] Phi user data import profile repair created Chromium profile \(newProfileId), satisfying imported profile \(newProfileId) before remapping \(importedProfileId)")
-                } else {
-                    profileIdRemaps[importedProfileId] = newProfileId
-                    pendingProfileIds.remove(importedProfileId)
-                    AppLogInfo("[Debug] Phi user data import profile repair created Chromium profile \(newProfileId) for imported profile \(importedProfileId)")
-                }
-                createNextProfile()
-            }
+            if made != profile.id { remaps[profile.id] = made }
+            pending.removeFirst()
         }
+        return remaps
+    }
 
-        createNextProfile()
+    /// Chromium's creation, not the core's `AddProfile`: no store may be
+    /// mounted meanwhile.
+    @MainActor
+    private static func createProfile(_ profile: DataCoreBackupManifest.Profile) async throws -> String {
+        let name = restoredProfileDisplayName(for: profile)
+        let made: String?? = await chromiumAnswer { answer in
+            ProfileManager.shared.createProfile(displayName: name, agentOnly: profile.agentOnly) { answer($0) }
+        }
+        guard let made, let made else {
+            throw profileRepairError("Failed to create Chromium profile for imported profile \(profile.id).")
+        }
+        AppLogInfo("[Manage User Data] user data import created Chromium profile \(made) for \(profile.id)")
+        return made
     }
 
     @MainActor
-    private static func restoredProfileDisplayName(for importedProfileId: String, importedDisplayName: String?) -> String {
+    private static func restoredProfileDisplayName(for profile: DataCoreBackupManifest.Profile) -> String {
         let profileManager = ProfileManager.shared
         profileManager.refresh()
-        let preferredName = importedDisplayName?
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        let baseName: String
-        if let preferredName, !preferredName.isEmpty {
-            baseName = preferredName
-        } else {
-            baseName = importedProfileId
+        func exists(_ name: String) -> Bool {
+            profileManager.displayNameExists(name, includingAgentProfiles: profile.agentOnly)
         }
-
-        if !profileManager.displayNameExists(baseName) {
+        let preferredName = profile.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let baseName = preferredName.isEmpty ? profile.id : preferredName
+        if !exists(baseName) {
             return baseName
         }
 
         let restoredName = "Restored \(baseName)"
-        if !profileManager.displayNameExists(restoredName) {
+        if !exists(restoredName) {
             return restoredName
         }
 
         var suffix = 2
-        while profileManager.displayNameExists("\(restoredName) \(suffix)") {
+        while exists("\(restoredName) \(suffix)") {
             suffix += 1
         }
         return "\(restoredName) \(suffix)"
     }
 
+    /// Deletes native Profiles that this import made, the last one first.
     @MainActor
-    private static func rollbackCreatedChromiumProfiles(_ profileIds: [String], completion: @escaping () -> Void) {
-        let rollbackProfileIds = profileIds.reversed()
-        guard !rollbackProfileIds.isEmpty else {
-            completion()
-            return
-        }
-
-        AppLogInfo("[Debug] Phi user data import profile repair rolling back Chromium profiles: \(formatProfileIds(Set(profileIds)))")
-
-        func deleteNext(index: ReversedCollection<[String]>.Index) {
-            guard index != rollbackProfileIds.endIndex else {
-                completion()
-                return
-            }
-
-            let profileId = rollbackProfileIds[index]
-            ProfileManager.shared.deleteProfile(profileId, removeMemories: false, archiveConversations: false) { success, error in
-                if success {
-                    AppLogInfo("[Debug] Phi user data import profile repair rolled back Chromium profile \(profileId)")
-                } else {
-                    AppLogWarn("[Debug] Phi user data import profile repair failed to roll back Chromium profile \(profileId): \(error?.reasonText ?? "unknown error")")
+    private static func rollbackCreatedProfiles(_ profileIds: [String]) async {
+        for profileId in profileIds.reversed() {
+            let deleted: Bool? = await chromiumAnswer { answer in
+                ProfileManager.shared.deleteProfile(profileId, removeMemories: false, archiveConversations: false) { success, _ in
+                    answer(success)
                 }
-                deleteNext(index: rollbackProfileIds.index(after: index))
             }
+            AppLogInfo("[Manage User Data] user data import deleted its Chromium profile \(profileId): \(deleted ?? false)")
         }
-
-        deleteNext(index: rollbackProfileIds.startIndex)
     }
 
-    private static func formatProfileIds(_ profileIds: Set<String>) -> String {
-        let sorted = profileIds.sorted(by: importedProfileRestoreSort)
-        return sorted.isEmpty ? "none" : sorted.joined(separator: ",")
+    /// Chromium's answer to `ask`, or nil after a minute without one: the user
+    /// waits behind a panel that has no way out.
+    @MainActor
+    private static func chromiumAnswer<Value>(_ ask: (@escaping (Value) -> Void) -> Void) async -> Value? {
+        await withCheckedContinuation { continuation in
+            let once = DataCoreOnce()
+            ask { if once.take() { continuation.resume(returning: $0) } }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 60) {
+                if once.take() { continuation.resume(returning: nil) }
+            }
+        }
     }
 
     private static func formatProfileIdRemaps(_ profileIdRemaps: [String: String]) -> String {
@@ -1282,22 +1248,6 @@ extension AppController {
             code: 3,
             userInfo: [NSLocalizedDescriptionKey: message]
         )
-    }
-
-    private static func runUnzip(archive: URL, destination: URL) throws {
-        let stderrPipe = Pipe()
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/unzip")
-        process.arguments = ["-q", archive.path, "-d", destination.path]
-        process.standardError = stderrPipe
-        try process.run()
-        process.waitUntilExit()
-        guard process.terminationStatus == 0 else {
-            let errText = String(data: stderrPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)?
-                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            let detail = errText.isEmpty ? "unzip exited with status \(process.terminationStatus)." : errText
-            throw NSError(domain: "PhiUserDataImport", code: Int(process.terminationStatus), userInfo: [NSLocalizedDescriptionKey: detail])
-        }
     }
 
     @MainActor

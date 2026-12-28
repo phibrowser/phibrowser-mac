@@ -5,6 +5,14 @@ restore data together with a matching application package. It is a native
 application feature, distinct from macOS Time Machine. It does not imply that
 every companion application's data is included.
 
+The feature is switched off (`TimeMachineBootstrap.isEnabled` is `false`): no
+snapshot is made, and the backups that an earlier version made are removed at
+launch. A restore is refused as well while the native data is the data core's
+([data folder guards](phi-data-core.md#the-data-folder-guards-g)). The rest of
+this page describes the code as it works when the feature is on. To move data by
+hand, use "Back Up Phi User Data" and "Import Phi User Data"
+([backup and restore](phi-data-core.md#backup-and-restore-of-the-data-folder)).
+
 ## Policy and snapshot ownership
 
 `TimeMachineRollbackPolicyLoader` supplies the policy. Its model records trigger

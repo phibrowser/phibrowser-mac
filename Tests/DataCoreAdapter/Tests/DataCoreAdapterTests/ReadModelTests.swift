@@ -14,8 +14,9 @@ final class TemporaryStore {
     let directory: URL
     let session: AccountSession
 
-    init(account: String = "synthetic-account") async throws {
-        directory = FileManager.default.temporaryDirectory
+    /// In `directory`, or in a new temporary one.
+    init(account: String = "synthetic-account", in place: URL? = nil) async throws {
+        directory = place ?? FileManager.default.temporaryDirectory
             .appendingPathComponent("data-core-read-model-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         var request = Phi_Host_V1_OpenRequest()

@@ -20,7 +20,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "new",
-            "value" : "Phi now keeps your data in a new format, and restoring an earlier copy could bring back data that no longer matches your account. The backup is kept; nothing was changed."
+            "value" : "Phi now keeps your data in a new format, and restoring an earlier copy could bring back data that no longer matches your account. Nothing was changed."
           }
         }
       }
@@ -33,42 +33,6 @@
           "stringUnit" : {
             "state" : "new",
             "value" : "Restoring this backup isn’t available in this version"
-          }
-        }
-      }
-    },
-    "app.userDataExport.browserDataUnavailable.coreNote" : {
-      "comment" : "User data export - Note under the disabled browser data checkbox",
-      "extractionState" : "extracted_with_value",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "Browser data can’t be backed up in this version. AI data can."
-          }
-        }
-      }
-    },
-    "app.userDataImport.unavailable.message" : {
-      "comment" : "User data import - Alert message when this version refuses an import",
-      "extractionState" : "extracted_with_value",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "Phi now keeps your data in a new format that an archive can’t be restored into yet. Nothing was changed."
-          }
-        }
-      }
-    },
-    "app.userDataImport.unavailable.title" : {
-      "comment" : "User data import - Alert title when this version refuses an import",
-      "extractionState" : "extracted_with_value",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "Importing Phi user data isn’t available in this version"
           }
         }
       }
@@ -21231,6 +21195,54 @@
         }
       }
     },
+    "app.userData.busy.importingMessage" : {
+      "comment" : "User data export and import - Error when an import of browser data, or of the data of an earlier Phi version, is still running",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Phi is still importing data. Try again when the import has finished."
+          }
+        }
+      }
+    },
+    "app.userData.busy.inUseMessage" : {
+      "comment" : "User data export and import - Error when the app could not close its own data for the copy",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Phi’s data is in use and couldn’t be closed. Nothing was changed. Try again, or restart Phi first."
+          }
+        }
+      }
+    },
+    "app.userData.busy.settingUpSyncMessage" : {
+      "comment" : "User data export and import - Error while the sync setup of this Mac is under way",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Sync is being set up on this Mac. Finish or cancel the setup in Settings, then try again."
+          }
+        }
+      }
+    },
+    "app.userData.busy.unfinishedChangeMessage" : {
+      "comment" : "User data export and import - Error while a removal from sync, a sync reset or a Profile deletion is unfinished",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Phi hasn’t finished an earlier change, such as removing this Mac from sync or deleting a Profile. Try again when it has finished."
+          }
+        }
+      }
+    },
     "app.userDataExport.aiData.archive.inspectionFailureMessage" : {
       "comment" : "User data export - Error when the prepared AI data archive cannot be inspected",
       "extractionState" : "extracted_with_value",
@@ -22371,6 +22383,18 @@
         }
       }
     },
+    "app.userDataExport.browserDataProgress.title" : {
+      "comment" : "User data export - Title of the progress panel while the browser data is copied and compressed",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Backing Up Browser Data"
+          }
+        }
+      }
+    },
     "app.userDataExport.browserDataUnavailable.message" : {
       "comment" : "User data export - Error when browser data disappears before the backup starts",
       "extractionState" : "extracted_with_value",
@@ -23031,62 +23055,14 @@
         }
       }
     },
-    "app.userDataImport.confirmation.message" : {
-      "comment" : "User data import - Confirmation alert body warning data replacement and relaunch",
+    "app.userDataImport.confirmation.replaceAllMessage" : {
+      "comment" : "User data import - Confirmation alert body. The quoted name is a folder name and stays in English. The placeholder is the path of the folder that holds the safety copy",
       "extractionState" : "extracted_with_value",
       "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Dadurch wird der Ordner mit den Phi-Benutzerdaten durch das Archiv ersetzt und Phi neu gestartet. Speichere vorher deine Arbeit."
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "new",
-            "value" : "This replaces the Phi user data folder with the archive and restarts Phi. Save your work first."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Esto reemplaza la carpeta de datos de usuario de Phi por el archivo y reinicia Phi. Guarda tu trabajo antes."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Cette opération remplace le dossier de données utilisateur de Phi par l'archive, puis redémarre Phi. Enregistrez d'abord votre travail."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Phiのユーザーデータフォルダをアーカイブの内容で置き換えて、Phiを再起動します。先に作業内容を保存してください。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Phi 사용자 데이터 폴더를 아카이브로 교체하고 Phi를 다시 시작해요. 먼저 작업 내용을 저장해 주세요."
-          }
-        },
-        "nl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Hiermee wordt de map met Phi-gebruikersgegevens vervangen door het archief en start Phi opnieuw. Bewaar eerst je werk."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "这会用归档替换 Phi 用户数据文件夹，并重启 Phi。请先保存你的工作。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "這會以封存檔取代 Phi 的使用者資料，並重新啟動 Phi。請先儲存你的工作內容。"
+            "value" : "Everything in Phi’s data on this Mac, for all accounts, is replaced by the backup, and Phi restarts. Save your work first.\n\nYour current data is kept as a safety copy, “Phi Data Before Import” with today’s date, in %@.\n\nIf an account syncs, sync continues. Items that were deleted on your devices after the backup was made won’t come back."
           }
         }
       }
@@ -23331,6 +23307,18 @@
         }
       }
     },
+    "app.userDataImport.invalidArchive.damagedMessage" : {
+      "comment" : "User data import - Error when the chosen archive is torn or was not made by Phi's backup",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "This file is damaged or isn’t a complete Phi backup. Nothing was changed."
+          }
+        }
+      }
+    },
     "app.userDataImport.invalidArchive.missingTopLevelFolder" : {
       "comment" : "User data import - Error message when zip does not include the expected Phi directory at archive root",
       "extractionState" : "extracted_with_value",
@@ -23391,62 +23379,86 @@
         }
       }
     },
-    "app.userDataImport.invalidArchive.restoredItemNotDirectory" : {
-      "comment" : "User data import - Error message when extracted Phi item is not a directory",
+    "app.userDataImport.invalidArchive.newerVersionMessage" : {
+      "comment" : "User data import - Error when the backup's data format is newer than this app can read",
       "extractionState" : "extracted_with_value",
       "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Die wiederhergestellten Phi-Benutzerdaten sind kein Verzeichnis."
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "new",
-            "value" : "The restored Phi user data is not a directory."
+            "value" : "This backup was made by a newer version of Phi. Update Phi, then try again. Nothing was changed."
           }
-        },
-        "es" : {
+        }
+      }
+    },
+    "app.userDataImport.invalidArchive.otherEditionMessage" : {
+      "comment" : "User data import - Error when the backup comes from another release channel of the app",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Los datos de usuario de Phi restaurados no son un directorio."
+            "state" : "new",
+            "value" : "This backup was made by a different edition of Phi, such as Phi Canary, and can’t be imported into this one. Nothing was changed."
           }
-        },
-        "fr" : {
+        }
+      }
+    },
+    "app.userDataImport.profiles.continueButton" : {
+      "comment" : "User data import - Alert button that imports the backup although some Profiles do not match",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Les données utilisateur Phi restaurées ne sont pas un dossier."
+            "state" : "new",
+            "value" : "Import Anyway"
           }
-        },
-        "ja" : {
+        }
+      }
+    },
+    "app.userDataImport.profiles.title" : {
+      "comment" : "User data import - Alert title before an import whose Profiles do not all have their own browsing data on this Mac",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "復元されたPhiのユーザーデータがディレクトリではありません。"
+            "state" : "new",
+            "value" : "Some Profiles in the Backup Don’t Match This Mac"
           }
-        },
-        "ko" : {
+        }
+      }
+    },
+    "app.userDataImport.profiles.unavailableMessage" : {
+      "comment" : "User data import - One line per Profile of the backup that this Mac does not have and cannot make. The placeholder is the Profile name",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "복원된 Phi 사용자 데이터가 디렉터리가 아니에요."
+            "state" : "new",
+            "value" : "The Profile “%@” isn’t on this Mac and can’t be created here. Its Spaces stay hidden; their data is kept."
           }
-        },
-        "nl" : {
+        }
+      }
+    },
+    "app.userDataImport.profiles.usesOtherDataMessage" : {
+      "comment" : "User data import - One line per Profile of the backup whose place on this Mac belongs to another Profile. The first placeholder is the backup's Profile name, the second the name of this Mac's Profile",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "De teruggezette Phi-gebruikersgegevens zijn geen map."
+            "state" : "new",
+            "value" : "The Profile “%1$@” from the backup will use the browsing data, such as history and sign-ins, of the Profile “%2$@” on this Mac."
           }
-        },
-        "zh-Hans" : {
+        }
+      }
+    },
+    "app.userDataImport.progress.title" : {
+      "comment" : "User data import - Title of the progress panel while a backup is checked and put in place",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "恢复出的 Phi 用户数据不是目录。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "還原出來的 Phi 使用者資料不是目錄。"
+            "state" : "new",
+            "value" : "Importing User Data"
           }
         }
       }

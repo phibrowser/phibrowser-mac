@@ -702,6 +702,21 @@ enum DataCoreDeviceDefaultsSeal {
                 DataCoreLegacyExport.listedDeviceDefaults(persistentDomain: values))
     }
 
+    /// Leaves the unpacked data folder `restored` with an untrusted seal, for
+    /// a restore (docs/phi-data-core.md, "Backup and restore of the data
+    /// folder"). Without it the next launch would take a trusted seal of the
+    /// running installation's settings for the accounts of a folder that no
+    /// core store was mounted in, and their import would publish them as
+    /// edits that the user never made there. The values are kept: the
+    /// folder's own, else the running folder's, else the live domain's.
+    static func distrust(restored: URL, running: URL, persistentDomain: () -> [String: Any]?) throws {
+        let values = stored(dataRoot: restored)?.values ?? stored(dataRoot: running)?.values
+            ?? DataCoreLegacyExport.listedDeviceDefaults(persistentDomain: persistentDomain())
+        try PropertyListSerialization.data(fromPropertyList: ["trusted": false, "values": values] as [String: Any],
+                                           format: .binary, options: 0)
+            .write(to: url(dataRoot: restored), options: .atomic)
+    }
+
     /// The per-source seal of `dataRoot`'s file: its listed values, without
     /// `phi.sync.cursorAccount` unless the file is trusted, and the mark.
     /// Without a readable file (its write failed, or it was damaged) the

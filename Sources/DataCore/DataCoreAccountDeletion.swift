@@ -15,12 +15,14 @@ import PhiDataCore
 /// it, so that a removal that was interrupted is finished before the account
 /// is mounted again. It holds the effect's reference and no key. Any thread.
 struct DataCoreAccountRemovalMarker: Sendable {
+    static let suffix = ".core-removal.json"
+
     let accountDirectory: URL
 
     /// `users/<ID>.core-removal.json` beside `users/<ID>`.
     var fileURL: URL {
         accountDirectory.deletingLastPathComponent()
-            .appendingPathComponent(accountDirectory.lastPathComponent + ".core-removal.json", isDirectory: false)
+            .appendingPathComponent(accountDirectory.lastPathComponent + Self.suffix, isDirectory: false)
     }
 
     var isRecorded: Bool {

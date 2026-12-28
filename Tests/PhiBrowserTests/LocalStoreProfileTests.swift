@@ -46,26 +46,6 @@ final class LocalStoreProfileTests: XCTestCase {
         XCTAssertEqual(try store.pinnedTabScope(in: context), .profile)
     }
 
-    /// The backup import's writer of the legacy Profile rows, which stays
-    /// (docs/phi-data-core.md, "The legacy store's writers").
-    func testUpsertProfileDisplayNamesCreatesAndUpdatesProfileRows() throws {
-        let store = try makeLegacyStore()
-        let context = try XCTUnwrap(store.getMainContext())
-
-        let defaultProfile = ProfileModel(profileId: "Default", displayName: "Old Default")
-        context.insert(defaultProfile)
-        try context.save()
-
-        store.upsertProfileDisplayNames([
-            "Default": "Personal",
-            "Profile 1": " Work "
-        ])
-
-        let profiles = try context.fetch(FetchDescriptor<ProfileModel>())
-        XCTAssertEqual(profiles.first(where: { $0.profileId == "Default" })?.displayName, "Personal")
-        XCTAssertEqual(profiles.first(where: { $0.profileId == "Profile 1" })?.displayName, "Work")
-    }
-
     func testBrowserStateStoresProfileId() throws {
         let store = try makeStore()
 

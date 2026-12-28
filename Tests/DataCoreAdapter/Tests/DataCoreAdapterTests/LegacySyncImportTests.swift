@@ -664,6 +664,50 @@ final class LegacySyncImportTests: XCTestCase {
         XCTAssertNil(live["phi.sync.pendingDeviceRegistration.DEVICE"])
     }
 
+    /// A restore of an archive from before the core (docs/phi-data-core.md,
+    /// "Backup and restore of the data folder"): no store was mounted in the
+    /// restored folder, so the next launch would take a trusted seal of this
+    /// installation's settings and publish them as the user's edits. The seal
+    /// that the restore leaves is untrusted: the import takes the values as
+    /// first values without a stamp. The archive's own values go before the
+    /// running installation's.
+    @MainActor
+    func testARestoredLegacyFolderNeverProvesTheRunningInstallationsSettings() async throws {
+        let account = try account()
+        try writeStore(account)
+        try writeSyncState(account, service: offlineService(), setup: .paired)
+        writeDeviceDefaults(account)
+        let running = try self.account()
+        writeDeviceDefaults(running)
+        XCTAssertTrue(sealDevice(running))
+        XCTAssertTrue(DataCoreDeviceDefaultsSeal.read(dataRoot: dataRoot(running)).trusted)
+        running.device.set("balanced", forKey: "layoutMode")
+
+        try DataCoreDeviceDefaultsSeal.distrust(
+            restored: dataRoot(account), running: dataRoot(running),
+            persistentDomain: { XCTFail("the running folder's file goes before the live domain"); return nil })
+        let left = DataCoreDeviceDefaultsSeal.read(dataRoot: dataRoot(account))
+        XCTAssertFalse(left.trusted)
+        XCTAssertEqual(left.values["layoutMode"] as? String, "comfortable")
+        XCTAssertFalse(sealDevice(account), "the next launch takes no seal of its own")
+        XCTAssertEqual(driver(account).run(), .activated)
+        let layout = try await importedLayout(account)
+        XCTAssertEqual(layout, "comfortable", "the value is not lost")
+        XCTAssertEqual(try settingRegisterStates(accountDirectory: account.directory)["layoutMode"], [0, 0],
+                       "a first value without a stamp, never published")
+
+        // The folder's own trusted file: its values stay, its trust does not.
+        let own = try self.account()
+        writeDeviceDefaults(own)
+        own.device.set("compact", forKey: "layoutMode")
+        XCTAssertTrue(sealDevice(own))
+        try DataCoreDeviceDefaultsSeal.distrust(restored: dataRoot(own), running: dataRoot(running),
+                                                persistentDomain: { nil })
+        XCTAssertFalse(DataCoreDeviceDefaultsSeal.read(dataRoot: dataRoot(own)).trusted)
+        XCTAssertEqual(DataCoreDeviceDefaultsSeal.read(dataRoot: dataRoot(own)).values["layoutMode"] as? String,
+                       "compact")
+    }
+
     /// An absent device-level seal (its write failed): the import still
     /// carries the device's values, from the live domain and without
     /// `phi.sync.cursorAccount`, so they are the store's first values and

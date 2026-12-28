@@ -10,21 +10,9 @@ import SwiftData
 /// copy, replace or remove the data folder (core open point 17; the
 /// coordinator's decisions of 2026-11-22; docs/phi-data-core.md, "The data
 /// folder guards (G)"). Each guard only refuses or closes; none deletes or
-/// rewrites user data, and each is to be lifted when the core's export and
-/// staged restore exist.
+/// rewrites user data. The backup and the restore of the folder have rules of
+/// their own (docs/phi-data-core.md, "Backup and restore of the data folder").
 enum DataCoreDataGuards {
-    /// E3: "Back Up Phi User Data" leaves the browser data out. The archive
-    /// would copy the core's live store file by file together with its
-    /// control state, which the core keeps out of any backup, and nothing can
-    /// restore it correctly yet.
-    static let backsUpBrowserData = false
-
-    /// I1: "Import Phi User Data" is refused. An import reads only the legacy
-    /// stores of the archive, rewrites no Profile ID in the core's store, puts
-    /// back another store's identity and enrollment, and replaces the folder
-    /// under a mounted store.
-    static let importsUserData = false
-
     /// T1: whether a restore of Phi's Time Machine may run. A restore puts
     /// back the core's control state with its data (an in-place rollback the
     /// core cannot detect) and installs the package of the backup. Whether
@@ -32,7 +20,9 @@ enum DataCoreDataGuards {
     /// record carries the package's version and build, and the builds of this
     /// branch use the same version and build scheme as the builds before it,
     /// so no number marks the first package with the core. Every restore is
-    /// therefore refused on this branch; the snapshots themselves stay.
+    /// therefore refused on this branch. No backup is left to restore either:
+    /// the feature is switched off and removes its backups at launch
+    /// (`TimeMachineBootstrap`).
     static let restoresTimeMachineBackups = false
 
     /// Whether the deferred legacy guest import (the recovery of a pending

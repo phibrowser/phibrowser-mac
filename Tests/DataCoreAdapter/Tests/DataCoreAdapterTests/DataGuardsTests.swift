@@ -9,9 +9,7 @@ import XCTest
 
 /// Step G: the pure decisions of the data folder guards.
 final class DataGuardsTests: XCTestCase {
-    func testTheBranchBacksUpNoBrowserDataImportsNothingAndRestoresNoBackup() {
-        XCTAssertFalse(DataCoreDataGuards.backsUpBrowserData)
-        XCTAssertFalse(DataCoreDataGuards.importsUserData)
+    func testTheBranchRestoresNoTimeMachineBackup() {
         XCTAssertFalse(DataCoreDataGuards.restoresTimeMachineBackups)
         XCTAssertEqual(DataCoreDataGuards.closeBeforeClearing, .seconds(5))
     }

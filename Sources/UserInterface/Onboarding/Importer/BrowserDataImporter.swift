@@ -1309,6 +1309,9 @@ final class ImportTargetLock {
         return importingSpaceIds.contains(spaceId)
     }
 
+    /// Whether any import runs.
+    var isImporting: Bool { lock.withLock { !importingSpaceIds.isEmpty } }
+
     /// Holds `spaceId` for the duration of `body` and releases it on every exit
     /// path — an early return and a thrown error included. There is no timeout
     /// behind this lock, so a caller that writes into a Space across several

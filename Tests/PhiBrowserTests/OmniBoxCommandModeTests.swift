@@ -139,11 +139,58 @@ final class OmniBoxCommandModeTests: XCTestCase {
         XCTAssertEqual(state.omniboxCommands(matching: "https://example.com"), [])
     }
 
+    func testInitialsAndSubstringsMatchAfterTitleWordsAndKeywords() throws {
+        let (_, state) = try makeModel()
+        XCTAssertEqual(state.omniboxCommands(matching: "os"), [.openSettings])
+        XCTAssertEqual(state.omniboxCommands(matching: "OL"), [.openLibrary])
+        XCTAssertEqual(state.omniboxCommands(matching: "ade"), [.toggleReaderView])
+        XCTAssertEqual(state.omniboxCommands(matching: "ea"), [], "Two letters are too few for a substring")
+        XCTAssertEqual(state.omniboxCommands(matching: "o s").first, .openSettings)
+        let page = state.omniboxCommands(matching: "pa")
+        XCTAssertEqual(page.first, .sharePage, "A title word comes before initials and keywords")
+    }
+
+    func testManualSelectionFollowsItsRowWhenCommandsArrive() throws {
+        let (model, state) = try makeModel(enableUnifiedOmnibox: false)
+        func row(_ key: String, kind: String = "navigation", line: Int) -> [String: Any] {
+            ["type": kind == "command" ? "phi-command" : "search-suggest", "contents": key, "line": line,
+             "allowedToBeDefaultMatch": line == 0,
+             "phiV2": ["presentationID": "p", "request": UInt64(1), "revision": UInt64(1),
+                       "resultId": key, "kind": kind, "rowKey": key]]
+        }
+        func publish(_ rows: [[String: Any]]) {
+            state.searchSuggestionChanged.send((rows, "clear"))
+            drainUpdates()
+        }
+        model.updateInputText("clear")
+        publish([row("search", line: 0), row("suggestion", line: 1)])
+        model.selectNextSuggestion()
+        XCTAssertEqual(model.state.selectedSuggestion?.v2RowKey, "suggestion")
+
+        publish([row("search", line: 0), row("clearAllTabs", kind: "command", line: 1), row("suggestion", line: 2)])
+        XCTAssertEqual(model.state.selectedSuggestion?.v2RowKey, "suggestion",
+                       "A later pass must not move the selection onto a command")
+
+        publish([row("search", line: 0), row("clearAllTabs", kind: "command", line: 1)])
+        XCTAssertEqual(model.state.selectedIndex, 0, "The chosen row is gone and a command took its place")
+    }
+
     func testNormalSearchOffersTheSameCommands() throws {
         let (_, state) = try makeModel()
         let searched = state.omniboxCommandCatalog().entities.map(\.commandID)
         XCTAssertTrue(searched.contains(OmniboxCommand.openSettings.rawValue))
         XCTAssertEqual(searched, state.omniboxCommands(matching: "").map(\.rawValue))
+    }
+
+    func testOnlyCommandsThatChangeManyTabsMustBePicked() {
+        XCTAssertEqual(OmniboxCommand.allCases.filter { !$0.canBeOmniboxDefault }, [.organizeTabs, .clearAllTabs])
+    }
+
+    func testUnifiedSearchKeepsOneTrailingSpace() {
+        XCTAssertEqual(OmniBoxViewModel.searchText(for: "open", unified: true), "open")
+        XCTAssertEqual(OmniBoxViewModel.searchText(for: "  open new  \n", unified: true), "open new ")
+        XCTAssertEqual(OmniBoxViewModel.searchText(for: "   ", unified: true), "")
+        XCTAssertEqual(OmniBoxViewModel.searchText(for: " open ", unified: false), "open")
     }
 
     func testPageCommandsNeedAWebPage() throws {

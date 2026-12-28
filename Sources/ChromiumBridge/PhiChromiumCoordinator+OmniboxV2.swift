@@ -123,16 +123,17 @@ extension PhiChromiumCoordinator {
     }
 
     func executeNativeOmniboxCommand(_ sessionID: String, bindingToken: String, request: UInt64,
-                                     windowId: Int64, commandId: String,
+                                     windowId: Int64, commandId: String, learningText: String,
                                      completion: @escaping (String) -> Void) {
-        guard Thread.isMainThread, let windowID = Int(exactly: windowId) else {
+        guard Thread.isMainThread, let windowID = Int(exactly: windowId), learningText.utf8.count <= 256 else {
             completion("stale")
             return
         }
         MainActor.assumeIsolated {
             let status = BrowserWindowControllersManager.shared.controller(for: windowID)?
                 .browserState.omniboxNativeSearchAdapter?.executeCommand(
-                    sessionID: sessionID, token: bindingToken, request: request, commandID: commandId) ?? "stale"
+                    sessionID: sessionID, token: bindingToken, request: request, commandID: commandId,
+                    learningText: learningText) ?? "stale"
             AppLogDebug("[OmniboxNative] command request=\(request) id=\(commandId) status=\(status)")
             completion(status)
         }

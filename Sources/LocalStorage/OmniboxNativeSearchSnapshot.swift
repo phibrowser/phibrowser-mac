@@ -53,6 +53,10 @@ struct OmniboxNativeCommand: Codable, Equatable, Sendable {
     let commandID: String
     let title: String
     let keywords: [String]
+    /// Runs from the omnibox that the learning store still remembers.
+    var useCount = 0
+    /// False for a command that must be picked explicitly.
+    var canBeDefault = true
 }
 
 struct OmniboxNativeCommandSnapshot: Codable, Sendable {
@@ -61,13 +65,22 @@ struct OmniboxNativeCommandSnapshot: Codable, Sendable {
 }
 
 /// The last choice for one normalized input, as Chromium froze it at
-/// selection time. `kind` and `entityID` are nil for an ordinary row.
+/// selection time: a pin or bookmark (`kind` and `entityID`), a command
+/// (`commandID`), or an ordinary row when all three are nil.
 struct OmniboxNativeLearningEntry: Codable, Equatable, Sendable {
     let text: String
     let kind: OmniboxNativeEntityKind?
     let entityID: String?
+    var commandID: String?
     /// Seconds since 1970.
     let lastUsed: Double
+}
+
+/// How often a command ran from the omnibox.
+struct OmniboxCommandUsage: Codable, Equatable, Sendable {
+    var count: Int
+    /// Seconds since 1970.
+    var lastUsed: Double
 }
 
 struct OmniboxNativeSearchSnapshot: Codable, Sendable {

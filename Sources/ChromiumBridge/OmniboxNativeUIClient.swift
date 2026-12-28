@@ -75,7 +75,8 @@ final class OmniboxNativeUIClient {
 
     /// The enclosing bridge binds window/presentation authority; this target is
     /// an actual trusted native target identity, never a renderer parameter.
-    func begin(targetID: Int?) {
+    /// Without `offersCommands` the session matches pins and bookmarks only.
+    func begin(targetID: Int?, offersCommands: Bool = true) {
         guard !started, mode == .connecting else { return }
         started = true
         let epoch = generation
@@ -83,6 +84,7 @@ final class OmniboxNativeUIClient {
         let gate = CompletionGate()
         var payload: [String: Any] = ["presentationID": presentationID]
         if let targetID { payload["targetTabId"] = targetID }
+        if !offersCommands { payload["commands"] = false }
         operation("begin", payload) { [weak self] reply in
             guard !gate.called else { return }
             gate.called = true
@@ -365,8 +367,9 @@ final class OmniboxNativeUIClient {
                 close(reason: "invalid_session"); return
             }
             if kind == "command" {
-                // Commands are never the default or inline text.
-                guard Self.boolean(display["allowedToBeDefaultMatch"]) == false,
+                // Only the first row, as the service default, may be default; never inline.
+                let isDefault = parsed.isEmpty && nextDefault == "ready" && defaultID == id
+                guard isDefault || Self.boolean(display["allowedToBeDefaultMatch"]) == false,
                       (display["inlineAutocompletion"] as? String ?? "").isEmpty,
                       Self.boolean(display["hasTabMatch"]) == false else {
                     close(reason: "invalid_session"); return
@@ -415,7 +418,8 @@ final class OmniboxNativeUIClient {
             let navigate = parsed.first?.kind == "navigation" && parsed.first?.action == "navigate"
             let openEntity = parsed.first.map { Self.entityKinds.contains($0.kind) } == true &&
                 parsed.first?.action == "openEntity"
-            guard let defaultID, parsed.first?.id == defaultID, navigate || openEntity,
+            let runCommand = parsed.first?.kind == "command" && parsed.first?.action == "runCommand"
+            guard let defaultID, parsed.first?.id == defaultID, navigate || openEntity || runCommand,
                   parsed.first?.intents.isEmpty == false,
                   Self.boolean(parsed.first?.display["allowedToBeDefaultMatch"]) == true else {
                 close(reason: "invalid_session"); return

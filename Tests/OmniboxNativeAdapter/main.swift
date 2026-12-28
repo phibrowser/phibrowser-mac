@@ -110,9 +110,10 @@ final class OmniboxPinSource {
     func recordOmniboxOrdinaryChoice(learningText: String) {
         learned.append("ordinary:\(learningText)")
     }
-    func scheduleOmniboxCommand(_ commandID: String) -> Bool {
+    func scheduleOmniboxCommand(_ commandID: String, learningText: String?) -> Bool {
         guard commandID == "newSplitView" else { return false }
         scheduledCommands.append(commandID)
+        learned.append("command:\(commandID):\(learningText ?? "nil")")
         return true
     }
     func currentOmniboxNativeScope() -> OmniboxNativeContextAuthority.Scope? {
@@ -211,10 +212,13 @@ final class OmniboxPinSource {
         for (token, request, id) in [("wrong", UInt64(4), "newSplitView"), (second.token, 3, "newSplitView"),
                                      (second.token, 4, "unknown"), (second.token, 4, "newSplitView")] {
             bridge.executeNativeOmniboxCommand("two", bindingToken: token, request: request,
-                windowId: 1, commandId: id) { commandStatuses.append($0) }
+                windowId: 1, commandId: id, learningText: "new sp") { commandStatuses.append($0) }
         }
         precondition(commandStatuses == ["stale", "stale", "rejected", "accepted"] &&
-                     state.scheduledCommands == ["newSplitView"])
+                     state.scheduledCommands == ["newSplitView"] &&
+                     state.learned == ["command:newSplitView:new sp"],
+                     "Only an accepted command records its input")
+        state.learned.removeAll()
         adapter.query(sessionID: "two", token: second.token, request: 5) { _ in }
         let accepted = Task { @MainActor in
             await adapter.execute(sessionID: "two", token: second.token, request: 5,

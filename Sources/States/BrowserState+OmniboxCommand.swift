@@ -4,8 +4,8 @@
 
 import Foundation
 
-/// Phi commands offered in the V2 omnibox. Chromium ranks them by title and
-/// keywords and forwards the chosen raw value back for execution.
+/// Phi commands offered in the V2 omnibox. Chromium ranks them by title,
+/// keywords and use, and forwards the chosen raw value back for execution.
 /// Command mode lists them in declaration order.
 enum OmniboxCommand: String, CaseIterable {
     case copyURL
@@ -93,19 +93,19 @@ enum OmniboxCommand: String, CaseIterable {
             return NSLocalizedString("omnibox.command.newConversation", value: "New conversation",
                 comment: "Omnibox commands - Starts a new conversation in the chat panel")
         case .openLibrary:
-            return NSLocalizedString("omnibox.command.openLibrary", value: "Library",
+            return NSLocalizedString("omnibox.command.openLibrary", value: "Open Library",
                 comment: "Omnibox commands - Shows Library")
         case .openHistory:
-            return NSLocalizedString("omnibox.command.openHistory", value: "History",
+            return NSLocalizedString("omnibox.command.openHistory", value: "Open History",
                 comment: "Omnibox commands - Opens the browsing history page")
         case .openDownloads:
-            return NSLocalizedString("omnibox.command.openDownloads", value: "Downloads",
+            return NSLocalizedString("omnibox.command.openDownloads", value: "Open Downloads",
                 comment: "Omnibox commands - Opens the downloads page")
         case .openBookmarkManager:
-            return NSLocalizedString("omnibox.command.openBookmarkManager", value: "Bookmark manager",
+            return NSLocalizedString("omnibox.command.openBookmarkManager", value: "Open Bookmark manager",
                 comment: "Omnibox commands - Opens the bookmark manager page")
         case .openSettings:
-            return NSLocalizedString("omnibox.command.openSettings", value: "Settings",
+            return NSLocalizedString("omnibox.command.openSettings", value: "Open Settings",
                 comment: "Omnibox commands - Opens the Settings window")
         case .clearBrowsingData:
             return NSLocalizedString("omnibox.command.clearBrowsingData", value: "Clear browsing data",
@@ -165,7 +165,7 @@ enum OmniboxCommand: String, CaseIterable {
         case .clearAllTabs: return ["close", "clean"]
         case .toggleChat: return ["ai", "assistant", "sidebar"]
         case .newConversation: return ["ai", "chat", "assistant"]
-        case .openLibrary: return ["media", "archive", "spaces"]
+        case .openLibrary: return ["media", "archive"]
         case .openHistory: return ["visited", "recent"]
         case .openDownloads: return ["files"]
         case .openBookmarkManager: return ["bookmarks", "favorites"]
@@ -249,6 +249,15 @@ enum OmniboxCommand: String, CaseIterable {
         }
     }
 
+    /// Whether Enter may run the command as the first search result. Commands
+    /// that change many tabs at once must be picked.
+    var canBeOmniboxDefault: Bool {
+        switch self {
+        case .organizeTabs, .clearAllTabs: return false
+        default: return true
+        }
+    }
+
     fileprivate var titleWords: [String] {
         var words: [String] = []
         title.enumerateSubstrings(in: title.startIndex..., options: .byWords) { word, _, _, _ in
@@ -261,8 +270,10 @@ enum OmniboxCommand: String, CaseIterable {
 extension BrowserState {
     @MainActor
     func omniboxCommandCatalog() -> OmniboxNativeCommandSnapshot {
-        .init(status: .complete, entities: availableOmniboxCommands
-            .map { .init(commandID: $0.rawValue, title: $0.title, keywords: $0.keywords) })
+        .init(status: .complete, entities: availableOmniboxCommands.map {
+            .init(commandID: $0.rawValue, title: $0.title, keywords: $0.keywords,
+                  useCount: omniboxCommandUseCount($0.rawValue), canBeDefault: $0.canBeOmniboxDefault)
+        })
     }
 
     @MainActor
@@ -270,24 +281,37 @@ extension BrowserState {
         OmniboxCommand.allCases.filter { canPerformOmniboxCommand($0) }
     }
 
-    /// Available commands where every term of `query` starts a title word or
-    /// keyword. Title matches come first; an empty query returns them all.
+    /// Available commands matching `query`, best kind of match first: every
+    /// term starts a title word; the query starts the title's initials (`os`
+    /// for "Open Settings"); every term starts a title word or keyword; a
+    /// query of three or more characters appears anywhere in the title.
+    /// An empty query returns them all.
     @MainActor
     func omniboxCommands(matching query: String) -> [OmniboxCommand] {
         let terms = query.split(whereSeparator: \.isWhitespace)
+        let folding: String.CompareOptions = [.caseInsensitive, .diacriticInsensitive, .widthInsensitive]
         func matches(_ words: [String]) -> Bool {
             terms.allSatisfy { term in
-                words.contains {
-                    $0.range(of: term, options: [.anchored, .caseInsensitive, .diacriticInsensitive, .widthInsensitive]) != nil
-                }
+                words.contains { $0.range(of: term, options: folding.union(.anchored)) != nil }
             }
         }
-        let candidates = availableOmniboxCommands.map { (command: $0, titleWords: $0.titleWords) }
-        let titleMatches = candidates.filter { matches($0.titleWords) }
-        let keywordMatches = candidates.filter {
-            !matches($0.titleWords) && matches($0.titleWords + $0.command.keywords)
+        let phrase = terms.joined(separator: " ")
+        let isInitials = terms.count == 1 && phrase.count >= 2 && phrase.allSatisfy(\.isLetter)
+        func matchKind(_ command: OmniboxCommand) -> Int? {
+            let words = command.titleWords
+            if matches(words) { return 0 }
+            if isInitials, words.count >= 2,
+               String(words.compactMap(\.first)).range(of: phrase, options: folding.union(.anchored)) != nil {
+                return 1
+            }
+            if matches(words + command.keywords) { return 2 }
+            if phrase.count >= 3, command.title.range(of: phrase, options: folding) != nil { return 3 }
+            return nil
         }
-        return (titleMatches + keywordMatches).map(\.command)
+        let matched = availableOmniboxCommands.compactMap { command in
+            matchKind(command).map { (command: command, kind: $0) }
+        }
+        return (0...3).flatMap { kind in matched.filter { $0.kind == kind }.map(\.command) }
     }
 
     @MainActor
@@ -373,10 +397,12 @@ extension BrowserState {
 
     /// Validates now and performs on a later main-actor turn, once the
     /// Chromium selection that forwarded the command has unwound.
+    /// `learningText` is the search input the command was chosen for, if any.
     @MainActor
-    func scheduleOmniboxCommand(_ commandID: String) -> Bool {
+    func scheduleOmniboxCommand(_ commandID: String, learningText: String? = nil) -> Bool {
         guard let command = OmniboxCommand(rawValue: commandID),
               canPerformOmniboxCommand(command) else { return false }
+        recordOmniboxCommand(commandID, learningText: learningText)
         Task { @MainActor [weak self] in
             self?.performOmniboxCommand(command)
         }

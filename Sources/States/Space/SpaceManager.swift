@@ -4179,8 +4179,10 @@ final class SpaceManager: ObservableObject {
             restoreIndex: restoreIndexByWindowId.removeValue(forKey: windowId))
     }
 
-    /// Retires the parked-ghost bookkeeping for a window the tab-restore stack
-    /// ("Reopen Closed Window") has just rebuilt in full.
+    /// Retires the parked-ghost bookkeeping for a window Chromium has just
+    /// rebuilt on its own: the tab-restore stack in full ("Reopen Closed
+    /// Window"), or the parked window itself, to put a closed tab back into it.
+    /// Returns whether `windowId` was parked.
     ///
     /// The mirror image of the prune Chromium arms when a replay hands a saved
     /// window back: there the undo entry goes because the window came back as
@@ -4199,9 +4201,29 @@ final class SpaceManager: ObservableObject {
     /// so the record has nothing left to describe. When R3b lands (the saved
     /// siblings hang back on the window they were saved with) this has to
     /// become a migration onto the rebuilt window instead of a drop.
-    func retireParkedGhostReopenedFromUndoStack(windowId: Int) {
-        guard let record = consumeParkedGhost(windowId: windowId) else { return }
-        AppLogInfo("[SpaceManager] closed window \(windowId) came back through the undo stack — retired its parked ghost (Space \(record.spaceId))")
+    @discardableResult
+    func retireRebuiltParkedGhost(windowId: Int) -> Bool {
+        guard let record = consumeParkedGhost(windowId: windowId) else { return false }
+        AppLogInfo("[SpaceManager] Chromium rebuilt window \(windowId) — retired its parked ghost (Space \(record.spaceId))")
+        return true
+    }
+
+    /// Whether a window claimed from the snapshot is one of a session restore's
+    /// replay. A window still parked here outside of a restore was rebuilt to
+    /// put a closed tab back into it: the user is about to look at it, so it
+    /// must not be concealed with the replayed siblings.
+    static func isSessionReplay(restoreInFlight: Bool, wasParked: Bool) -> Bool {
+        restoreInFlight || !wasParked
+    }
+
+    /// Windows Chromium is rebuilding with tabs this side has yet to be sent.
+    /// It delivers them before the rebuild's call stack unwinds.
+    private(set) var windowIdsAwaitingRestoredTabs: Set<Int> = []
+
+    func awaitRestoredTabs(windowId: Int, spaceId: String) {
+        windowIdsAwaitingRestoredTabs.insert(windowId)
+        AppLogInfo("[SpaceManager] window \(windowId) of Space \(spaceId) awaits its restored tabs")
+        DispatchQueue.main.async { self.windowIdsAwaitingRestoredTabs.remove(windowId) }
     }
 
     /// Puts a consumed record back, for the one caller that consumes before
@@ -5979,8 +6001,8 @@ final class SpaceManager: ObservableObject {
     /// (`windowRequestedPresentation:`). Presents its Space in the slot that
     /// owns the session — the hosted equivalent of the ordered-in NSWindow
     /// that key-window adoption used to turn into a Space switch. Ignored
-    /// while a session restore is replaying windows, and for restored
-    /// siblings the user has not surfaced yet.
+    /// while a session restore is replaying windows, and, unless it
+    /// activates, for restored siblings the user has not surfaced yet.
     func presentHostedWindow(windowId: Int, activate: Bool = true) {
         guard let controller = BrowserWindowControllersManager.shared.controller(for: windowId)
                 as? SpaceSessionWindowController,
@@ -8268,7 +8290,9 @@ final class SpaceManager: ObservableObject {
     /// Pushes the Space list shown in the web-content right-click "Open Link In
     /// Space" submenu down to Chromium (replaces it atomically). Each entry
     /// carries the Space's id, name, and the id of its currently-open window
-    /// (0 if none) so Chromium can exclude the Space the user right-clicked in.
+    /// (0 if none) so Chromium can exclude the Space the user right-clicked in,
+    /// and its Profile, which Chromium checks before it opens a window on the
+    /// Space for a closed tab.
     /// Shares `pushRoutingTableToChromium`'s trigger set via
     /// `pushSpaceStateToChromium`, plus `handleSpacesUpdate` for name/order
     /// changes that don't affect routing.
@@ -8286,6 +8310,7 @@ final class SpaceManager: ObservableObject {
                 "spaceId": space.spaceId,
                 "name": space.name,
                 "windowId": NSNumber(value: mapping[space.spaceId] ?? 0),
+                "profileId": space.profileId,
             ]
         }
         bridge.setOpenLinkSpaceMenu(payload)
@@ -9762,7 +9787,8 @@ final class SpaceWindowSlot: ObservableObject {
 
     /// Hosted mode: Spaces whose session arrived as a restored sibling and has
     /// not been presented yet. A Chromium presentation request for one of
-    /// them (its restored tab finishing a load) is not the user's switch.
+    /// them (its restored tab finishing a load) is not the user's switch,
+    /// unless it activates (`dropsPresentRequest`).
     private var restoredSiblingsAwaitingPresent: Set<String> = []
 
     /// The controller whose NSWindow is currently visible to the user in
@@ -11061,6 +11087,7 @@ final class SpaceWindowSlot: ObservableObject {
             timing?.mark("target.live")
             var emptyLiveSpaceOpensOmniBox = false
             if target.browserState.tabs.isEmpty,
+               manager?.windowIdsAwaitingRestoredTabs.contains(target.windowId) != true,
                !MainActor.assumeIsolated({
                    AgentSpaceManager.shared.isAgentSpace(spaceId)
                }) {
@@ -11714,12 +11741,22 @@ final class SpaceWindowSlot: ObservableObject {
         visibleController?.isDormant == true
     }
 
+    /// Whether a presentation request is dropped because the Space came back
+    /// with a restore and was never shown. Chromium shows such a window without
+    /// activating it for as long as it is marked concealed; an activating
+    /// request means it put a closed tab back there for the user to look at.
+    static func dropsPresentRequest(awaitsFirstPresent: Bool, activating: Bool) -> Bool {
+        awaitsFirstPresent && !activating
+    }
+
     /// Chromium asked for `controller`'s window on screen. Switches to its
     /// Space when it is a background session, then fronts the shell and the
     /// app — what an activating Show() of a real window did.
     func presentRequestedSession(_ controller: SpaceSessionWindowController, activate shouldActivate: Bool = true) {
         guard windowsBySpaceId[controller.spaceId] === controller else { return }
-        if restoredSiblingsAwaitingPresent.contains(controller.spaceId) {
+        if Self.dropsPresentRequest(
+            awaitsFirstPresent: restoredSiblingsAwaitingPresent.contains(controller.spaceId),
+            activating: shouldActivate) {
             AppLogInfo("[SpaceWindowSlot] presentRequestedSession(\(controller.spaceId)) dropped: restored sibling not yet surfaced")
             return
         }

@@ -808,6 +808,27 @@ final class LazySpaceRestoreWiringTests: XCTestCase {
             windowSpaceId: "sibling"))
     }
 
+    func testAParkedWindowRebuiltOutsideARestoreIsNotConcealed() {
+        // Chromium rebuilt it to put a closed tab back, into a slot that shows
+        // another Space; it arrives through the restore claim like a replay.
+        func conceals(restoreInFlight: Bool, wasParked: Bool) -> Bool {
+            SpaceWindowSlot.concealsRestoredSibling(
+                isRestoredWindow: SpaceManager.isSessionReplay(
+                    restoreInFlight: restoreInFlight, wasParked: wasParked),
+                slotActiveSpaceId: "current",
+                windowSpaceId: "parked")
+        }
+        XCTAssertFalse(conceals(restoreInFlight: false, wasParked: true))
+        XCTAssertTrue(conceals(restoreInFlight: true, wasParked: true))
+        XCTAssertTrue(conceals(restoreInFlight: false, wasParked: false))
+    }
+
+    func testOnlyAnActivatingRequestPresentsARestoredSiblingNeverShown() {
+        XCTAssertTrue(SpaceWindowSlot.dropsPresentRequest(awaitsFirstPresent: true, activating: false))
+        XCTAssertFalse(SpaceWindowSlot.dropsPresentRequest(awaitsFirstPresent: true, activating: true))
+        XCTAssertFalse(SpaceWindowSlot.dropsPresentRequest(awaitsFirstPresent: false, activating: false))
+    }
+
     // MARK: - Whether a minted slot is reclaimed when no window arrives
 
     /// A slot minted for a window that never arrives is not merely untidy: it

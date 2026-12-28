@@ -20,7 +20,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "new",
-            "value" : "Phi now keeps your data in a new format, and restoring an earlier copy could bring back data that no longer matches your account. The backup is kept; nothing was changed."
+            "value" : "Phi now keeps your data in a new format, and restoring an earlier copy could bring back data that no longer matches your account. Nothing was changed."
           }
         }
       }

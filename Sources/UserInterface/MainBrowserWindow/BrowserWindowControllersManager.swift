@@ -325,7 +325,7 @@ class BrowserWindowControllersManager: MainBrowserWindowLookup {
         let destinationSpaceId =
             mappings?.spaceIDs[danglingWindow.spaceId]
             ?? danglingWindow.spaceId
-        let customValueUpdates: [(tab: Tab, guid: String)]
+        let customValueUpdates: [(tab: Tab, guid: String?)]
         if let mappings {
             danglingWindow.slot?.prepareAccountTransitionPendingWindow(
                 from: danglingWindow.spaceId,
@@ -335,7 +335,8 @@ class BrowserWindowControllersManager: MainBrowserWindowLookup {
                 in: danglingWindow.pendingTabs,
                 destinationProfileId: destinationProfileId,
                 destinationSpaceId: destinationSpaceId,
-                mappings: mappings
+                mappings: mappings,
+                releasesMissingPins: true
             )
             for tab in danglingWindow.pendingTabs {
                 tab.profileId = destinationProfileId
@@ -667,20 +668,28 @@ class BrowserWindowControllersManager: MainBrowserWindowLookup {
     }
 
     /// Follows a guest's data that moved into the account after its windows
-    /// were rebound: the open tabs take the account's identifiers.
+    /// were rebound. A window that still names a row of the guest (its Space,
+    /// a tab's bookmark or Pin, a split's bookmark) is rebuilt as at the
+    /// sign-in, so that every list of it shows the account's row as open; the
+    /// other windows are the account's own and stay as they are.
     @MainActor
-    func rebindTabs(to mappings: DataCoreGuestMappings) {
-        for controller in windowControllers where !controller.isDormant {
-            let state = controller.browserState
-            for update in remapLiveLocalDataIdentifiers(
-                in: state.tabs + Array(state.aiChatTabs.values),
-                destinationProfileId: controller.profileId,
-                destinationSpaceId: controller.spaceId,
-                mappings: mappings
-            ) {
-                state.setBinding(update.guid, for: update.tab)
-            }
+    func rebindGuestReferences(to account: Account, mappings: DataCoreGuestMappings) {
+        let controllers = windowControllers
+            .filter { !$0.isDormant && Self.namesGuestRow($0, mappings) }
+            .sorted { $0.windowId < $1.windowId }
+        for controller in controllers {
+            rebindWindowController(controller, to: account, mappings: mappings, isGuestWindow: false)
         }
+    }
+
+    @MainActor
+    private static func namesGuestRow(_ controller: BrowserWindowController,
+                                      _ mappings: DataCoreGuestMappings) -> Bool {
+        let state = controller.browserState
+        if let space = mappings.spaceIDs[controller.spaceId], space != controller.spaceId { return true }
+        return (state.tabs + Array(state.aiChatTabs.values)).contains {
+            $0.guidInLocalDB.map(mappings.moves) == true
+        } || state.splitBookmarkBindings.keys.contains(where: mappings.moves)
     }
 
     /// Runs `rebindWindowController` outside `rebindWindowControllers(to:mappings:)`,
@@ -695,11 +704,14 @@ class BrowserWindowControllersManager: MainBrowserWindowLookup {
         rebindWindowController(oldController, to: account, mappings: mappings)
     }
 
+    /// `isGuestWindow`: the window shows the guest, so a reference without a
+    /// mapping names nothing in the account.
     @MainActor
     private func rebindWindowController(
         _ oldController: BrowserWindowController,
         to account: Account,
-        mappings: DataCoreGuestMappings?
+        mappings: DataCoreGuestMappings?,
+        isGuestWindow: Bool = true
     ) {
         oldController.browserState.omniboxNativeSearchAdapter?.close(reason: "context_changed")
         guard let window = oldController.window else {
@@ -766,13 +778,14 @@ class BrowserWindowControllersManager: MainBrowserWindowLookup {
         }
         detachWindowControllerForRebind(oldController, window: window)
 
-        let customValueUpdates: [(tab: Tab, guid: String)]
+        let customValueUpdates: [(tab: Tab, guid: String?)]
         if let mappings {
             customValueUpdates = remapLiveLocalDataIdentifiers(
                 in: tabs + aiChatTabs,
                 destinationProfileId: destinationProfileId,
                 destinationSpaceId: destinationSpaceId,
-                mappings: mappings
+                mappings: mappings,
+                releasesMissingPins: isGuestWindow
             )
         } else {
             customValueUpdates = []
@@ -806,9 +819,22 @@ class BrowserWindowControllersManager: MainBrowserWindowLookup {
             newState.adoptContentSurface(hostingView)
         }
 
-        for split in splits where split.isPinned {
+        let released = Set(customValueUpdates.filter { $0.guid == nil }.map(\.tab.guid))
+        for split in splits where split.isPinned && released.isDisjoint(with: split.tabIds) {
             newState.pendingPinnedSplitMarkByCreateId.insert(split.id)
         }
+
+        // A split's bookmark is not named by its tabs: the replay binds the
+        // split again from the bindings that the account keeps.
+        newState.takeOverSplitBookmarkBindings(
+            oldState.splitBookmarkBindings.reduce(into: [:]) { bindings, binding in
+                let target: String? = if let mappings {
+                    mappings.bookmarkIDs[binding.key] ?? (isGuestWindow ? nil : binding.key)
+                } else {
+                    binding.key
+                }
+                if let target { bindings[target] = binding.value }
+            })
 
         var previousTabId: Int?
         var restoredTabs: [(tab: Tab, context: NativeTabCreationContext)] = []
@@ -895,13 +921,24 @@ class BrowserWindowControllersManager: MainBrowserWindowLookup {
         )
     }
 
+    /// With `releasesMissingPins` the page of a Pin that the account does not
+    /// have becomes an ordinary tab (nil): a page that is only marked as
+    /// pinned, without a record, is in no list.
     private func remapLiveLocalDataIdentifiers(
         in tabs: [Tab],
         destinationProfileId: String,
         destinationSpaceId: String,
-        mappings: DataCoreGuestMappings
-    ) -> [(tab: Tab, guid: String)] {
-        var customValueUpdates: [(tab: Tab, guid: String)] = []
+        mappings: DataCoreGuestMappings,
+        releasesMissingPins: Bool
+    ) -> [(tab: Tab, guid: String?)] {
+        var customValueUpdates: [(tab: Tab, guid: String?)] = []
+        func release(_ tab: Tab) {
+            guard tab.isPinned else { return }
+            tab.isPinned = false
+            tab.splitPartnerGuid = nil
+            tab.splitPaneGuids = []
+            customValueUpdates.append((tab, nil))
+        }
         let place = PinPlace(profileId: destinationProfileId, spaceId: destinationSpaceId)
         for tab in tabs {
             guard let sourceGUID = tab.guidInLocalDB, !sourceGUID.isEmpty else {
@@ -921,8 +958,10 @@ class BrowserWindowControllersManager: MainBrowserWindowLookup {
                     "source=\(sourceGUID) profile=\(destinationProfileId) " +
                     "space=\(destinationSpaceId)"
                 )
+                release(tab)
                 continue
             case .none:
+                if releasesMissingPins { release(tab) }
                 continue
             }
             guard targetGUID != sourceGUID else { continue }

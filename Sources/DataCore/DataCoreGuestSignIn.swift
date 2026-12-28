@@ -124,7 +124,13 @@ enum DataCoreGuestSignIn {
             let mappings = take(step)
             // The windows of an account that is no longer shown follow nothing.
             if case .moved = step, AccountController.shared.account === account {
-                BrowserWindowControllersManager.shared.rebindTabs(to: mappings)
+                // A rebuilt window checks its bindings against the lists, so
+                // these show the moved rows first.
+                await account.dataCore.readModel?.reloadLoaded()
+                await account.dataCore.bookmarkStore.caughtUp()
+                await account.dataCore.pinStore.caughtUp()
+                guard AccountController.shared.account === account else { return }
+                BrowserWindowControllersManager.shared.rebindGuestReferences(to: account, mappings: mappings)
                 await end(work, in: session)
             }
             tellIfKept()

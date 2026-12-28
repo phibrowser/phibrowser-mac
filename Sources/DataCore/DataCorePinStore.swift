@@ -326,6 +326,14 @@ final class DataCorePinStore: PinStore, @unchecked Sendable {
     /// Whether every submitted write has run.
     var isIdle: Bool { lock.withLock { queue.isEmpty && !draining } }
 
+    /// Waits until the lists show what the read model has loaded, at most
+    /// `catchUp`.
+    @MainActor
+    func caughtUp() async {
+        guard let revision = lock.withLock({ mount })?.model.loadedRevision(.pins) else { return }
+        await mirror.delivered(atLeast: revision, within: configuration.catchUp)
+    }
+
     @MainActor
     private func drain() async {
         let starts = lock.withLock { () -> Bool in

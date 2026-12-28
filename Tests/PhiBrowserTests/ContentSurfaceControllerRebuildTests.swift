@@ -134,6 +134,58 @@ final class ContentSurfaceControllerRebuildTests: XCTestCase {
         XCTAssertEqual(wrapper.customValues.last, "account-bookmark")
     }
 
+    /// The page of a Pin that did not move is in no pinned list, so it has to
+    /// be in the tab list.
+    func testReboundWindowMakesThePageOfAMissingPinAnOrdinaryTab() throws {
+        let registry = BrowserWindowControllersManager.shared
+        let slot = makeSlot()
+        let windowId = Self.takeWindowId()
+        let old = makeSpaceInstance(in: slot, spaceId: "first", windowId: windowId)
+        let wrapper = PinnedScopeVariantWebContentWrapperSpy(urlString: "https://example.com", title: nil)
+        let tab = Tab(url: "https://example.com", isActive: true, index: 0,
+                      webContentView: wrapper, customGuid: "guest-pin")
+        old.browserState.handleNewTabFromChromium(tab)
+        tab.isPinned = true
+        old.browserState.updateNormalTabs()
+        XCTAssertFalse(old.browserState.normalTabs.contains { $0 === tab })
+
+        registry.rebindWindowControllerForTesting(old, to: makeOtherAccount(), mappings: .empty)
+
+        let replacement = try XCTUnwrap(registry.controller(for: windowId) as? SpaceSessionWindowController)
+        XCTAssertFalse(tab.isPinned)
+        XCTAssertNil(tab.guidInLocalDB)
+        XCTAssertEqual(wrapper.customValues.last, "")
+        XCTAssertTrue(replacement.browserState.normalTabs.contains { $0 === tab })
+    }
+
+    /// The default Space can be mapped to another ID, and a split opened from
+    /// a bookmark follows the bookmark.
+    func testReboundWindowFollowsTheDefaultSpaceAndTheBookmarkOfItsSplit() throws {
+        let registry = BrowserWindowControllersManager.shared
+        let slot = makeSlot()
+        let windowId = Self.takeWindowId()
+        let old = makeSpaceInstance(in: slot, spaceId: LocalStore.defaultSpaceId, windowId: windowId)
+        let tabs = (0..<2).map { Tab(url: "https://example.com/\($0)", isActive: $0 == 0, index: $0) }
+        for (index, tab) in tabs.enumerated() {
+            tab.guid = windowId * 10 + index
+            old.browserState.handleNewTabFromChromium(tab)
+        }
+        old.browserState.handleSplitCreated(splitId: "split", tabIds: tabs.map(\.guid),
+                                            layout: .vertical, fractions: [0.5, 0.5])
+        old.browserState.splitBookmarkBindings["guest-bookmark"] = "split"
+
+        registry.rebindWindowControllerForTesting(
+            old, to: makeOtherAccount(),
+            mappings: DataCoreGuestMappings(spaceIDs: [LocalStore.defaultSpaceId: "moved-default"],
+                                            bookmarkIDs: ["guest-bookmark": "account-bookmark"]))
+
+        let replacement = try XCTUnwrap(registry.controller(for: windowId) as? SpaceSessionWindowController)
+        XCTAssertEqual(replacement.spaceId, "moved-default")
+        XCTAssertTrue(slot.windowsBySpaceId["moved-default"] === replacement)
+        XCTAssertNil(slot.windowsBySpaceId[LocalStore.defaultSpaceId])
+        XCTAssertEqual(replacement.browserState.splitBookmarkBindings, ["account-bookmark": "split"])
+    }
+
     func testReboundWindowKeepsItsSurface() throws {
         let registry = BrowserWindowControllersManager.shared
         let slot = makeSlot()

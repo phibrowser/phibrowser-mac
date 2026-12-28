@@ -2963,7 +2963,7 @@ and goes on.
 
 | While a transfer is owed | Rule |
 | --- | --- |
-| The same account's next mount | The transfer runs, with the same condition on the Profiles. Open tabs follow the mappings |
+| The same account's next mount | The transfer runs, with the same condition on the Profiles. A window that still names a row of the guest is rebuilt as at the sign-in; the others stay |
 | Guest Mode again, the core never asked (`owed`) | The record is dropped. The guest sees and changes its data, and the guest's next sign-in decides where it goes |
 | Guest Mode again, the core was asked (`sent`) | Settled first, behind the recovery fence. A launch whose stored credentials are that account's completes that sign-in. Otherwise the account's store is mounted for the status alone: without a transfer the guest opens as it is; with one the transfer is finished and Guest Mode starts empty |
 | The same, and the transfer cannot be settled (the account's store cannot be opened, a work fails) | The record becomes `reopened` before the guest opens as it is. A guest that the core retired is cleared all the same, since its store never opens again; when its screenshots cannot be moved, Guest Mode stays closed and the login gate shows |
@@ -2986,7 +2986,19 @@ directory at the ordinary place belongs to a newer guest.
 
 **Rebinding.** The windows keep IDs of the guest's rows: a window's Profile and Space, and a tab's
 bookmark or Pin. The mappings name the account's row for each. A guest's Pin can have several, one
-for each owner in the account's Pin scope, and the tab takes the one that shows at its place.
+for each owner in the account's Pin scope, and the tab takes the one that shows at its place. A split
+that was opened from a bookmark is tied to it by the window and not by its tabs; the rebuilt window
+takes that tie over with the mapped bookmark. The page of a Pin that has no mapping (it was left out,
+or nothing moved) becomes an ordinary tab, because a page marked as pinned without a record is in no
+list. Any Space can be mapped to another ID, the default Space included: an account without its
+default Space receives the guest's as a new one.
+
+A window keeps its own native Profile, which cannot be changed under open pages. When the guest's
+default Space and the account's belong to different Profiles, the guest's window shows the account's
+default Space on the guest's Profile until it is closed. The released legacy client does the same.
+
+While nothing has moved, a window of a guest's own Space names a Space that the account does not have.
+Its window group shows the default Space, and the window comes back when the transfer brings its Space.
 
 Mappings are dropped by the core at the finish, which is why the finish follows the rebind; after a
 quit between them the windows are restored without the mappings, as at any launch.

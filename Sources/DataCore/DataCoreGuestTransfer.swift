@@ -131,6 +131,12 @@ extension DataCoreGuestMappings {
         }
     }
 
+    /// Whether the account has the guest's row `id` under another ID.
+    func moves(_ id: String) -> Bool {
+        if let targets = pins[id] { return targets.contains { $0.id != id } }
+        return bookmarkIDs[id].map { $0 != id } ?? false
+    }
+
     enum Target: Equatable {
         case bookmark(String)
         case pin(Pin)

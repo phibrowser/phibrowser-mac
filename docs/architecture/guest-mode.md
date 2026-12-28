@@ -84,7 +84,7 @@ holds the order, every answer and the recovery. The contracts that the rest of t
   knows the device's Profiles before anything moves. Otherwise the move is owed.
 - Data that cannot move stays in the guest's store, is shown by Guest Mode, and the user is told.
 - The guest's directory is deleted only after the core retired the guest's store and the windows
-  were rebound.
+  were rebound. The page of a Pin that did not move becomes an ordinary tab.
 
 Publishing the account includes rebinding Space presentations and remapping selection, open tabs
 and their bookmarks and Pins through the transfer's mappings. Retained UI objects must not keep

@@ -693,6 +693,8 @@ final class GuestTransferTests: XCTestCase {
         guard case .pin(let atMoved) = moved.target(of: "p", at: PinPlace(profileId: "Default", spaceId: "moved-default"))
         else { return XCTFail("no Pin at the moved default Space") }
         XCTAssertEqual(atMoved.id, "p-1")
+        XCTAssertTrue(moved.moves("p"))
+        XCTAssertFalse(moved.moves("unknown"))
 
         XCTAssertEqual(target("wide", "Default")?.id, "wide-1")
         XCTAssertEqual(target("wide", "Profile 1")?.id, "wide-2")

@@ -40,6 +40,7 @@ final class TinkerTests: XCTestCase {
         XCTAssertNil(Tinker.addressBarTextSize(from: defaults))
         XCTAssertNil(Tinker.omniboxTextSize(from: defaults))
         XCTAssertFalse(Tinker.fullScreenWithoutMargin(from: defaults))
+        XCTAssertFalse(Tinker.compactTabStrip(from: defaults))
         XCTAssertEqual(Tinker.pinnedTabGridStyle(from: defaults), .standard)
         XCTAssertEqual(Tinker.headerArrangement(in: .balanced, from: defaults), .standard(in: .balanced))
         XCTAssertEqual(Tinker.headerArrangement(in: .comfortable, from: defaults), HeaderArrangement(hidden: [.archive]))
@@ -260,6 +261,13 @@ final class TinkerTests: XCTestCase {
         XCTAssertFalse(before.placesTrafficLights(like: nil))
         setEdgeToEdge(true)
         XCTAssertFalse(layout(.balanced).placesTrafficLights(like: before))
+    }
+
+    func testTheCompactTabStripMovesTheTrafficLights() {
+        let before = layout(.comfortable)
+        Tinker.set(true, for: .compactTabStrip, in: defaults)
+        XCTAssertNotEqual(layout(.comfortable), before)
+        XCTAssertFalse(layout(.comfortable).placesTrafficLights(like: before))
     }
 
     // MARK: Page header

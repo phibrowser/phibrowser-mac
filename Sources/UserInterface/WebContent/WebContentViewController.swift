@@ -201,6 +201,9 @@ struct WebContentLayout: Equatable {
     /// Margin while the page is not edge-to-edge.
     var pageMargin: CGFloat = WebContentConstant.edgesSpacing
     var pageCornerRadius: CGFloat = LiquidGlassCompatible.webContentContainerCornerRadius
+    /// Tinker's shorter Comfortable tab strip, which moves the page's top
+    /// edge and the traffic lights.
+    var compactTabStrip = false
 
     var sidebarOnRight: Bool { !layoutMode.isTraditional && sidebarPosition == .right }
 
@@ -241,6 +244,7 @@ struct WebContentLayout: Equatable {
         layoutMode == other?.layoutMode
             && sidebarPosition == other?.sidebarPosition
             && chromeEdgeToEdgeEnabled == other?.chromeEdgeToEdgeEnabled
+            && compactTabStrip == other?.compactTabStrip
     }
 
     var squaresCorners: Bool { edgeToEdgeEnabled && isFullScreen }
@@ -286,6 +290,7 @@ extension WebContentLayout {
         if let radius = Tinker.pageCornerRadius(from: defaults) {
             pageCornerRadius = CGFloat(radius)
         }
+        compactTabStrip = Tinker.compactTabStrip(from: defaults)
     }
 }
 

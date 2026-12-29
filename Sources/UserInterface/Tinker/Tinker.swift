@@ -19,6 +19,7 @@ enum Tinker {
         case omniboxTextSize = "tinkerOmniboxTextSize"
         case pinnedTabColumns = "tinkerPinnedTabColumns"
         case compactPinnedTabs = "tinkerCompactPinnedTabs"
+        case compactTabStrip = "tinkerCompactTabStrip"
         case balancedBookmarkBar = "tinkerBalancedBookmarkBar"
         case balancedAlwaysShowBookmarkBar = "tinkerBalancedAlwaysShowBookmarkBar"
         case glassWindow = "tinkerGlassWindow"
@@ -98,6 +99,10 @@ enum Tinker {
             columns: integer(.pinnedTabColumns, in: pinnedTabColumnsRange, from: defaults),
             isCompact: defaults.bool(forKey: Key.compactPinnedTabs.rawValue)
         )
+    }
+
+    static func compactTabStrip(from defaults: UserDefaults = .standard) -> Bool {
+        defaults.bool(forKey: Key.compactTabStrip.rawValue)
     }
 
     static func balancedBookmarkBar(from defaults: UserDefaults = .standard) -> Bool {

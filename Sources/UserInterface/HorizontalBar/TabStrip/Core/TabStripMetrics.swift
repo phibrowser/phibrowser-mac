@@ -6,10 +6,14 @@
 import AppKit
 
 enum TabStripMetrics {
+    static var isCompact: Bool { Tinker.compactTabStrip() }
+
     // Global constants for the tab strip container.
     enum Strip {
         static var tabHeight: CGFloat {
-            InterfaceTextSize.current.rowHeight(InterfaceTextSize.Base.Height.tabStripTab)
+            InterfaceTextSize.current.rowHeight(
+                isCompact ? InterfaceTextSize.Base.Height.compactTabStripTab : InterfaceTextSize.Base.Height.tabStripTab
+            )
         }
         static let bottomSpacing: CGFloat = 4
         static var height: CGFloat { tabHeight + bottomSpacing }
@@ -41,7 +45,7 @@ enum TabStripMetrics {
 
     // Dimensions and spacing for pinned tabs.
     enum PinnedTab {
-        static let height: CGFloat = 28
+        static var height: CGFloat { isCompact ? 26 : 28 }
         static let width: CGFloat = 28
         static let spacing: CGFloat = 2
 
@@ -104,7 +108,9 @@ enum TabStripMetrics {
     }
 
     enum NewTabButton {
-        static let size: CGSize = CGSize(width: 32, height: 32)
+        static var size: CGSize {
+            isCompact ? CGSize(width: 28, height: 28) : CGSize(width: 32, height: 32)
+        }
         static let insets = NSEdgeInsets(top: 0, left: 8, bottom: 0, right: 8)
         static let cornerRadius: CGFloat = 4
     }

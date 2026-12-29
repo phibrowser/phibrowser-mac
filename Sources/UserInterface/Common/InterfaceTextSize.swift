@@ -116,6 +116,7 @@ extension InterfaceTextSize {
             static let inlineRenameField: CGFloat = 22
             static let sidebarAddressBar: CGFloat = 32
             static let tabStripTab: CGFloat = 32
+            static let compactTabStripTab: CGFloat = 28
             static let bookmarkBar: CGFloat = 32
             static let bookmarkFolderPreviewHeader: CGFloat = 48
             /// Title over a "last opened" line.

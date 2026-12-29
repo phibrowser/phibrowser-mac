@@ -16,7 +16,7 @@ import SwiftUI
 /// in the shell window. A chip follows its models only while shown and
 /// catches up without animation when it is shown again.
 final class SpaceChipView: NSView, TitlebarAwareHitTestable {
-    static let height: CGFloat = 30
+    static var height: CGFloat { TabStripMetrics.isCompact ? 26 : 30 }
 
     private static let iconSize: CGFloat = 22
     /// The bar keeps the chip's outer edge after the traffic lights; this

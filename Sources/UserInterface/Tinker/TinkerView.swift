@@ -29,6 +29,7 @@ struct TinkerView: View {
     @AppStorage(Tinker.Key.omniboxTextSize.rawValue) private var omniboxTextSize: Int?
     @AppStorage(Tinker.Key.pinnedTabColumns.rawValue) private var pinnedTabColumns: Int?
     @AppStorage(Tinker.Key.compactPinnedTabs.rawValue) private var compactPinnedTabs = false
+    @AppStorage(Tinker.Key.compactTabStrip.rawValue) private var compactTabStrip = false
     @AppStorage(Tinker.Key.balancedBookmarkBar.rawValue) private var balancedBookmarkBar = false
     @AppStorage(Tinker.Key.glassWindow.rawValue) private var glassWindow = false
     @AppStorage(Tinker.Key.glassWindowStyle.rawValue) private var glassWindowStyle = Tinker.GlassStyle.clear
@@ -157,6 +158,16 @@ struct TinkerView: View {
                     NSLocalizedString("tinker.pinnedTabs.compact", value: "Compact size", comment: "Tinker panel - Switch that makes pinned tabs in the sidebar grid smaller and sets them closer together"),
                     key: .compactPinnedTabs, isOn: compactPinnedTabs,
                     unavailableNote: sidebarUnavailableNote
+                )
+            }
+
+            section(NSLocalizedString("tinker.tabStrip.sectionTitle", value: "Tab strip", comment: "Tinker panel - Title of the section that adjusts the horizontal row of tabs at the top of the window")) {
+                switchRow(
+                    NSLocalizedString("tinker.tabStrip.compact", value: "Compact size", comment: "Tinker panel - Switch that makes the horizontal row of tabs at the top of the window less tall, in the Comfortable layout"),
+                    key: .compactTabStrip, isOn: compactTabStrip,
+                    unavailableNote: layoutModeRawValue == LayoutMode.comfortable.rawValue
+                        ? nil
+                        : NSLocalizedString("tinker.tabStrip.otherLayoutsNote", value: "Only for the Comfortable layout.", comment: "Tinker panel - Tooltip of the dimmed Compact size switch for the tab strip while a layout other than Comfortable is in use")
                 )
             }
 
@@ -306,7 +317,7 @@ struct TinkerView: View {
     private var hasChanges: Bool {
         pageMargin != nil || fullScreenWithoutMargin || pageCornerRadius != nil
             || sidebarTextSize != nil || addressBarTextSize != nil || omniboxTextSize != nil
-            || pinnedTabColumns != nil || compactPinnedTabs || balancedBookmarkBar
+            || pinnedTabColumns != nil || compactPinnedTabs || compactTabStrip || balancedBookmarkBar
             || glassWindow || glassWindowStyle != .clear || glassWindowThemeOpacity != nil || glassOmnibox
             || headers.contains { $0.value != .standard(in: $0.key) }
     }

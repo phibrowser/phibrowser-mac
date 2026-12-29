@@ -202,7 +202,7 @@ final class TabStrip: NSView, TitlebarAwareHitTestable {
     // MARK: - Dependencies
     private let browserState: BrowserState
     private var cancellables = Set<AnyCancellable>()
-    private var textSizeCancellable: AnyCancellable?
+    private var metricsCancellable: AnyCancellable?
     /// Per-group `objectWillChange` subscriptions. `WebContentGroupInfo`
     /// is a class — its title / color / collapsed mutations don't
     /// republish `BrowserState.$groups`, and tab → group membership
@@ -457,7 +457,9 @@ final class TabStrip: NSView, TitlebarAwareHitTestable {
     /// container stops before it, so tabs scrolled under the button sit
     /// outside the container and get neither clicks nor hover; the layout
     /// still runs over the full width, button included.
-    private let normalContainerTrailingReserve = TabStripMetrics.NewTabButton.size.width + TabStripMetrics.Tab.spacing * 2
+    private var normalContainerTrailingReserve: CGFloat {
+        TabStripMetrics.NewTabButton.size.width + TabStripMetrics.Tab.spacing * 2
+    }
 
     // MARK: - Subviews
     private lazy var newTabButton: NewTabButton = {
@@ -535,12 +537,14 @@ final class TabStrip: NSView, TitlebarAwareHitTestable {
         dragController.delegate = self
         groupDragController.delegate = self
         setupUI()
-        textSizeCancellable = NotificationCenter.default.publisher(for: InterfaceTextSize.didChangeNotification)
-            .map { _ in InterfaceTextSize.current }
-            .prepend(InterfaceTextSize.current)
-            .removeDuplicates()
+        metricsCancellable = NotificationCenter.default.publisher(for: InterfaceTextSize.didChangeNotification)
+            .merge(with: NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
+                .receive(on: DispatchQueue.main))
+            .map { _ in (InterfaceTextSize.current, TabStripMetrics.isCompact) }
+            .prepend((InterfaceTextSize.current, TabStripMetrics.isCompact))
+            .removeDuplicates(by: ==)
             .dropFirst()
-            .sink { [weak self] _ in self?.applyInterfaceTextSize() }
+            .sink { [weak self] _ in self?.applyMetrics() }
     }
 
     required init?(coder: NSCoder) {
@@ -1555,14 +1559,21 @@ final class TabStrip: NSView, TitlebarAwareHitTestable {
     }
 
     /// Rebuilds every tab and chip view so fonts, chip widths and frames
-    /// pick up the new size.
-    private func applyInterfaceTextSize() {
+    /// pick up the new text size or compact setting.
+    private func applyMetrics() {
         let tabHeight = TabStripMetrics.Strip.tabHeight
         pinnedContainer.snp.updateConstraints { make in
             make.height.equalTo(tabHeight)
         }
         normalContainer.snp.updateConstraints { make in
             make.height.equalTo(tabHeight + TabStripMetrics.Strip.bottomSpacing)
+            make.trailing.equalToSuperview().offset(-normalContainerTrailingReserve)
+        }
+        pinnedOverflowButton.snp.updateConstraints { make in
+            make.height.equalTo(TabStripMetrics.PinnedTab.height)
+        }
+        newTabButton.snp.updateConstraints { make in
+            make.size.equalTo(TabStripMetrics.NewTabButton.size)
         }
         guard isActive else { return }
         deactivate()

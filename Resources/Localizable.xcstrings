@@ -155169,6 +155169,42 @@
         }
       }
     },
+    "tinker.tabStrip.compact" : {
+      "comment" : "Tinker panel - Switch that makes the horizontal row of tabs at the top of the window less tall, in the Comfortable layout",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Compact size"
+          }
+        }
+      }
+    },
+    "tinker.tabStrip.otherLayoutsNote" : {
+      "comment" : "Tinker panel - Tooltip of the dimmed Compact size switch for the tab strip while a layout other than Comfortable is in use",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Only for the Comfortable layout."
+          }
+        }
+      }
+    },
+    "tinker.tabStrip.sectionTitle" : {
+      "comment" : "Tinker panel - Title of the section that adjusts the horizontal row of tabs at the top of the window",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Tab strip"
+          }
+        }
+      }
+    },
     "tinker.textSize.addressBar" : {
       "comment" : "Tinker panel - Slider for the text size of the address bar above the web page, in points; also named in Settings when it overrides Text size",
       "extractionState" : "extracted_with_value",

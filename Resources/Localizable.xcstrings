@@ -23506,7 +23506,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "new",
-            "value" : "The Profile “%1$@” from the backup will use the browsing data, such as history and sign-ins, of the Profile “%2$@” on this Mac."
+            "value" : "“%1$@” in the backup and “%2$@” on this Mac are different Profiles, for example because the backup was made on another Mac or before Phi’s data on this Mac was cleared. If you import, its Spaces, bookmarks and pinned tabs come from the backup, and its history and sign-ins stay the ones on this Mac now."
           }
         }
       }

@@ -118,7 +118,7 @@ extension AppController {
         guard !taken.isEmpty else { return true }
         let lines = taken.map {
             String(format: NSLocalizedString("app.userDataImport.profiles.usesOtherDataMessage",
-                value: "The Profile “%1$@” from the backup will use the browsing data, such as history and sign-ins, of the Profile “%2$@” on this Mac.",
+                value: "“%1$@” in the backup and “%2$@” on this Mac are different Profiles, for example because the backup was made on another Mac or before Phi’s data on this Mac was cleared. If you import, its Spaces, bookmarks and pinned tabs come from the backup, and its history and sign-ins stay the ones on this Mac now.",
                 comment: "User data import - One line per Profile of the backup whose place on this Mac belongs to another Profile. The first placeholder is the backup's Profile name, the second the name of this Mac's Profile"),
                 $0.expected.name, $0.native.name)
         }
@@ -173,7 +173,7 @@ extension AppController {
     private func promptBackupBeforeClearingPhiUserData() -> PhiUserDataBackupPromptResult {
         let alert = NSAlert()
         alert.messageText = "Back Up User Data First?"
-        alert.informativeText = "You can save a zip of your browser and AI data before local files are removed and the app quits."
+        alert.informativeText = "You can save a zip of your Spaces, bookmarks, pinned tabs and AI data before local files are removed and the app quits. It doesn’t include history, sign-ins or passwords. Importing it later doesn’t restore AI data, and isn’t possible yet if you have more than one Profile."
         alert.alertStyle = .informational
         alert.addButton(withTitle: "Backup...")
         alert.addButton(withTitle: "Skip Backup")

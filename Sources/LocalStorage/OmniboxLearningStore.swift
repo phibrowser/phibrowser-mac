@@ -26,6 +26,10 @@ final class OmniboxLearningStore {
         var commandUsage: [String: OmniboxCommandUsage]?
     }
 
+    /// Posted with the store as its object after a choice or a command run is
+    /// recorded or removed.
+    static let didChangeNotification = Notification.Name("OmniboxLearningStoreDidChange")
+
     private static var stores: [URL: OmniboxLearningStore] = [:]
     private static let ioQueue = DispatchQueue(label: "com.phibrowser.omnibox-learning", qos: .utility)
 
@@ -76,7 +80,7 @@ final class OmniboxLearningStore {
             entries.sort { $0.lastUsed > $1.lastUsed }
             entries.removeLast(entries.count - limits.maxEntries)
         }
-        scheduleSave()
+        didChange()
     }
 
     /// Counts one run of a command from the omnibox. A command not run for
@@ -86,7 +90,7 @@ final class OmniboxLearningStore {
         let time = now.timeIntervalSince1970
         let previous = commandUsage[commandID].flatMap { $0.lastUsed >= time - limits.window ? $0.count : nil } ?? 0
         commandUsage[commandID] = .init(count: previous + 1, lastUsed: time)
-        scheduleSave()
+        didChange()
     }
 
     func commandUseCount(_ commandID: String, now: Date = Date()) -> Int {
@@ -119,7 +123,12 @@ final class OmniboxLearningStore {
         entries.removeAll { $0.lastUsed >= begin && $0.lastUsed < end }
         guard entries.count != count else { return }
         AppLogInfo("[OmniboxLearning] removed \(count - entries.count) entries after history deletion")
+        didChange()
+    }
+
+    private func didChange() {
         scheduleSave()
+        NotificationCenter.default.post(name: Self.didChangeNotification, object: self)
     }
 
     private func scheduleSave() {

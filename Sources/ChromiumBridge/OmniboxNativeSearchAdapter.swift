@@ -173,6 +173,15 @@ final class OmniboxNativeSearchAdapter {
                     self.scheduleNativeRefresh()
                 }
             }.store(in: &subscriptions)
+        // A session that outlives a choice, as the NTP's does, would keep
+        // ranking with the choices and command counts it started with.
+        NotificationCenter.default.publisher(for: OmniboxLearningStore.didChangeNotification).sink { [weak self] note in
+            MainActor.assumeIsolated {
+                guard let self, !self.sessions.isEmpty, let store = note.object as? OmniboxLearningStore,
+                      store === self.state?.omniboxLearningStore else { return }
+                self.scheduleNativeRefresh()
+            }
+        }.store(in: &subscriptions)
         NotificationCenter.default.publisher(for: LocalStore.willCloseNotification).sink { [weak self] note in
             MainActor.assumeIsolated {
                 guard let self, let store = note.object as? LocalStore,

@@ -90,7 +90,7 @@ Both surfaces use the same operations. The Mac sends them as JSON through
 | Operation | Contract |
 | --- | --- |
 | `begin` | Owner (window, or NTP document) is derived by the browser, never from the caller. Returns a random session handle and capabilities. A new `begin` supersedes the owner's previous session. |
-| `start` | `request` is a strictly increasing integer. Returns the first complete snapshot. |
+| `start` | `request` is a strictly increasing integer. Returns the first complete snapshot. The NTP may add options its session advertises: `includeKeywordHints` or `searchEngineKeyword` (`keywordSearch`), and `allowDefaultCommand` (`defaultCommand`). |
 | `watch` | Returns the next revision of the current request, or `no_change` after 2 s. Not allowed after `done`. |
 | `invalidation` | One-shot waiter that returns only a close reason. Registered right after `begin`. |
 | `stop` | Stops the current request only. |
@@ -267,8 +267,8 @@ Order among natives:
      no native took the top, and `D` is a search row or missing. Never when
      `D` is a navigation row, when the last choice for this input was another
      row, when the command must be picked explicitly
-     (`OmniboxCommand.canBeOmniboxDefault`), or in a document-bound (NTP)
-     session, whose client has not negotiated a default command.
+     (`OmniboxCommand.canBeOmniboxDefault`), or in an NTP request that did not
+     ask for a default command (`allowDefaultCommand`).
    - **Block.** Up to `command_block_budget` other strong commands go right
      below the default row and the rows after it that search for what the user
      typed: Chromium's verbatim row, or the past search with the same text
@@ -398,8 +398,11 @@ default.
 A command is never inline. In the Mac Omnibox it can be the default (see
 Composition); Organize tabs with AI and Clear all tabs must be picked. Selecting
 a command closes the Omnibox; Phi validates it again and runs it on a later
-main-actor turn. The NTP offers the same commands, never as the default; they
-act on the NTP tab. A presentation that hands its submission off as a URL (the
+main-actor turn. The NTP offers the same commands, ranked the same way; they
+act on the NTP tab, so commands for a page are not among them. A command
+is its default only when the client asks for one on that request
+(`allowDefaultCommand`, advertised as the `defaultCommand` capability): an
+older Sidecar never gets a command default. A presentation that hands its submission off as a URL (the
 new Kiosk picker) begins its session with `commands: false`: Chromium then
 matches pins and bookmarks only.
 

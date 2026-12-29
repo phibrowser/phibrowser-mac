@@ -1324,6 +1324,14 @@ typedef NS_ENUM(NSInteger, PhiGhostMaterializeOutcome) {
                    windowId:(int64_t)windowId
                  customGuid:(NSString* _Nullable)customGuid
            focusAfterCreate:(BOOL)focus;
+/// Like the call above, for a tab the user opens from a pin or bookmark: its
+/// load counts as a visit to a known destination (most visited sites), as
+/// opening a bookmark does in Chrome.
+- (void)createNewTabWithUrl:(NSString*)urlString
+                   windowId:(int64_t)windowId
+                 customGuid:(NSString* _Nullable)customGuid
+           focusAfterCreate:(BOOL)focus
+          fromPinOrBookmark:(BOOL)fromPinOrBookmark;
 /// Creates a tab only when `windowId` resolves to a live browser. Unlike the
 /// legacy tab-creation calls, this never falls back to opening another window.
 /// Returns NO without side effects when the target cannot be resolved.

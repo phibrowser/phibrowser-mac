@@ -360,7 +360,7 @@ extension Bookmark: ContextMenuRepresentable {
     @objc private func openInNewTab() {
         guard let _ = url else { return }
         // Open through the bookmark flow so the Chromium tab stays associated.
-        contextMenuState?.createTab(url)
+        contextMenuState?.createTab(url, fromPinOrBookmark: true)
     }
 
     /// Opens a fresh duplicate split for a split-view bookmark. Intentionally

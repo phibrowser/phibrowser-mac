@@ -747,7 +747,8 @@ final class TabArchiveTests: XCTestCase {
 private final class ArchiveToastBrowserState: BrowserState {
     private(set) var openedURL: String?
 
-    override func createTab(_ url: String?, customGuid: String? = nil, focusAfterCreate: Bool = true) {
+    override func createTab(_ url: String?, customGuid: String? = nil, focusAfterCreate: Bool = true,
+                            fromPinOrBookmark: Bool = false) {
         openedURL = url
     }
 }

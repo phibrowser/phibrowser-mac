@@ -6,7 +6,7 @@ import Foundation
 
 /// Phi commands offered in the V2 omnibox. Chromium ranks them by title,
 /// keywords and use, and forwards the chosen raw value back for execution.
-/// Command mode lists them in declaration order.
+/// Command mode lists equally good, equally used matches in declaration order.
 enum OmniboxCommand: String, CaseIterable {
     case copyURL
     case sharePage
@@ -285,7 +285,7 @@ extension BrowserState {
     /// term starts a title word; the query starts the title's initials (`os`
     /// for "Open Settings"); every term starts a title word or keyword; a
     /// query of three or more characters appears anywhere in the title.
-    /// An empty query returns them all.
+    /// The most used come first within a kind. An empty query returns them all.
     @MainActor
     func omniboxCommands(matching query: String) -> [OmniboxCommand] {
         let terms = query.split(whereSeparator: \.isWhitespace)
@@ -309,9 +309,9 @@ extension BrowserState {
             return nil
         }
         let matched = availableOmniboxCommands.compactMap { command in
-            matchKind(command).map { (command: command, kind: $0) }
+            matchKind(command).map { (command: command, kind: $0, useCount: omniboxCommandUseCount(command.rawValue)) }
         }
-        return (0...3).flatMap { kind in matched.filter { $0.kind == kind }.map(\.command) }
+        return matched.sorted { ($0.kind, $1.useCount) < ($1.kind, $0.useCount) }.map(\.command)
     }
 
     @MainActor

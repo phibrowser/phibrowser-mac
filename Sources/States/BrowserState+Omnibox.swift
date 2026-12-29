@@ -76,7 +76,7 @@ extension BrowserState {
     }
 
     @MainActor
-    private var omniboxLearningStore: OmniboxLearningStore {
+    var omniboxLearningStore: OmniboxLearningStore {
         .store(directory: localStore.account.userDataStorage, profileID: profileId)
     }
 

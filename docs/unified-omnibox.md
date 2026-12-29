@@ -401,13 +401,14 @@ matches pins and bookmarks only.
 **Command mode.** Tab in an empty Mac Omnibox lists only commands.
 `OmniBoxViewModel` matches them locally
 (`BrowserState.omniboxCommands(matching:)`): title words first, then initials,
-keywords and substrings of the title, as in normal search. Nothing is sent to
-Chromium. The
-first row is selected, Enter runs it, and Backspace on an empty query returns to
-normal search. Escape leaves command mode, or a search engine entered with Tab
-or Space, for the empty Omnibox; the next Escape closes it. Command mode is
-unavailable while the Omnibox picks a page for a split pane
-or a new Kiosk, in the native new tab page, and while a row of the empty-input
+keywords and substrings of the title, as in normal search. Within each kind of
+match the most used commands come first (the count above), then declaration
+order; an empty query is a single kind, so it lists the most used commands on
+top. Nothing is sent to Chromium. The first row is selected, Enter runs it, and
+Backspace on an empty query returns to normal search. Escape leaves command
+mode, or a search engine entered with Tab or Space, for the empty Omnibox; the
+next Escape closes it. Command mode is unavailable while the Omnibox picks a
+page for a split pane or a new Kiosk, in the native new tab page, and while a row of the empty-input
 list is chosen with the arrow keys, since the field then shows that row.
 
 ## Selection and execution

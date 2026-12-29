@@ -500,6 +500,9 @@ final class TabStrip: NSView, TitlebarAwareHitTestable {
     private static let wheelLineWidth: CGFloat = 16
     private var normalContainerLeading: Constraint?
     private var pinnedOverflowButtonWidthConstraint: Constraint?
+    /// The pinned zone's width as last constrained; its frame trails this
+    /// until the next layout pass.
+    private var pinnedZoneWidth: CGFloat = 0
     /// Transparent space between a cut-off pinned zone and the normal zone.
     private var pinnedZoneGap: CGFloat = 0
 
@@ -1630,9 +1633,6 @@ final class TabStrip: NSView, TitlebarAwareHitTestable {
         applyingFinalDragCommitLayout = false
 
         pinnedContainer.layer?.backgroundColor = NSColor.clear.cgColor
-        pinnedContainer.snp.updateConstraints { make in
-            make.width.equalTo(0)
-        }
         applyPinnedZone(width: 0, gap: 0)
         newTabButton.frame = .zero
         needsLayout = true
@@ -2206,7 +2206,8 @@ final class TabStrip: NSView, TitlebarAwareHitTestable {
     private func applyPinnedZone(width: CGFloat, gap: CGFloat, buttonWidth: CGFloat = TabStrip.pinnedOverflowButtonWidth) {
         pinnedOverflowButtonWidthConstraint?.update(offset: buttonWidth)
         // Avoid recursive layout caused by constraint updates.
-        if abs(pinnedContainer.frame.width - width) > 0.1 {
+        if abs(pinnedZoneWidth - width) > 0.1 {
+            pinnedZoneWidth = width
             pinnedContainer.snp.updateConstraints { make in
                 make.width.equalTo(width)
             }

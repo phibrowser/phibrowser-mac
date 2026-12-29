@@ -530,7 +530,11 @@ NTP, Chromium applies the title to the display fields of switchable rows.
 Sidecar resolves a key with
 `chrome.phinomenonPrivate.sendMessageToApp("sidecar.getCustomIcon", { icon: match.customIcon })`.
 Phi checks the sender and resolves only bundled Phi artwork and supported
-emoji. This message has no access to tabs or saved records. The JSON string
+emoji. This message has no access to tabs or saved records. A command row
+carries no `customIcon`: Sidecar asks with the key `command:<phiCommandId>`
+and Phi answers with the command's Omnibox symbol
+(`OmniboxCommand.symbolPNGDataURL`) as a template image, which the page
+tints, so both surfaces show the same icon. The JSON string
 reply contains a 32 × 32 PNG `dataUrl` or an empty object on a miss. Sidecar
 caches by key and preserves the existing row icon while loading or on error.
 A transport failure can be retried the next time the row appears.

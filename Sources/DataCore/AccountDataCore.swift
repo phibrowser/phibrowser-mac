@@ -1285,6 +1285,21 @@ final class AccountDataCore: @unchecked Sendable {
         return nil
     }
 
+    /// The accounts of the data folder that this Mac has a sync key of, for a
+    /// backup's manifest.
+    static func syncDevices(in dataRoot: URL) -> [DataCoreBackupManifest.SyncDevice] {
+        DataCoreBackupManifest.syncDevices(in: dataRoot) { DataCoreOwnDevice(DataCoreKeychainDeviceKeys(accountID: $0)) }
+    }
+
+    /// This Mac's own key of the account `accountID`, and whether its mounted
+    /// store syncs.
+    static func syncHere(_ accountID: String) async -> DataCoreRestoreDevices.Here {
+        let mount = registryLock.withLock { registry[accountID] }.flatMap { core in core.lock.withLock { core.opening } }
+        let setup = try? await mount?.value.inspectSetup()
+        return .init(own: DataCoreOwnDevice(DataCoreKeychainDeviceKeys(accountID: accountID)),
+                     syncs: setup?.stage == .paired)
+    }
+
     /// Closes every mount and lets none open again until `releaseHold`, for a
     /// copy or a replacement of the data folder. Whether every mount, and
     /// every import that a close stopped, ended within `timeout` with a clean

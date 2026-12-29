@@ -23446,7 +23446,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "new",
-            "value" : "The Profile “%@” is in the backup but not on this Mac."
+            "value" : "The backup has a Profile “%@” that is no longer on this Mac. A new Profile with the same name isn’t the same Profile."
           }
         }
       }
@@ -23519,6 +23519,42 @@
           "stringUnit" : {
             "state" : "new",
             "value" : "Importing User Data"
+          }
+        }
+      }
+    },
+    "app.userDataImport.syncDevice.keyUnavailableMessage" : {
+      "comment" : "User data import - Error when this Mac's private sync key could not be read for now, for example because the keychain is locked; the user can try the import again",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Phi can’t read this Mac’s sync key right now, so it can’t tell whether this backup can be imported here. Nothing was changed. Unlock your keychain and try again."
+          }
+        }
+      }
+    },
+    "app.userDataImport.syncDevice.otherKeyMessage" : {
+      "comment" : "User data import - Error when the backup's account syncs with a private sync key that this Mac does not have, so that sync could never work after the import",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "This backup syncs your account with a sync key that this Mac doesn’t have, because it was made on another Mac or before sync was set up again here. This Mac could never sync after an import. Your Spaces, bookmarks and pinned tabs arrive through sync once sync is set up on this Mac. Nothing was changed."
+          }
+        }
+      }
+    },
+    "app.userDataImport.syncDevice.otherMacMessage" : {
+      "comment" : "User data import - Error when the backup comes from another Mac that syncs an account that this Mac syncs as well",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "This backup was made on another Mac that syncs your account. This Mac already syncs that account, so your Spaces, bookmarks and pinned tabs arrive through sync, and the backup can’t be imported here. Nothing was changed."
           }
         }
       }

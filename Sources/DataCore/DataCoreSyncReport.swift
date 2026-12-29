@@ -32,7 +32,7 @@ struct DataCoreSyncReportLines: Equatable, Sendable {
                                 comment: "Sync settings - before the first finished sync of this launch")
         let problem = message(report.problem, failedRounds: report.failedRounds)
         var status: String?
-        if problem == nil {
+        if problem == nil, report.problem != .unnamedFailure {
             status = report.roundRunning
                 ? NSLocalizedString("sync.status.syncing", value: "Syncing…", comment: "Sync status - a round runs")
                 : report.hasLastSuccessMs
@@ -78,6 +78,10 @@ struct DataCoreSyncReportLines: Equatable, Sendable {
                                      value: "Some items on this Mac can’t be sent yet",
                                      comment: "Sync settings - items of this Mac that sync cannot send because their local data is incomplete")
         case .unnamedFailure:
+            // The count is of rounds. It is zero when the unlock failed
+            // before the first one: the status line says that sync tries again.
+            guard failedRounds > 0 else { return nil }
+            guard failedRounds > 1 else { return DataCoreSyncState.waiting.detail }
             return String(format: NSLocalizedString("sync.core.report.unnamedFailure",
                                                     value: "Sync didn’t finish %lld times in a row. Phi keeps trying.",
                                                     comment: "Sync settings - rounds that failed for a reason this Mac cannot name"),

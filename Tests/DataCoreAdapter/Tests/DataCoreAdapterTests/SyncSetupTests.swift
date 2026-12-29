@@ -994,7 +994,7 @@ final class SyncDevice {
     /// A new device, or with `reopening` the same device after a relaunch: its
     /// store, native Profiles, records and key, mounted anew without first
     /// rows.
-    init(names: [(String, String)], key: Curve25519.KeyAgreement.PrivateKey,
+    init(names: [(String, String)], key: Curve25519.KeyAgreement.PrivateKey?,
          reopening earlier: SyncDevice? = nil,
          cleanupStep: (@Sendable (DataCoreCleanupStep) async -> Void)? = nil) async throws {
         directory = earlier?.directory ?? FileManager.default.temporaryDirectory

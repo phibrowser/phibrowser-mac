@@ -131,6 +131,14 @@ enum DataCoreRestoreProfiles {
         return Taken(expected: one, native: other)
     }
 
+    /// Whether the archive was made by this very installation: its `Default`
+    /// was made at the same moment. Not by the incarnation, which an import
+    /// of another Mac's archive takes over.
+    static func sameInstallation(backup: [Profile], native: [Profile]) -> Bool {
+        guard let one = byID(backup)[LocalStore.defaultProfileId]?.birthNanoseconds else { return false }
+        return one == byID(native)[LocalStore.defaultProfileId]?.birthNanoseconds
+    }
+
     /// The number that Chromium must have given here before the restored
     /// stores mount, or nil. A store can keep the row of a Profile that is
     /// gone. Where the archive comes from its number is never given again, but
@@ -188,6 +196,51 @@ enum DataCoreRestoreProfiles {
             let same = name.isEmpty || name.caseInsensitiveCompare(
                 found.name.trimmingCharacters(in: .whitespacesAndNewlines)) == .orderedSame
             return same ? nil : Taken(expected: profile, native: found)
+        }
+    }
+}
+
+/// How the devices that the stores of a core archive are enrolled as stand to
+/// this Mac's own sync keys (docs/phi-data-core.md, "The sync device"). The
+/// core binds a store to its device's key for good: under another key, or
+/// none, it never syncs, and no new setup is admitted over it.
+enum DataCoreRestoreDevices {
+    enum Refusal: Error, Equatable {
+        /// This Mac syncs the account as a device of its own.
+        case otherMac
+        /// This Mac does not have the key that the store is bound to.
+        case otherKey
+        /// This Mac's key cannot be read now, so nothing can be said.
+        case keyUnreadable
+    }
+
+    /// An account of the archive as this Mac has it.
+    struct Here: Equatable {
+        var own: DataCoreOwnDevice
+        /// The mounted store of the account syncs.
+        var syncs: Bool
+    }
+
+    /// Throws unless every account of the unpacked `folder` that the manifest
+    /// names is bound to this Mac's own key of it. Every account is judged,
+    /// signed in or not: its store mounts at a later sign-in. A device that
+    /// the backup could not tell is taken for this Mac's only in a backup of
+    /// this installation. A backup from before the field is not judged.
+    static func require(_ devices: [DataCoreBackupManifest.SyncDevice]?, in folder: URL, sameInstallation: Bool,
+                        here: (String) async -> Here) async throws {
+        guard let devices else { return }
+        // The names come from the folder: those of the manifest can be any.
+        for directory in try FileManager.default.contentsOfDirectory(
+            atPath: folder.appendingPathComponent("users", isDirectory: true).path) {
+            guard let named = devices.first(where: { $0.directory == directory }) else { continue }
+            if named.device == nil, sameInstallation { continue }
+            let account = await here(directory)
+            switch account.own {
+            case .unreadable: throw Refusal.keyUnreadable
+            case .known(let own) where own == named.device: continue
+            case .known where account.syncs && !sameInstallation: throw Refusal.otherMac
+            case .known, .missing: throw Refusal.otherKey
+            }
         }
     }
 }

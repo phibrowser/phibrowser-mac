@@ -13,6 +13,7 @@ enum PhiUserDataFolderFailure: LocalizedError {
     case notClosed
     case archive(DataCoreBackupArchive.Refusal)
     case profiles([DataCoreRestoreProfiles.Mismatch])
+    case devices(DataCoreRestoreDevices.Refusal)
 
     var errorDescription: String? {
         switch self {
@@ -48,6 +49,18 @@ enum PhiUserDataFolderFailure: LocalizedError {
             NSLocalizedString("app.userDataImport.invalidArchive.otherEditionMessage",
                 value: "This backup was made by a different edition of Phi and can’t be imported into this one. Nothing was changed.",
                 comment: "User data import - Error when the backup comes from another release channel of the app")
+        case .devices(.otherMac):
+            NSLocalizedString("app.userDataImport.syncDevice.otherMacMessage",
+                value: "This backup was made on another Mac that syncs your account. This Mac already syncs that account, so your Spaces, bookmarks and pinned tabs arrive through sync, and the backup can’t be imported here. Nothing was changed.",
+                comment: "User data import - Error when the backup comes from another Mac that syncs an account that this Mac syncs as well")
+        case .devices(.otherKey):
+            NSLocalizedString("app.userDataImport.syncDevice.otherKeyMessage",
+                value: "This backup syncs your account with a sync key that this Mac doesn’t have, because it was made on another Mac or before sync was set up again here. This Mac could never sync after an import. Your Spaces, bookmarks and pinned tabs arrive through sync once sync is set up on this Mac. Nothing was changed.",
+                comment: "User data import - Error when the backup's account syncs with a private sync key that this Mac does not have, so that sync could never work after the import")
+        case .devices(.keyUnreadable):
+            NSLocalizedString("app.userDataImport.syncDevice.keyUnavailableMessage",
+                value: "Phi can’t read this Mac’s sync key right now, so it can’t tell whether this backup can be imported here. Nothing was changed. Unlock your keychain and try again.",
+                comment: "User data import - Error when this Mac's private sync key could not be read for now, for example because the keychain is locked; the user can try the import again")
         case .profiles(let mismatches) where mismatches.contains(.otherInstallation):
             NSLocalizedString("app.userDataImport.profiles.otherInstallationMessage",
                 value: "This backup was made on another Mac, or before Phi’s data on this Mac was cleared, and can’t be imported here. Nothing was changed.",
@@ -65,7 +78,7 @@ enum PhiUserDataFolderFailure: LocalizedError {
         case .otherInstallation: ""
         case .missing(let name):
             String(format: NSLocalizedString("app.userDataImport.profiles.missingMessage",
-                value: "The Profile “%@” is in the backup but not on this Mac.",
+                value: "The backup has a Profile “%@” that is no longer on this Mac. A new Profile with the same name isn’t the same Profile.",
                 comment: "User data import - One line per Profile of the backup that this Mac does not have. The placeholder is the Profile name"), name)
         case .added(let name):
             String(format: NSLocalizedString("app.userDataImport.profiles.addedMessage",
@@ -152,7 +165,8 @@ enum PhiUserDataFolder {
             bundleIdentifier: Bundle.main.bundleIdentifier ?? "",
             coreVersion: core.coreVersion, dataSchema: core.dataSchema,
             profiles: profiles,
-            highestProfileNumber: (profiles.map(\.id) + known).compactMap(DataCoreRestoreProfiles.number).max())
+            highestProfileNumber: (profiles.map(\.id) + known).compactMap(DataCoreRestoreProfiles.number).max(),
+            syncDevices: await AccountDataCore.syncDevices(in: url))
     }
 
     /// Chromium's whole list; without it nothing can be said about a Profile
@@ -192,6 +206,21 @@ enum PhiUserDataFolder {
         if let taken = DataCoreRestoreProfiles.takenDefault(backup: manifest.profiles, native: native),
            taken.native.incarnation == nil { throw CocoaError(.fileWriteUnknown) }
         return native
+    }
+
+    /// Throws while the unpacked `folder` holds an account that could not sync
+    /// on this Mac (`DataCoreRestoreDevices`).
+    static func requireDevices(of manifest: DataCoreBackupManifest, in folder: URL,
+                               native: [DataCoreBackupManifest.Profile]) async throws {
+        do {
+            try await DataCoreRestoreDevices.require(
+                manifest.syncDevices, in: folder,
+                sameInstallation: DataCoreRestoreProfiles.sameInstallation(backup: manifest.profiles, native: native),
+                here: AccountDataCore.syncHere)
+        } catch let refusal as DataCoreRestoreDevices.Refusal {
+            AppLogWarn("[Manage User Data] the backup is refused for its sync device: \(refusal)")
+            throw PhiUserDataFolderFailure.devices(refusal)
+        }
     }
 
     private static func birth(_ profileID: String) -> Int64? {

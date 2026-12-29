@@ -3,6 +3,7 @@
 // Use of this source code is governed by an Apache license that can be
 // found in the LICENSE file.
 
+import CryptoKit
 import Foundation
 import PhiDataCore
 import SwiftData
@@ -691,6 +692,126 @@ final class BackupRestoreTests: XCTestCase {
         XCTAssertTrue(seen.contains("Before"), "\(seen)")
         XCTAssertFalse(seen.contains("After"), "\(seen)")
         _ = try await session.close()
+    }
+
+    // MARK: The sync device
+
+    /// The manifest says as which device an account's store is enrolled, never
+    /// the key; a manifest without the field is read as before.
+    func testTheManifestNamesTheSyncDevicesAndAnOlderOneIsRead() throws {
+        try write("{}", "archive/Phi/users/a/core/claim.json")
+        let archive = root.appendingPathComponent("archive", isDirectory: true)
+        try manifest().write(to: archive)
+        XCTAssertFalse(try XCTUnwrap(text(DataCoreBackupManifest.fileName, in: archive)).contains("syncDevices"))
+        guard case .core(let older) = try inspect(archive) else { return XCTFail() }
+        XCTAssertNil(older.syncDevices)
+
+        let key = Curve25519.KeyAgreement.PrivateKey()
+        let device = DataCoreDeviceKey.id(of: key.publicKey)
+        var named = manifest()
+        named.syncDevices = [.init(directory: "a", device: device)]
+        try named.write(to: archive)
+        XCTAssertEqual(try inspect(archive), .core(named))
+        let written = try XCTUnwrap(text(DataCoreBackupManifest.fileName, in: archive))
+        XCTAssertTrue(written.contains(device))
+        XCTAssertFalse(written.contains(key.rawRepresentation.base64EncodedString()))
+    }
+
+    /// Every account with a store and a key, also one that is not mounted; an
+    /// unreadable key is said and never taken for none.
+    func testTheBackupNamesTheAccountsThatHaveAKeyHere() throws {
+        for path in ["a/core/store/data.sqlite", "b/core/store/data.sqlite", "c/core/store/data.sqlite",
+                     "d/core/claim.json", "\(DataCoreMountOwner.guestStorageID)/core/store/data.sqlite"] {
+            try write("x", "Phi/users/\(path)")
+        }
+        var asked: [String] = []
+        let found = DataCoreBackupManifest.syncDevices(in: root.appendingPathComponent("Phi", isDirectory: true)) {
+            asked.append($0)
+            return ["a": .known("A"), "b": .unreadable][$0] ?? .missing
+        }
+        XCTAssertEqual(asked, ["a", "b", "c"])
+        XCTAssertEqual(found, [.init(directory: "a", device: "A"), .init(directory: "b", device: nil)])
+    }
+
+    /// Each account of the archive against this Mac's own key of it: a store
+    /// bound to another key could never sync here.
+    func testABackupWhoseStoreIsBoundToAnotherKeyIsRefused() async throws {
+        for account in ["a", "b"] { try write("{}", "Phi/users/\(account)/core/claim.json") }
+        let folder = root.appendingPathComponent("Phi", isDirectory: true)
+        typealias Here = DataCoreRestoreDevices.Here
+        typealias Device = DataCoreBackupManifest.SyncDevice
+        let named = [Device(directory: "a", device: "A"), Device(directory: "b", device: "B"),
+                     Device(directory: "../elsewhere", device: "C")]
+        func refusal(_ b: Here, a: Here = Here(own: .known("A"), syncs: true), of devices: [Device]? = named,
+                     same: Bool = false) async throws -> DataCoreRestoreDevices.Refusal? {
+            do {
+                try await DataCoreRestoreDevices.require(devices, in: folder, sameInstallation: same) { account in
+                    XCTAssertTrue(["a", "b"].contains(account), "only what the folder holds is asked about: \(account)")
+                    return account == "a" ? a : b
+                }
+                return nil
+            } catch let refusal as DataCoreRestoreDevices.Refusal { return refusal }
+        }
+        let own = Here(own: .known("B"), syncs: true)
+        let other = Here(own: .known("mine"), syncs: true)
+        var found = try await refusal(own)
+        XCTAssertNil(found, "this Mac's own devices")
+        found = try await refusal(Here(own: .known("B"), syncs: false))
+        XCTAssertNil(found, "the same key, not set up now")
+        // Either account, also one that is not signed in.
+        found = try await refusal(other)
+        XCTAssertEqual(found, .otherMac)
+        found = try await refusal(own, a: other)
+        XCTAssertEqual(found, .otherMac)
+        for same in [true, false] {
+            found = try await refusal(Here(own: .known("mine"), syncs: false), same: same)
+            XCTAssertEqual(found, .otherKey)
+            found = try await refusal(Here(own: .missing, syncs: false), same: same)
+            XCTAssertEqual(found, .otherKey)
+            found = try await refusal(Here(own: .unreadable, syncs: true), same: same)
+            XCTAssertEqual(found, .keyUnreadable, "never taken for no key")
+        }
+        found = try await refusal(other, same: true)
+        XCTAssertEqual(found, .otherKey, "this Mac before its key was replaced")
+        // The backup could not read the key.
+        found = try await refusal(own, of: [Device(directory: "b", device: nil)])
+        XCTAssertEqual(found, .otherMac)
+        found = try await refusal(own, of: [Device(directory: "b", device: nil)], same: true)
+        XCTAssertNil(found)
+        // An account without a key in the backup, and a backup from before the field.
+        found = try await refusal(other, of: [])
+        XCTAssertNil(found)
+        found = try await refusal(other, of: nil)
+        XCTAssertNil(found)
+    }
+
+    func testThisMacsKeyIsNamedByItsDeviceAndAnUnreadableOneIsNotMissing() {
+        struct Source: DataCoreDeviceKeySource {
+            let answer: @Sendable () throws -> Curve25519.KeyAgreement.PrivateKey?
+            func deviceKey(create: Bool) throws -> Curve25519.KeyAgreement.PrivateKey? {
+                XCTAssertFalse(create, "a look never makes a key")
+                return try answer()
+            }
+        }
+        let key = Curve25519.KeyAgreement.PrivateKey()
+        XCTAssertEqual(DataCoreOwnDevice(Source { key }), .known(DataCoreDeviceKey.id(of: key.publicKey)))
+        XCTAssertEqual(DataCoreOwnDevice(Source { nil }), .missing)
+        XCTAssertEqual(DataCoreOwnDevice(Source { throw CocoaError(.fileReadNoPermission) }), .unreadable)
+    }
+
+    func testOnlyTheSameDirectoryOfDefaultIsTheSameInstallation() {
+        func same(_ one: Profile, _ other: Profile) -> Bool {
+            DataCoreRestoreProfiles.sameInstallation(backup: [one], native: [other])
+        }
+        var imported = home, original = home
+        imported.birthNanoseconds = 9
+        XCTAssertTrue(same(home, home))
+        XCTAssertFalse(same(home, imported))
+        // An import takes the incarnation of the other Mac's `Default` over.
+        (original.incarnation, imported.incarnation) = (Data(repeating: 1, count: 32), Data(repeating: 1, count: 32))
+        XCTAssertFalse(same(original, imported))
+        (original.birthNanoseconds, imported.birthNanoseconds) = (nil, nil)
+        XCTAssertFalse(same(original, imported))
     }
 
     // MARK: The native Profiles

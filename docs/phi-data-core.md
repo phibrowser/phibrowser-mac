@@ -641,7 +641,8 @@ Core ABI 1.40. `AccountDataCore.syncReport` (`DataCoreSyncReportFeed`) follows
 …"), or, before the first one, "No sync has finished since Phi started. The time of the last
 sync isn’t kept between launches."; a message per problem (the legacy pane's wording for offline,
 a service error, an expired sign-in and a reset; new for a removed Mac and an unnamed failure
-with its count; since core ABI 1.67 a Keychain that cannot be read now has the status line's
+with its count, which is left out below two: with none, an unlock that failed before the first round,
+the status line alone says that sync tries again; since core ABI 1.67 a Keychain that cannot be read now has the status line's
 words, "Phi can’t read this Mac’s sync key right now", never the missing key's);
 `setupRequired` offers the setup row again. No device list and no removal (the
 core's part is being built). The launch snapshot (C1) is unchanged: the report makes none of its
@@ -717,7 +718,10 @@ the app's version, build and bundle identifier, the date, the core's version and
 the device's native Profiles (ID, name, whether an agent's, when the directory was made and, for
 `Default` and agent Profiles only, the incarnation of the record of native Profiles, 32 random
 bytes), and the highest
-number that this device is known to have given a Profile. It names no account.
+number that this device is known to have given a Profile. Since the field `syncDevices` it also
+names, for each account of the folder with a store of the core and a sync key on this Mac, the
+account's directory and the ID of the device that the key stands for ("The sync device"). The field
+is optional and the format stays 1: a backup without it is read as before.
 
 | In a backup | Not in a backup |
 | --- | --- |
@@ -749,7 +753,7 @@ stores that the folder kept.
    | Otherwise | A core archive; the core migrates an older data schema at the mount |
 
 2. The Profiles are compared ("Native Profiles" below): a core archive of other Profiles is
-   refused. Where a restored Profile would use another one's browsing data, the user is told which
+   refused. So is one with an account that could not sync on this Mac ("The sync device"). Where a restored Profile would use another one's browsing data, the user is told which
    and cancels or goes on.
 3. The mounts close and are held as for a backup. For an archive from before the core, the native
    Profiles that this Mac lacks are made. Into the unpacked folder of a core archive goes
@@ -895,10 +899,40 @@ An archive from before the core is not bound to physical Profiles, and its store
 | Its ID is here under another name | Warns before anything changes, naming both: the restored Profile would use the other one's browsing data. The user cancels or goes on |
 | Not here | Made under any ID while the stores are closed, and the archive's legacy stores are rewritten to it before anything opens them |
 
-The device's sync key is not in a backup: on another Mac a restored syncing account asks to be set
-up again.
+### The sync device
+
+The device's sync key is not in a backup, and the core binds a store to the key of its device for
+good: with another key, or with none, the store does not unlock, and the core admits no join over
+it, not even after "Set Up Again…" (`rotation::admit_identity`; only a removal or a reset, which
+change the account, give the store another key). So a core archive whose store is bound to another
+key is refused (`DataCoreRestoreDevices.require`), after the check of the Profiles and before
+anything changes. The manifest's device ID is made from the public key
+(`DataCoreDeviceKey.id(of:)`), as the key service names the device; the private key is written
+nowhere.
+
+| This Mac, for an account of the backup | Answer | What the import would have done |
+| --- | --- | --- |
+| Has the same key: the same Mac, also after "Clear data" and a new join, because the key stays in the Keychain | Imported; sync goes on | The store unlocks |
+| Syncs the account with a key of its own: another Mac | Refused: the data arrives through sync here | "Sync will try again" for good, with no action offered |
+| Has no key, or one that is not in use or that replaced the backup's: a new Mac, or this one after a removal or a reset | Refused: sync could never run here, and the data arrives once sync is set up | "This Mac's sync key is missing", where a removal or a reset would act on the other Mac's device or on the account; or as above |
+| Cannot read its Keychain now | Refused, to be tried again: "cannot read" is never "no key" | Not known |
+
+- Every account of the backup is judged, signed in or not, because its store mounts at a later
+  sign-in. One account that cannot sync here refuses the whole import.
+- The backup names each account that has a key here, whether it is set up now or not: a store that
+  was removed from the account is still bound to its key, and the core does not say so. A store that
+  never was set up beside a key that an earlier setup left is therefore named as well, and another
+  Mac refuses that backup without need.
+- A key that cannot be read at the backup leaves the device out of its entry. Such a backup is
+  imported into the installation that made it (the same `Default` directory) and nowhere else.
+- A backup from before the field is not judged. A store that such an import left bound to another
+  key has no way back through the app: the core would have to say that the key is not the store's,
+  and admit a join with a new key without removing the other device. "Clear data" and
+  a new setup end it; edits that were made here since the import are then only in the folder that
+  was moved aside.
 
 Hostless witnesses: `BackupRestoreTests` and `ResumableWorkTests` (a crafted archive for each record),
+`testAStoreOfAnotherDeviceNeverSyncsAndIsNotSetUpAgain` in `DeviceManagementTests` (on the real core),
 `RestoredProfilesTests` (on the real core), `ProfileDeletionTests` and, in `LegacySyncImportTests`,
 `testARestoredLegacyFolderNeverProvesTheRunningInstallationsSettings` and
 `testAResetThatOnlyTheStoreHoldsWaitsForItsConfirmation` (a store with a reset under way and no

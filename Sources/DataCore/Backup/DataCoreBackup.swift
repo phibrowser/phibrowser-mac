@@ -216,8 +216,8 @@ enum DataCoreFolderCopy {
 }
 
 /// The file at the top of an archive that says what wrote it. Everything in
-/// it beside the versions is a property of the device's Profiles that the
-/// folder holds as well; it names no account.
+/// it beside the versions is a property of the device's Profiles or of its
+/// sync keys; it names an account only as the folder does, by its directory.
 struct DataCoreBackupManifest: Codable, Equatable, Sendable {
     static let fileName = "phi-backup.json"
     static let currentFormat = 1
@@ -240,6 +240,38 @@ struct DataCoreBackupManifest: Codable, Equatable, Sendable {
         var incarnation: Data?
     }
 
+    /// An account that this device has a sync key of, and the device that the
+    /// key stands for. The account's store can be bound to that key, which is
+    /// never in a backup.
+    struct SyncDevice: Codable, Equatable, Sendable {
+        /// The account's directory under `users`.
+        var directory: String
+        /// The device's ID at the key service, made from its public key
+        /// (`DataCoreDeviceKey.id(of:)`). Nil when the key could not be read.
+        var device: String?
+    }
+
+    /// The accounts of `dataRoot`, not the guest, that have a store of the
+    /// core and a sync key here (`own`). Whether a store is bound to the key
+    /// cannot be asked: one that was removed from the account still is.
+    static func syncDevices(in dataRoot: URL, fileManager: FileManager = .default,
+                            own: (String) -> DataCoreOwnDevice) -> [SyncDevice] {
+        let users = dataRoot.appendingPathComponent("users", isDirectory: true)
+        let accounts = ((try? fileManager.contentsOfDirectory(atPath: users.path)) ?? []).sorted().filter {
+            $0 != DataCoreMountOwner.guestStorageID && fileManager.fileExists(
+                atPath: users.appendingPathComponent($0).appendingPathComponent(DataCoreAdmission.directoryName)
+                    .appendingPathComponent(DataCoreAdmission.storeDirectoryName)
+                    .appendingPathComponent(DataCoreAdmission.dataFileName).path)
+        }
+        return accounts.compactMap { account in
+            switch own(account) {
+            case .missing: nil
+            case .known(let device): SyncDevice(directory: account, device: device)
+            case .unreadable: SyncDevice(directory: account, device: nil)
+            }
+        }
+    }
+
     var format = currentFormat
     var appVersion: String
     var appBuild: String
@@ -251,6 +283,8 @@ struct DataCoreBackupManifest: Codable, Equatable, Sendable {
     /// The highest number that this device is known to have given a Profile
     /// ("Profile 7"), of one that is gone as well.
     var highestProfileNumber: Int?
+    /// Nil in a backup from before the field.
+    var syncDevices: [SyncDevice]?
 
     func write(to directory: URL) throws {
         let encoder = JSONEncoder()

@@ -46,6 +46,12 @@ final class SyncReportTests: XCTestCase {
         }
         XCTAssertEqual(messages.count, categories.count)
         XCTAssertTrue(lines(report { $0.problem = .unnamedFailure; $0.failedRounds = 4 }).problem?.contains("4") == true)
+        // The count is of rounds in a row: none and one are no row.
+        for (count, text) in [(UInt32(0), nil), (1, "The last attempt didn’t finish. Phi tries again by itself.")] {
+            let shown = lines(report { $0.problem = .unnamedFailure; $0.failedRounds = count; $0.lastSuccessMs = 1 })
+            XCTAssertEqual(shown.problem, text)
+            XCTAssertNil(shown.status, "a problem is not up to date")
+        }
         XCTAssertNil(lines(report { $0.problem = .none }).problem)
         XCTAssertTrue(lines(report { $0.problem = .deviceRemoved; $0.setupRequired = true }).setupRequired)
         XCTAssertFalse(lines(report { $0.problem = .offline }).setupRequired)

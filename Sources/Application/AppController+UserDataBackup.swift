@@ -847,6 +847,12 @@ extension AppController {
             }.value
             if case .core(let manifest) = archive { try await PhiUserDataFolder.requireProfiles(of: manifest) }
             let native = try await PhiUserDataFolder.nativeProfiles()
+            if case .core(let manifest) = archive {
+                try await PhiUserDataFolder.requireDevices(
+                    of: manifest,
+                    in: staging.appendingPathComponent(DataCoreBackupArchive.folderName, isDirectory: true),
+                    native: native)
+            }
             let taken = switch archive {
             case .core(let manifest):
                 DataCoreRestoreProfiles.takenDefault(backup: manifest.profiles, native: native).map { [$0] } ?? []

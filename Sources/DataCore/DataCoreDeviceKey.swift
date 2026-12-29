@@ -17,6 +17,25 @@ protocol DataCoreDeviceKeySource: Sendable {
     func deviceKey(create: Bool) throws -> Curve25519.KeyAgreement.PrivateKey?
 }
 
+/// The device that this Mac's key of an account stands for at the key service.
+enum DataCoreOwnDevice: Equatable, Sendable {
+    /// This Mac has no key of the account.
+    case missing
+    /// Whether it has one cannot be told now (a locked Keychain): never
+    /// treated as no key.
+    case unreadable
+    /// The device's ID (`DataCoreDeviceKey.id(of:)`), which is no secret.
+    case known(String)
+
+    init(_ source: DataCoreDeviceKeySource) {
+        do {
+            self = try source.deviceKey(create: false).map { .known(DataCoreDeviceKey.id(of: $0.publicKey)) } ?? .missing
+        } catch {
+            self = .unreadable
+        }
+    }
+}
+
 /// The `readDeviceKey` and `createDeviceKey` effects. The key goes to the
 /// core only through the session's secret call, from a buffer that is wiped
 /// right after it; it is never logged, written or turned into text.

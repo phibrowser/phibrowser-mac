@@ -106,7 +106,10 @@ final class CleanupNotes: @unchecked Sendable {
 final class DeviceManagementTests: XCTestCase {
     /// A device whose new account is set up and unlocked to ready.
     @MainActor
-    private func readyDevice() async throws -> SyncDevice {
+    private func readyDevice() async throws -> SyncDevice { try await readyDeviceWithCode().device }
+
+    @MainActor
+    private func readyDeviceWithCode() async throws -> (device: SyncDevice, code: String) {
         let device = try await SyncDevice(names: [("Default", "Person 1")], key: Curve25519.KeyAgreement.PrivateKey())
         let setup = DataCoreSetupFlow(works: device.session, deviceName: "Synthetic Mac")
         await setup.start()
@@ -121,7 +124,7 @@ final class DeviceManagementTests: XCTestCase {
         _ = try await device.session.unlockSync()
         await eventually(15) { feed.state == .ready }
         XCTAssertEqual(feed.state, .ready)
-        return device
+        return (device, code)
     }
 
     private func eventually(_ seconds: Double, _ condition: () -> Bool) async {
@@ -369,6 +372,47 @@ final class DeviceManagementTests: XCTestCase {
         let state = try await device.session.inspectSetup()
         XCTAssertEqual(state.stage, .revoked)
         await device.close()
+    }
+
+    /// Why an import refuses a store that is bound to another key
+    /// (`DataCoreRestoreDevices`): it never unlocks with a key of this Mac's
+    /// own or without one, and the core admits no join over it, not even
+    /// after a reconfiguration. With its own key it goes on syncing. Should
+    /// the core admit the join one day, the import need not refuse it.
+    @MainActor
+    func testAStoreOfAnotherDeviceNeverSyncsAndIsNotSetUpAgain() async throws {
+        let cases: [(hasKey: Bool, state: DataCoreSyncState)] = [(true, .waiting), (false, .deviceKeyMissing)]
+        for item in cases {
+            FakeKeyService.reset()
+            let (other, code) = try await readyDeviceWithCode()
+            let otherKey = try XCTUnwrap(other.keys.activeKey)
+            XCTAssertEqual(DataCoreOwnDevice(other.keys), .known(try XCTUnwrap(FakeKeyService.thisDeviceID)))
+            await other.close(keepingFiles: true)
+            let same = try await SyncDevice(names: [("Default", "Person 1")], key: otherKey, reopening: other)
+            try await unlocks(same, until: .ready)
+            await same.close(keepingFiles: true)
+
+            let here = try await SyncDevice(names: [("Default", "Person 1")],
+                                            key: item.hasKey ? Curve25519.KeyAgreement.PrivateKey() : nil, reopening: same)
+            try await unlocks(here, until: item.state)
+            if item.state == .waiting {
+                await eventually(5) { here.session.syncReport?.problem == .unnamedFailure }
+                let report = try XCTUnwrap(here.session.syncReport)
+                XCTAssertEqual(report.failedRounds, 0)
+                XCTAssertNil(DataCoreSyncReportLines.make(report) { _ in "" }.problem)
+            }
+            let cleared = try await here.session.reconfigureSync()
+            XCTAssertEqual(cleared.outcome, .reconfigured, "\(here.notes.all)")
+            let setup = DataCoreSetupFlow(works: here.session, deviceName: "Another Mac")
+            await setup.start()
+            if setup.page == .introduction { await setup.begin() }
+            XCTAssertEqual(setup.page, .joinMethod)
+            setup.chooseRecoveryCode()
+            await setup.join(code)
+            XCTAssertEqual(setup.page, .problem(.notJoinable))
+            XCTAssertTrue(FakeKeyService.revokedIDs.isEmpty)
+            await here.close()
+        }
     }
 
     /// The barrier is recorded before anything is stopped, and then the

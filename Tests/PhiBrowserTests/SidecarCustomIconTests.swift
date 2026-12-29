@@ -30,6 +30,24 @@ final class SidecarCustomIconTests: XCTestCase {
         }
     }
 
+    func testEveryOmniboxCommandReturnsItsSymbol() throws {
+        for command in OmniboxCommand.allCases {
+            let result = try request(#"{"icon":"command:\#(command.rawValue)"}"#)
+            let url = try XCTUnwrap(result["dataUrl"], command.rawValue)
+            let prefix = "data:image/png;base64,"
+            XCTAssertTrue(url.hasPrefix(prefix))
+            let data = try XCTUnwrap(Data(base64Encoded: String(url.dropFirst(prefix.count))))
+            let bitmap = try XCTUnwrap(NSBitmapImageRep(data: data))
+            XCTAssertEqual(bitmap.pixelsWide, 32)
+            XCTAssertEqual(bitmap.pixelsHigh, 32)
+            XCTAssertTrue((0..<32).contains { x in
+                (0..<32).contains { y in (bitmap.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0 }
+            }, command.rawValue)
+        }
+        XCTAssertEqual(try request(#"{"icon":"command:unknown"}"#), [:])
+        XCTAssertEqual(try request(#"{"icon":"command:openSettings"}"#, sender: "cdp"), [:])
+    }
+
     func testRejectsOtherSendersAndNonCatalogValues() throws {
         XCTAssertEqual(try request(#"{"icon":"phi:phi-icon-mail"}"#, sender: "cdp"), [:])
         for value in ["default", "phi:NSApplicationIcon", "emoji:unknown", "https://example.org/icon"] {

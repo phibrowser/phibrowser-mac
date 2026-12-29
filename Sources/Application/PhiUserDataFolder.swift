@@ -55,7 +55,7 @@ enum PhiUserDataFolderFailure: LocalizedError {
                 comment: "User data import - Error when the backup comes from another Mac that syncs an account that this Mac syncs as well")
         case .devices(.otherKey):
             NSLocalizedString("app.userDataImport.syncDevice.otherKeyMessage",
-                value: "This backup syncs your account with a sync key that this Mac doesn’t have, because it was made on another Mac or before sync was set up again here. This Mac could never sync after an import. Your Spaces, bookmarks and pinned tabs arrive through sync once sync is set up on this Mac. Nothing was changed.",
+                value: "This backup was made on another Mac, or before sync was set up again on this Mac, and Phi couldn’t sync after importing it here. Set up sync on this Mac instead: your Spaces, bookmarks and pinned tabs arrive through sync. Nothing was changed.",
                 comment: "User data import - Error when the backup's account syncs with a private sync key that this Mac does not have, so that sync could never work after the import")
         case .devices(.keyUnreadable):
             NSLocalizedString("app.userDataImport.syncDevice.keyUnavailableMessage",

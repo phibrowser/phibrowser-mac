@@ -23542,7 +23542,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "new",
-            "value" : "This backup syncs your account with a sync key that this Mac doesn’t have, because it was made on another Mac or before sync was set up again here. This Mac could never sync after an import. Your Spaces, bookmarks and pinned tabs arrive through sync once sync is set up on this Mac. Nothing was changed."
+            "value" : "This backup was made on another Mac, or before sync was set up again on this Mac, and Phi couldn’t sync after importing it here. Set up sync on this Mac instead: your Spaces, bookmarks and pinned tabs arrive through sync. Nothing was changed."
           }
         }
       }

@@ -84,6 +84,8 @@ final class PhiChromiumCoordinator {}
 @MainActor final class BrowserState {
     let windowId = 1
     let localStore = LocalStore()
+    let omniboxLearningStore = OmniboxLearningStore(fileURL: FileManager.default.temporaryDirectory
+        .appendingPathComponent("phi-omnibox-adapter-learning-\(UUID().uuidString).json"))
     var omniboxNativeSearchAdapter: OmniboxNativeSearchAdapter?
     @Published var focusingTab: Tab?
     @Published var groupOverviewState: Bool?
@@ -227,6 +229,24 @@ final class PhiChromiumCoordinator {}
                      "Only the current request of the bound session records an ordinary choice")
         bridge.endNativeOmniboxSession("two", windowId: 1)
         adapter.close(reason: "window_closed")
+        // A session that outlives a choice re-reads the learning data.
+        var refreshes = 0
+        let learning = OmniboxNativeSearchAdapter(state: state, revoke: { _, _, _ in true },
+                                                  refresh: { _, _ in refreshes += 1; return true })
+        let other = OmniboxLearningStore(fileURL: FileManager.default.temporaryDirectory
+            .appendingPathComponent("phi-omnibox-adapter-learning-\(UUID().uuidString).json"))
+        state.omniboxLearningStore.recordCommandUse("openSettings")
+        try? await Task.sleep(nanoseconds: 400_000_000)
+        precondition(refreshes == 0, "Nothing to refresh without a live session")
+        precondition(learning.beginSession("three", profileID: "profile", targetID: 10) != nil)
+        other.recordCommandUse("openSettings")
+        try? await Task.sleep(nanoseconds: 400_000_000)
+        precondition(refreshes == 0, "Another profile's choices do not refresh this window")
+        state.omniboxLearningStore.recordCommandUse("openSettings")
+        state.omniboxLearningStore.record(text: "o s", commandID: "openSettings")
+        try? await Task.sleep(nanoseconds: 400_000_000)
+        precondition(refreshes == 1, "Choices recorded together refresh a live session once")
+        learning.close(reason: "window_closed")
         print("OmniboxNativeAdapter: actual context/FIFO cancellation and action occupancy passed")
     }
 }

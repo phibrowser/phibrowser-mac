@@ -371,6 +371,11 @@ results stale, and it is not synced.
   256 KiB budget. If they do not fit, they are dropped; the snapshot is not.
 - Chromium uses the most recent entry from the last 90 days whose text starts
   with the input.
+- A write posts `OmniboxLearningStore.didChangeNotification`. Every window of
+  the profile with a live session then refreshes its native data, like after
+  a LocalStore write. The NTP keeps one session per document, so without this
+  it would go on ranking with the choices and command counts it started with,
+  while the Mac Omnibox reads them again on every opening.
 - At most 2000 entries, 90-day expiry. Deleting browsing history removes entries
   in the same time range (`omniboxHistoryDeleted`).
 - The same file counts how often each command ran from the Omnibox (normal

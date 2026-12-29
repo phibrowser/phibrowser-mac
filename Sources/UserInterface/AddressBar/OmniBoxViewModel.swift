@@ -32,6 +32,10 @@ class OmniBoxViewModel: ObservableObject {
     /// Chromium, which opens it. Tests substitute a recorder: the peek paths
     /// must never reach it.
     private let suggestionSelector: (Int, PhiOmniboxSuggestionDisposition) -> Void
+    /// Carries the unified session's operations. Tests substitute a fake
+    /// session; nil goes through the Chromium bridge.
+    private let unifiedOmniboxTransport: OmniboxNativeUIClient.Transport?
+    private let unifiedOmniboxNow: () -> Date
     @Published private(set) var isSearchEngineSpaceShortcutEnabled = false
     private(set) var preventInlineCompletion: Bool = false
     
@@ -40,6 +44,11 @@ class OmniBoxViewModel: ObservableObject {
     @Published private(set) var selectedSearchEngine: OmniBoxKeywordSearchEngine?
     /// Lists only Phi commands, matched locally instead of by Chromium.
     @Published private(set) var isCommandMode = false
+    /// Whether an Omnibox that opened empty still waits for its first rows.
+    /// The panel stays out of sight meanwhile and appears together with them.
+    @Published private(set) var awaitsOpeningRows = false
+    private var openingRowsDeadline: Task<Void, Never>?
+    private static let openingRowsWait: UInt64 = 100_000_000
     private var suggestionsQuery: String?
     private var keywordSearchDestination: (query: String, url: String)?
     
@@ -83,6 +92,12 @@ class OmniBoxViewModel: ObservableObject {
             && submissionURLHandler == nil && !isChoosingSplitPane
     }
 
+    /// Whether the field shows a row chosen with the arrow keys instead of
+    /// what was typed. Over an empty input the field is then not empty.
+    var showsChosenRowText: Bool {
+        canUseTemporaryText && state.selectedIndex >= 0
+    }
+
     /// The submission target: the focused tab itself, or a fresh tab.
     private var navigatesCurrentTab: Bool {
         opennedFromCurrentTab && !opensSubmissionInNewTab
@@ -113,8 +128,12 @@ class OmniBoxViewModel: ObservableObject {
          keywordSearchURLBuilder: ((String, String) -> String?)? = nil,
          searchEngineSpaceShortcutProvider: (() -> Bool)? = nil,
          suggestionSelector: ((Int, PhiOmniboxSuggestionDisposition) -> Void)? = nil,
-         enableUnifiedOmnibox: Bool = false) {
+         enableUnifiedOmnibox: Bool = false,
+         unifiedOmniboxTransport: OmniboxNativeUIClient.Transport? = nil,
+         unifiedOmniboxNow: @escaping () -> Date = Date.init) {
         self.enableUnifiedOmnibox = enableUnifiedOmnibox
+        self.unifiedOmniboxTransport = unifiedOmniboxTransport
+        self.unifiedOmniboxNow = unifiedOmniboxNow
         self.configuration = configuration
         self.browserState = windowState
         let bridge = chromiumBridge
@@ -138,8 +157,9 @@ class OmniBoxViewModel: ObservableObject {
     deinit {
     }
     
-    /// An Enter that arrived before the current query's rows could be
-    /// selected. It runs once those rows arrive, as the legacy omnibox would.
+    /// An Enter, click or delete that arrived before the current query's rows
+    /// could be selected. It runs once those rows arrive, as the legacy
+    /// omnibox would.
     private struct PendingV2Enter {
         let epoch: UInt64
         let text: String
@@ -148,6 +168,8 @@ class OmniBoxViewModel: ObservableObject {
         /// A clicked row: without it nothing runs.
         let requiresRow: Bool
         let commandKeyPressed: Bool
+        /// The row's delete button rather than the row.
+        var deletes = false
     }
 
     /// Pins and bookmarks are offered only where a submission opens a new tab
@@ -165,6 +187,52 @@ class OmniBoxViewModel: ObservableObject {
         v2Restarts = 0
         routesOmniboxV2 = offersNativeRows
         if routesOmniboxV2 { startV2Client() }
+        if wantsZeroState {
+            awaitOpeningRows()
+            requestZeroState()
+        }
+    }
+
+    /// Bounds how long the panel stays out of sight when its rows are slow.
+    private func awaitOpeningRows() {
+        awaitsOpeningRows = true
+        openingRowsDeadline?.cancel()
+        openingRowsDeadline = Task { @MainActor [weak self] in
+            do { try await Task.sleep(nanoseconds: Self.openingRowsWait) } catch { return }
+            self?.settleOpeningRows()
+        }
+    }
+
+    private func settleOpeningRows() {
+        openingRowsDeadline?.cancel()
+        openingRowsDeadline = nil
+        if awaitsOpeningRows { awaitsOpeningRows = false }
+    }
+
+    /// Whether an empty input lists the most visited sites. Not while a
+    /// submission is a page picked for another window, and not in an
+    /// Incognito or Kiosk window, where Chromium serves no unified session.
+    private var offersZeroState: Bool {
+        routesOmniboxV2 && selectedSearchEngine == nil && !isCommandMode && submissionURLHandler == nil
+            && !browserState.isIncognito && !browserState.isKioskWindow
+    }
+
+    /// Chromium answers an empty query with the most visited sites; none of
+    /// them is selected until the user picks one.
+    private func requestZeroState() {
+        canUseTemporaryText = false
+        _ = searchCoordinator.beginRequest(query: "", source: .inputChange)
+        if v2Client == nil { startV2Client() }
+        v2Client?.query(text: "", preventInline: true)
+    }
+
+    private var wantsZeroState: Bool {
+        offersZeroState && state.inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private func requestZeroStateIfEmpty() {
+        guard wantsZeroState else { return }
+        requestZeroState()
     }
 
     func endV2Presentation() {
@@ -181,10 +249,12 @@ class OmniBoxViewModel: ObservableObject {
             routesOmniboxV2 = true
             v2Restarts = 0
             startV2Client()
+            requestZeroStateIfEmpty()
         }
     }
 
     private func stopV2Routing() {
+        settleOpeningRows()
         routesOmniboxV2 = false
         pendingV2Enter = nil
         let old = v2Client
@@ -196,7 +266,7 @@ class OmniBoxViewModel: ObservableObject {
         let epoch = presentationEpoch
         let bridge = chromiumBridge
         let windowID = browserState.windowId.int64Value
-        let client = OmniboxNativeUIClient { operation, payload, completion in
+        let transport: OmniboxNativeUIClient.Transport = unifiedOmniboxTransport ?? { operation, payload, completion in
             guard let bridge,
                   bridge.responds(to: #selector(PhiChromiumBridgeProtocol.performOmniboxV2Operation(_:requestJSON:windowId:completion:))) else {
                 completion(["status": "missing_api"]); return
@@ -215,10 +285,12 @@ class OmniBoxViewModel: ObservableObject {
                 }
             }
         }
+        let client = OmniboxNativeUIClient(transport: transport, now: unifiedOmniboxNow)
         v2Client = client
         client.onRows = { [weak self, weak client] rows, text in
             guard let self, let client, self.presentationEpoch == epoch, self.v2Client === client else { return }
             self.applyIncomingSuggestions(rows, for: text)
+            self.settleOpeningRows()
             self.resumePendingV2Enter()
         }
         client.onMode = { [weak self, weak client] mode in
@@ -246,14 +318,21 @@ class OmniBoxViewModel: ObservableObject {
         // split pane finishing its first load while the omnibox is open.
         let recoverable: Set<String> = ["idle_expired", "context_changed", "store_closed", "document_gone"]
         v2Client = nil
-        guard recoverable.contains(reason), v2Restarts < 3, offersNativeRows else {
+        // An empty Omnibox left open expires every minute. Its rows only exist
+        // in the unified session, so that never uses up the restarts.
+        let refreshesZeroState = reason == "idle_expired" && wantsZeroState
+        guard recoverable.contains(reason), refreshesZeroState || v2Restarts < 3, offersNativeRows else {
             AppLogInfo("[OmniboxV2] session closed (\(reason)), using legacy suggestions")
             stopV2Routing()
             performSearchAtonce()
             return
         }
-        v2Restarts += 1
-        AppLogInfo("[OmniboxV2] session closed (\(reason)), restarting")
+        if refreshesZeroState {
+            AppLogDebug("[OmniboxV2] session closed (\(reason)), listing the sites again")
+        } else {
+            v2Restarts += 1
+            AppLogInfo("[OmniboxV2] session closed (\(reason)), restarting")
+        }
         startV2Client()
         performSearchAtonce()
     }
@@ -263,8 +342,10 @@ class OmniBoxViewModel: ObservableObject {
     /// again by its identity, so a stale click never runs another row.
     private func deferV2EnterIfNeeded(for target: OmniBoxSuggestion?, commandKeyPressed: Bool,
                                       picked: Bool = false) -> Bool {
+        // An empty input has no default to hold an Enter for, only a chosen row.
         guard routesOmniboxV2, !resumingV2Enter,
-              state.inputText.trimmingCharacters(in: .whitespacesAndNewlines).count >= configuration.minInputLength else {
+              state.inputText.trimmingCharacters(in: .whitespacesAndNewlines).count >= configuration.minInputLength
+                || target?.v2Token != nil else {
             return false
         }
         let client = v2Client
@@ -310,8 +391,23 @@ class OmniBoxViewModel: ObservableObject {
             NSSound.beep()
             return
         }
+        if pending.deletes {
+            deleteSuggestion(at: index)
+            return
+        }
         state.selectedIndex = index
         handleNavigationAction(for: state.suggestions[index], commandKeyPressed: pending.commandKeyPressed)
+    }
+
+    /// Chromium no longer retains the row: asks again, then deletes the row
+    /// with the same identity.
+    private func holdV2Delete(of suggestion: OmniBoxSuggestion) {
+        guard !resumingV2Enter, let rowKey = suggestion.v2RowKey else { return }
+        pendingV2Enter = PendingV2Enter(epoch: presentationEpoch, text: state.inputText, rowKey: rowKey,
+                                        requiresRow: true, commandKeyPressed: false, deletes: true)
+        if v2Client?.isAwaitingSnapshot != true {
+            performSearchAtonce()
+        }
     }
 
     // MARK: - Private Setup
@@ -611,7 +707,7 @@ class OmniBoxViewModel: ObservableObject {
     /// Unavailable while a submission is a page pick rather than an action.
     @discardableResult
     func enterCommandMode() -> Bool {
-        guard offersCommandMode, state.inputText.isEmpty else { return false }
+        guard offersCommandMode, state.inputText.isEmpty, !showsChosenRowText else { return false }
         isCommandMode = true
         showCommands(matching: "")
         return true
@@ -621,6 +717,7 @@ class OmniBoxViewModel: ObservableObject {
     func exitCommandModeIfEmpty() -> Bool {
         guard isCommandMode, state.inputText.isEmpty else { return false }
         leaveCommandMode()
+        requestZeroStateIfEmpty()
         return true
     }
 
@@ -931,7 +1028,11 @@ class OmniBoxViewModel: ObservableObject {
         let suggestion = state.suggestions[index]
         AppLogDebug("omni: delete suggestion at index: \(suggestion.index) original text:\(state.inputText)")
         if routesOmniboxV2 {
-            guard let token = suggestion.v2Token, let client = v2Client else { return }
+            guard let token = suggestion.v2Token else { return }
+            guard let client = v2Client, client.canSelect(token) else {
+                holdV2Delete(of: suggestion)
+                return
+            }
             let epoch = presentationEpoch
             // The V2 session publishes nothing after a query is done; query again.
             client.delete(token) { [weak self, weak client] deleted in
@@ -960,12 +1061,17 @@ class OmniBoxViewModel: ObservableObject {
         }
         updateKeywordSearchHint(selectedIndex: state.selectedIndex, inputText: text)
         let trimmedText = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedText.isEmpty { settleOpeningRows() }
         if trimmedText.count < configuration.minInputLength {
             searchCoordinator.reset()
             suggestionsQuery = nil
             browserState.stopAutoCompletion()
-            v2Client?.stop()
             state.clearSuggestions()
+            if trimmedText.isEmpty, offersZeroState {
+                requestZeroState()
+            } else {
+                v2Client?.stop()
+            }
             return
         }
 
@@ -992,8 +1098,13 @@ class OmniBoxViewModel: ObservableObject {
 
     private func performSearch(for query: String, source: OmniBoxSearchRequestSource) {
         guard selectedSearchEngine == nil, !isCommandMode else { return }
-        guard query.trimmingCharacters(in: .whitespacesAndNewlines).count >= configuration.minInputLength else {
-            state.clearSuggestions()
+        let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmedQuery.count >= configuration.minInputLength else {
+            if trimmedQuery.isEmpty, offersZeroState {
+                requestZeroState()
+            } else {
+                state.clearSuggestions()
+            }
             return
         }
 
@@ -1028,21 +1139,21 @@ class OmniBoxViewModel: ObservableObject {
         // Preserve the user's manual selection (arrow-key navigation) across streamed
         // updates for the same query, otherwise late provider responses would yank the
         // highlight back to the default row.
-        let preserveManualSelection = canUseTemporaryText
-            && state.selectedIndex >= 0
-            && state.selectedIndex < finalSuggestions.count
+        let preserveManualSelection = canUseTemporaryText && state.selectedIndex >= 0
         let defaultIndex = finalSuggestions.first?.allowedToBeDefault == true ? 0 : -1
         let newSelectedIndex: Int
         if canUseTemporaryText, let engine = state.selectedSuggestion?.keywordSearchEngine {
             newSelectedIndex = finalSuggestions.firstIndex { $0.keywordSearchEngine == engine } ?? -1
         } else if preserveManualSelection {
             // A unified row is followed by its identity, since a later pass can
-            // insert rows above it. If it is gone the index is kept, except
-            // on a command, which only runs when it is chosen.
+            // insert or drop rows above it. If it is gone the index is kept,
+            // except past the end or on a command, which only runs when it is
+            // chosen.
             let rowKey = state.selectedSuggestion?.v2RowKey
             if let rowKey, let index = finalSuggestions.firstIndex(where: { $0.v2RowKey == rowKey }) {
                 newSelectedIndex = index
-            } else if rowKey != nil, finalSuggestions[state.selectedIndex].v2Kind == "command" {
+            } else if state.selectedIndex >= finalSuggestions.count
+                        || (rowKey != nil && finalSuggestions[state.selectedIndex].v2Kind == "command") {
                 newSelectedIndex = defaultIndex
             } else {
                 newSelectedIndex = state.selectedIndex

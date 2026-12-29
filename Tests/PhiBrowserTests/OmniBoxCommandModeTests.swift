@@ -150,6 +150,21 @@ final class OmniBoxCommandModeTests: XCTestCase {
         XCTAssertEqual(page.first, .sharePage, "A title word comes before initials and keywords")
     }
 
+    func testMostUsedCommandsComeFirstWithinAKindOfMatch() throws {
+        let (_, state) = try makeModel()
+        let unused = state.omniboxCommands(matching: "")
+        let used: [OmniboxCommand] = [.manageExtensions, .openSettings, .openDownloads]
+        for (command, count) in zip(used, [3, 2, 1]) {
+            for _ in 0..<count { state.omniboxLearningStore.recordCommandUse(command.rawValue) }
+        }
+        XCTAssertEqual(state.omniboxCommands(matching: ""), used + unused.filter { !used.contains($0) },
+                       "Unused commands keep their order")
+        XCTAssertEqual(Array(state.omniboxCommands(matching: "open").prefix(3)),
+                       [.openSettings, .openDownloads, .openLibrary])
+        XCTAssertEqual(state.omniboxCommands(matching: "add").last, .manageExtensions,
+                       "A title match comes before a more used keyword match")
+    }
+
     func testManualSelectionFollowsItsRowWhenCommandsArrive() throws {
         let (model, state) = try makeModel(enableUnifiedOmnibox: false)
         func row(_ key: String, kind: String = "navigation", line: Int) -> [String: Any] {

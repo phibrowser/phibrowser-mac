@@ -216,12 +216,13 @@ enum DataCoreGuestSignIn {
         await AccountDataCore.closeAndWait(accountID: record.accountID)
         let directory = guestDirectory.deletingLastPathComponent()
             .appendingPathComponent(record.accountID, isDirectory: true)
-        guard FileManager.default.fileExists(atPath: directory.path) else {
-            // The account's data was deleted from this device.
-            return (try? records.remove()) != nil
-        }
-        let session = try? await mount(accountID: record.accountID, directory: directory)
+        // Without it the account's data was deleted from this device: nothing
+        // is mounted or moved there. A guest that the core retired is removed
+        // all the same, because its store never opens again.
+        let isHere = FileManager.default.fileExists(atPath: directory.path)
+        let session = isHere ? try? await mount(accountID: record.accountID, directory: directory) : nil
         let mayOpen = await transfer(accountID: record.accountID, moveFiles: {
+            guard isHere else { return }
             try ScreenshotMediaStore.moveItems(from: media(in: $0), to: media(in: directory))
         }).settleBeforeGuest(account: session)
         _ = try? await session?.close()

@@ -2981,7 +2981,7 @@ and goes on.
 | The same, and the transfer cannot be settled (the account's store cannot be opened, a work fails) | The record becomes `reopened` before the guest opens as it is. A guest that the core retired is cleared all the same, since its store never opens again; when its screenshots cannot be moved, Guest Mode stays closed and the login gate shows |
 | A `reopened` record at a later mount of that account | The status is read for the log and the record goes. Nothing moves, ends or is deleted: the guest has been the user's own again since |
 | A new sign-in from Guest Mode to that account | A new transfer ID. The core answers `already_transferred` for a guest that did not change, which is finished as usual, and `source_changed_after_transfer` for one that did, whose data stays in Guest Mode |
-| The account's directory is gone from this device | The record is dropped and the guest stays |
+| Guest Mode again, and the account's directory is gone from this device | The guest stays, and the record becomes `reopened`. A guest that the core retired is removed: its store never opens again |
 | A sign-in to another account from the login gate | Nothing moves: that sign-in is not the guest's. The record stays for its account |
 | A sign-in to another account from Guest Mode | The guest signs in to this account now, so the record names it |
 

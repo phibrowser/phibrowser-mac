@@ -30,15 +30,22 @@ enum DataCoreResumableWork: CaseIterable, Sendable {
     case pairingReplace
     /// Deletes Profiles with their Spaces.
     case profileDeletions
+    /// Moves a guest's data into the account of a sign-in from Guest Mode and
+    /// deletes the guest's directory.
+    case guestTransfer
     /// Sends the feedback reports that were not delivered yet, each with the
     /// files that its manifest names.
     case feedbackReports
     /// Archives the conversations of deleted Profiles in the account.
     case chatArchives
     /// Ends a move of a guest's data into an account by an earlier version:
-    /// closes Guest Mode and binds the next sign-in to that account; the move
-    /// itself would import the data and delete the guest's directory.
+    /// closes Guest Mode, binds the next sign-in to that account, moves what
+    /// was not moved and deletes the guest's directory. It can wait for good
+    /// for an account that is not used here any more.
     case guestMigration
+    /// Deletes the directory of a guest whose data `guestTransfer` moved. The
+    /// next move does it when the app ended meanwhile.
+    case guestRemoval
     /// Renames native Profiles after a restore. An import writes its own.
     case restoredProfiles
     /// Goes on with the import of an account's legacy data.
@@ -56,8 +63,8 @@ enum DataCoreResumableWork: CaseIterable, Sendable {
 
     var handling: Handling {
         switch self {
-        case .accountRemoval, .syncCleanup, .pairingReplace, .profileDeletions: .refused
-        case .feedbackReports, .chatArchives, .guestMigration, .restoredProfiles: .leftOut
+        case .accountRemoval, .syncCleanup, .pairingReplace, .profileDeletions, .guestTransfer: .refused
+        case .feedbackReports, .chatArchives, .guestMigration, .guestRemoval, .restoredProfiles: .leftOut
         case .legacyImport: .leftOutOfLegacy
         }
     }
@@ -74,6 +81,13 @@ enum DataCoreResumableWork: CaseIterable, Sendable {
                 $0.appendingPathComponent(DataCoreAdmission.directoryName, isDirectory: true)
                     .appendingPathComponent(name)
             })
+        }
+        /// The directories of guests that wait for their deletion.
+        func staged(_ kind: String) -> [URL] {
+            entries.filter {
+                let name = $0.lastPathComponent.lowercased()
+                return name.hasPrefix(".") && name.contains(kind) && name.hasSuffix(".pending-delete")
+            }
         }
         switch self {
         case .accountRemoval:
@@ -99,12 +113,19 @@ enum DataCoreResumableWork: CaseIterable, Sendable {
             return present(entries.map { $0.appendingPathComponent("feedbackOutbox", isDirectory: true) })
         case .chatArchives: // `ProfileManager.chatArchiveJournal`
             return present(entries.map { $0.appendingPathComponent("chat-profile-archive", isDirectory: true) })
-        case .guestMigration: // `GuestDataMigrationJournalStore`, and the directories that it was about to delete
+        case .guestTransfer:
+            // Nothing goes on with a transfer whose guest Guest Mode opened
+            // again: the account's next mount only drops the record.
+            let transfer = DataCoreGuestTransferRecords(dataDirectory: dataRoot)
+            return present([transfer.fileURL]).filter { _ in transfer.read()?.phase != .reopened }
+        case .guestMigration:
+            // The journal's whole directory (`DataCoreLegacyGuestJournals`),
+            // and the directories that it was about to delete. The earlier
+            // version staged one only after its rows and screenshots had moved.
             return present([dataRoot.appendingPathComponent("guestDataMigration", isDirectory: true)])
-                + entries.filter {
-                    let name = $0.lastPathComponent.lowercased()
-                    return name.hasPrefix(".") && name.contains(".guest-migration-") && name.hasSuffix(".pending-delete")
-                }
+                + staged(".guest-migration-")
+        case .guestRemoval: // `DataCoreGuestDirectory`
+            return staged(".guest-transfer-")
         case .restoredProfiles:
             return present([dataRoot.appendingPathComponent(DataCoreRestoredProfiles.fileName)])
         case .legacyImport:
@@ -122,8 +143,8 @@ enum DataCoreFolderRest {
         /// A sync setup, a join or a request to start sync over is under way.
         case settingUp
         /// A removal of this device, a reset, a new setup, a replace of the
-        /// local data, a deletion of a Profile or of an account has not
-        /// finished.
+        /// local data, a deletion of a Profile or of an account, or the move
+        /// of a guest's data into an account has not finished.
         case unfinished
     }
 
@@ -518,10 +539,13 @@ enum DataCoreBackupArchive: Equatable {
     }
 
     /// A core store is its data file with its control file: one alone is a
-    /// torn copy.
+    /// torn copy. The directory of a guest whose data moved is left out of the
+    /// restored folder, and its deletion can have begun.
     private static func storesAreWhole(_ folder: URL, _ files: FileManager) -> Bool {
         let users = folder.appendingPathComponent("users", isDirectory: true)
+        let leaving = DataCoreResumableWork.guestRemoval.records(in: folder, fileManager: files).map(\.lastPathComponent)
         return ((try? files.contentsOfDirectory(atPath: users.path)) ?? []).allSatisfy { entry in
+            if leaving.contains(entry) { return true }
             let store = users.appendingPathComponent(entry)
                 .appendingPathComponent(DataCoreAdmission.directoryName)
                 .appendingPathComponent(DataCoreAdmission.storeDirectoryName)

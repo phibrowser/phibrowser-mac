@@ -670,6 +670,155 @@ final class GuestTransferTests: XCTestCase {
         XCTAssertNil(records.read())
     }
 
+    // MARK: A backup and a restore of the data folder
+
+    /// A transfer is unfinished work of the data folder until it ended or the
+    /// guest is the user's own again (`DataCoreResumableWork`).
+    func testATransferKeepsTheDataFolderFromABackupUntilItIsSettled() throws {
+        func busy() -> DataCoreFolderRest.Busy? { DataCoreFolderRest.recorded(dataRoot: root) }
+        XCTAssertNil(busy())
+        for (phase, expected) in [(DataCoreGuestTransferRecord.Phase.owed, DataCoreFolderRest.Busy.unfinished),
+                                  (.sent, .unfinished), (.reopened, nil)] {
+            try records.write(DataCoreGuestTransferRecord(transfer: UUID(), accountID: account, phase: phase))
+            XCTAssertEqual(busy(), expected, "\(phase)")
+        }
+        // One that is no record counts, until Guest Mode opens the guest.
+        try Data("{".utf8).write(to: records.fileURL)
+        XCTAssertEqual(busy(), .unfinished)
+        XCTAssertNil(records.guestReturns())
+        XCTAssertNil(busy())
+    }
+
+    /// A backup from before the sign-in brings the guest back beside an
+    /// account that knows nothing of it. Nothing moves by itself, and the
+    /// guest's next sign-in moves it once.
+    func testARestoredGuestMovesOnlyByItsNextSignIn() async throws {
+        _ = try await fillGuest()
+        var session = try await open(account)
+        _ = try await session.close()
+        let backup = root.deletingLastPathComponent().appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let safety = root.deletingLastPathComponent().appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { for url in [backup, safety] { try? FileManager.default.removeItem(at: url) } }
+        try DataCoreFolderCopy.copy(from: root, to: backup)
+
+        for restored in [false, true] {
+            if restored {
+                try DataCoreFolderSwap.replace(root, with: backup, safety: safety)
+                XCTAssertNil(DataCoreFolderRest.recorded(dataRoot: root))
+                session = try await open(account)
+                let step = await transfer().move(into: session, folderTitle: "x")
+                XCTAssertEqual(step, .nothingOwed)
+                let inAccount = try await titles(session)
+                XCTAssertTrue(Set(["First", "Second"]).isDisjoint(with: inAccount))
+                _ = try await session.close()
+                let guest = try await open("default-account-id")
+                let inGuest = try await titles(guest)
+                XCTAssertTrue(Set(["First", "Second"]).isSubset(of: inGuest))
+                _ = try await guest.close()
+            }
+            session = try await open(account)
+            try records.remember(accountID: account)
+            let step = await transfer().move(into: session, folderTitle: "x")
+            guard case .moved = step else { return XCTFail("\(step)") }
+            let end = await transfer().finish(in: session)
+            XCTAssertEqual(end, .retired)
+            XCTAssertFalse(exists(guestDirectory))
+            let all = try await titles(session)
+            XCTAssertEqual(all.filter { $0 == "First" }.count, 1)
+            _ = try await session.close()
+        }
+    }
+
+    /// The folder as it stood between the core's finish and the removal of the
+    /// guest's directory, at another path, which is not the one that the core
+    /// recorded. No backup is made of it and none with it is imported; a copy
+    /// by other means ends in the cleanup, in Guest Mode and signed in.
+    func testACopyWithARetiredGuestEndsInTheCleanup() async throws {
+        _ = try await fillGuest()
+        var session = try await open(account)
+        try records.remember(accountID: account)
+        _ = await transfer().move(into: session, folderTitle: "x")
+        _ = try await session.finishGuestTransfer(transfer: try XCTUnwrap(records.read()?.transfer))
+        _ = try await session.close()
+        XCTAssertEqual(DataCoreFolderRest.recorded(dataRoot: root), .unfinished)
+
+        let original: URL = root
+        let copies = (0..<3).map { _ in
+            original.deletingLastPathComponent().appendingPathComponent(UUID().uuidString, isDirectory: true)
+        }
+        defer { for url in copies { try? FileManager.default.removeItem(at: url) } }
+        for copy in copies { try DataCoreFolderCopy.copy(from: original, to: copy) }
+        try FileManager.default.removeItem(at: original)
+        for (index, copy) in copies.enumerated() {
+            root = copy
+            moved = []
+            if index == 0 {
+                // The account's store cannot be opened.
+                let mayOpen = await transfer().settleBeforeGuest(account: nil)
+                XCTAssertTrue(mayOpen)
+            } else {
+                session = try await open(account)
+                if index == 1 {
+                    let mayOpen = await transfer().settleBeforeGuest(account: session)
+                    XCTAssertTrue(mayOpen)
+                } else {
+                    let step = await transfer().move(into: session, folderTitle: "x")
+                    XCTAssertEqual(step, .moved(.empty))
+                    let end = await transfer().finish(in: session)
+                    XCTAssertEqual(end, .retired)
+                }
+                _ = try await session.close()
+            }
+            XCTAssertEqual(moved, [guestDirectory], "\(index)")
+            XCTAssertFalse(exists(guestDirectory), "\(index)")
+            XCTAssertNil(records.read(), "\(index)")
+            XCTAssertNil(DataCoreFolderRest.recorded(dataRoot: root), "\(index)")
+            let guest = try await open("default-account-id")
+            let inGuest = try await titles(guest)
+            XCTAssertTrue(Set(["First", "Second"]).isDisjoint(with: inGuest), "\(index)")
+            _ = try await guest.close()
+            session = try await open(account)
+            let all = try await titles(session)
+            XCTAssertEqual(all.filter { $0 == "First" }.count, 1, "\(index)")
+            _ = try await session.close()
+        }
+    }
+
+    /// A backup of a guest that opened again before its transfer was settled,
+    /// restored at another path: the guest keeps its data, nothing moves by
+    /// itself, and its next sign-in ends the transfer without a second copy.
+    func testARestoredGuestOfAnUnsettledTransferEndsWithItsNextSignIn() async throws {
+        _ = try await fillGuest()
+        var session = try await open(account)
+        try records.remember(accountID: account)
+        _ = await transfer().move(into: session, folderTitle: "x")
+        _ = try await session.close()
+        _ = await transfer().settleBeforeGuest(account: nil)
+        XCTAssertEqual(records.read()?.phase, .reopened)
+        XCTAssertNil(DataCoreFolderRest.recorded(dataRoot: root))
+
+        let original: URL = root
+        let copy = original.deletingLastPathComponent().appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try DataCoreFolderCopy.copy(from: original, to: copy)
+        try FileManager.default.removeItem(at: original)
+        root = copy
+        session = try await open(account)
+        var step = await transfer().move(into: session, folderTitle: "x")
+        XCTAssertEqual(step, .nothingOwed)
+        XCTAssertNil(records.read())
+        XCTAssertTrue(exists(guestDirectory))
+
+        try records.remember(accountID: account)
+        step = await transfer().move(into: session, folderTitle: "x")
+        guard case .moved = step else { return XCTFail("\(step)") }
+        let end = await transfer().finish(in: session)
+        XCTAssertEqual(end, .retired)
+        XCTAssertFalse(exists(guestDirectory))
+        let all = try await titles(session)
+        XCTAssertEqual(all.filter { $0 == "First" }.count, 1)
+        _ = try await session.close()
+    }
+
     // MARK: The mappings
 
     func testPinMappingsAreResolvedByTheOwnerAtThePlace() {

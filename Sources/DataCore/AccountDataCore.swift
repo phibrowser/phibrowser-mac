@@ -61,6 +61,8 @@ final class AccountDataCore: @unchecked Sendable {
     private static let holdLock = NSLock()
     private static var folderHold = FolderHold.none
     static var folderWasReplaced: Bool { holdLock.withLock { folderHold == .replaced } }
+    /// Also for a mount that is not one of this class (`DataCoreGuestSignIn`).
+    static var folderIsHeld: Bool { holdLock.withLock { folderHold != .none } }
 
     /// The object of the account's ID.
     static func shared(for account: Account) -> AccountDataCore {

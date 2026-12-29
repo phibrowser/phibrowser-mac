@@ -29,6 +29,15 @@ final class ResumableWorkTests: XCTestCase {
         case .syncCleanup: [("users/a/core/sync-cleanup.json", "{\"receipts\":[],\"pending\":3}")]
         case .pairingReplace: [("users/a/core/pairing-replace.json", "{}")]
         case .profileDeletions: [("users/a/core/profile-deletions.json", "torn")]
+        case .guestTransfer:
+            [("guestTransfer/pending.json",
+              "{\"format\":1,\"transfer\":\"0B0C0000-0000-4000-8000-000000000000\",\"accountID\":\"a\",\"phase\":\"owed\"}"),
+             ("guestTransfer/pending.json",
+              "{\"format\":1,\"transfer\":\"0B0C0000-0000-4000-8000-000000000000\",\"accountID\":\"a\",\"phase\":\"sent\"}"),
+             ("guestTransfer/pending.json", "torn")]
+        case .guestRemoval:
+            // Its deletion had begun: the store's data file is gone.
+            [("users/.default-user.guest-transfer-0b0c.pending-delete/core/store/control.sqlite", "guest")]
         case .feedbackReports: [("users/a/feedbackOutbox/job/manifest.json", "{}")]
         case .chatArchives: [("users/a/chat-profile-archive/pending.json", "[]")]
         case .guestMigration:
@@ -42,12 +51,13 @@ final class ResumableWorkTests: XCTestCase {
     }
 
     /// What ends in time is waited for. What can stand for good (a delivery
-    /// that fails, a guest's move that no version ends any more) must not
-    /// keep the user from a backup.
+    /// that fails, an earlier version's move of a guest into an account that
+    /// is not used any more) must not keep the user from a backup. A guest's
+    /// transfer ends with the account's next mount or with Guest Mode.
     private func handling(_ work: DataCoreResumableWork) -> DataCoreResumableWork.Handling {
         switch work {
-        case .accountRemoval, .syncCleanup, .pairingReplace, .profileDeletions: .refused
-        case .feedbackReports, .chatArchives, .guestMigration, .restoredProfiles: .leftOut
+        case .accountRemoval, .syncCleanup, .pairingReplace, .profileDeletions, .guestTransfer: .refused
+        case .feedbackReports, .chatArchives, .guestMigration, .guestRemoval, .restoredProfiles: .leftOut
         case .legacyImport: .leftOutOfLegacy
         }
     }
@@ -165,6 +175,10 @@ final class ResumableWorkTests: XCTestCase {
         "DataCore/DataCoreAccountDeletion.swift": ([".core-removal.json"], [.work(.accountRemoval)]),
         "DataCore/DataCoreChromiumProfiles.swift": ([], [.no("names the record of the native Profiles")]),
         "DataCore/DataCoreDataGuards.swift": ([], [.no("reads the claim")]),
+        "DataCore/DataCoreGuestSignIn.swift": (["Media"], [.no("the screenshots that go with a guest's data")]),
+        "DataCore/DataCoreGuestTransfer.swift":
+            (["guestTransfer", "pending.json"], [.work(.guestTransfer), .work(.guestRemoval)]),
+        "DataCore/DataCoreLegacyGuestJournal.swift": (["pending.json"], [.work(.guestMigration)]),
         "DataCore/DataCoreMountOwner.swift":
             (["claim.json", "core"], [.no("who owns the directory; the store's own journals are the core's")]),
         "DataCore/DataCoreProfileDeletion.swift": (["profile-deletions.json"], [.work(.profileDeletions)]),
@@ -186,10 +200,6 @@ final class ResumableWorkTests: XCTestCase {
               "report.json", "sealed"], [.work(.legacyImport)]),
         "LocalStorage/Compatibility/LocalStoreCompatibilityConfiguration.swift":
             (["LocalStoreCompatibility.json"], [.no("a resource of the app")]),
-        "LocalStorage/GuestDataMigration.swift":
-            ([".\\(Account.defaultUid).guest-migration-\\(operationID.uuidString.lowercased()).pending-delete",
-              "\\(operationID.uuidString.lowercased()).json", "guestDataMigration", "guestDataMigrations",
-              "pending.json", "receipts"], [.work(.guestMigration), .no("a receipt is read only for a journal")]),
         "LocalStorage/LocalStore.swift": (["LocalStore.sqlite", "localDB"], [.no("the legacy store")]),
         "LocalStorage/OmniboxLearningStore.swift": (["OmniboxLearning-\\(name).json"], [.no("omnibox learning")]),
         "States/BrowserState+Omnibox.swift": ([], [.no("omnibox learning")]),
@@ -208,7 +218,6 @@ final class ResumableWorkTests: XCTestCase {
             (["Missing 'Domain' or 'Audience' in Auth0.plist"], [.no("a marker beside the folder")]),
         "UserInterface/Onboarding/Importer/BrowserDataImporter.swift":
             (["Library/Application Support/Arc/StorableSidebar.json", "containers.json"], [.no("other browsers")]),
-        "UserInterface/Onboarding/LoginController.swift": ([], [.no("reads the guest migration's journal")]),
         "UserInterface/Onboarding/Welcome/HolographicCardMaterials.swift":
             (["seal-\\(ornament.rawValue).plist"], [.no("a resource of the app")]),
         "UserInterface/Preferences/Shortcuts/ShortcutConfiguration.swift": ([".json"], [.no("preferences")]),

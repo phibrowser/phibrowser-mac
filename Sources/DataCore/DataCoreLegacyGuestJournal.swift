@@ -65,6 +65,8 @@ struct DataCoreLegacyGuestJournal: Decodable, Equatable {
     }
 }
 
+/// An import of a backup leaves the journal and the staged directories out by
+/// their names (`DataCoreResumableWork`).
 struct DataCoreLegacyGuestJournals {
     /// Whether Guest Mode may open the guest's directory while a journal is
     /// pending. Once an import began, the original directory is terminal; a

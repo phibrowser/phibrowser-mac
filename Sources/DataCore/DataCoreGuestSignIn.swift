@@ -17,6 +17,24 @@ import PostHog
 enum DataCoreGuestSignIn {
     /// The work that uses the guest's store; the next one waits for it.
     private static var running: Task<Void, Never>?
+    /// The works of a sign-in or of Guest Mode's entry that run.
+    private static var steps = 0
+    /// Whether any of this works on the data folder now, so that no copy of
+    /// it is made and it is not replaced (`PhiUserDataFolder`). Between the
+    /// steps the record says it.
+    static var isWorking: Bool { running != nil || steps > 0 }
+
+    /// Runs a step while no backup or import holds the data folder: it would
+    /// mount a store in a folder that is being copied, or write its record
+    /// into the folder that an import put in place. After an import the
+    /// process only quits.
+    private static func step<T>(_ work: () async -> T) async -> T {
+        while AccountDataCore.folderIsHeld { try? await Task.sleep(for: .milliseconds(100)) }
+        steps += 1
+        defer { steps -= 1 }
+        return await work()
+    }
+
     /// Whether the guest's legacy-format shell was closed for the removal of
     /// its directory.
     private static var guestIsClosed = false
@@ -76,6 +94,10 @@ enum DataCoreGuestSignIn {
     /// Nothing changed then and the guest is still open, so the sign-in is
     /// given up.
     static func move(to account: Account) async -> DataCoreGuestMappings? {
+        await step { await moveNow(to: account) }
+    }
+
+    private static func moveNow(to account: Account) async -> DataCoreGuestMappings? {
         mappingsAreKnown = false
         await running?.value
         guard await AccountController.defaultAccount.dataCore.closeAfterWrites(stall: writeStall) else {
@@ -126,6 +148,10 @@ enum DataCoreGuestSignIn {
     /// window follows it. Without the mappings the windows follow nothing yet:
     /// the transfer goes on in `resumeOwed`.
     static func finish(for account: Account) async {
+        await step { await finishNow(for: account) }
+    }
+
+    private static func finishNow(for account: Account) async {
         guard mappingsAreKnown, records.read()?.phase == .sent,
               let session = try? await account.dataCore.session() else { return }
         mappingsAreKnown = false
@@ -180,6 +206,10 @@ enum DataCoreGuestSignIn {
     /// store again. The account is not signed in, so its store is mounted for
     /// this alone. Answers whether Guest Mode may open.
     static func settleBeforeGuest() async -> Bool {
+        await step { await settleBeforeGuestNow() }
+    }
+
+    private static func settleBeforeGuestNow() async -> Bool {
         await running?.value
         guard let record = records.guestReturns() else { return true }
         await AccountDataCore.closeAndWait(accountID: DataCoreMountOwner.guestStorageID)
@@ -280,6 +310,8 @@ enum DataCoreGuestSignIn {
         let owner = DataCoreMountOwner(accountID: accountID, accountBackend: DataCoreSyncBackend.identity)
         let request = try DataCoreAdmission.request(owner: owner, accountDirectory: directory,
                                                     startOverRequests: DataCoreSyncBackend.offersStartOver)
+        // As before every mount (`DataCoreRestoredProfiles`).
+        try await DataCoreChromiumProfiles.restored.run()
         let relay = DataCoreEffectRelay()
         let session = try await AccountSession.open(request, onEffect: { relay.handle($0) })
         let guest = DataCoreMountOwner.guest

@@ -691,9 +691,16 @@ run again. The records are read before the stores close and again after.
 | A replace of the local data has not finished | `pairing-replace.json` exists |
 | A deletion of a Profile has not finished | `profile-deletions.json` has an entry (the file stays with none) |
 | An account's deletion has not finished | `users/<ID>.core-removal.json` exists |
+| A guest's data has not moved into its account yet | `guestTransfer/pending.json` in phase `owed` or `sent`, and `DataCoreGuestSignIn.isWorking` while a step of the move runs, which mounts stores of its own |
 
 A record that cannot be read counts as unfinished. A store that does not open has no setup that
 runs; it can be backed up.
+
+A guest's transfer can stay owed for long: the account's store does not open, its legacy data was
+refused, or another account is signed in. Both functions are refused until the transfer ends: with
+the account's next mount that can take the data, or with Guest Mode, which gives it up and shows the
+guest's data again ("The guest's data at a sign-in"). A step of the move that would begin while a
+backup or an import holds the folder waits for the end of the hold.
 
 ### The backup
 
@@ -785,10 +792,12 @@ mount without a question, so an archive brings none. They are one list in the co
 | `pairing-replace.json` | Replace the local data and delete native Profiles | Refused |
 | `profile-deletions.json` with an entry | Delete Profiles with their Spaces, here and in the account | Refused |
 | `users/<ID>.core-removal.json` | Delete the account's directory | Refused |
+| `guestTransfer/pending.json` in phase `owed` or `sent`, or one that cannot be read | Move the guest of the archive into the account that the record names and delete the guest's directory | Refused |
 | `users/<ID>/feedbackOutbox`, `users/<ID>/chat-profile-archive` | Send feedback reports, with any file of this Mac that the crafted report names, or archive the conversations of a Profile ID | Left out of the restored folder (`removeResumableWork`): a genuine backup holds them when a delivery waited, and what was delivered since would be sent again |
 | `users/<ID>/core` without a claim, in an archive from before the core | Go on with the import that it describes | Left out: a genuine backup holds it when a version with the core could not import the account and the user went back. The import starts anew |
 | `phi-restored-profiles.json` | Rename native Profiles | Left out; the import of a core archive writes its own |
-| `guestDataMigration/`, `users/.<guest>.guest-migration-<operation>.pending-delete` | Close Guest Mode at the launch and accept no sign-in but that of the account that the journal names. The rest of it, the import of the guest's data and the deletion of the guest's directory, does not run on this branch ("The data folder guards (G)") | Left out: a genuine backup holds them when the move of an earlier version had not ended. The guest's directory stays; what had been moved before the backup is in the account as well |
+| `guestDataMigration/`, `users/.<guest>.guest-migration-<operation>.pending-delete` | Close Guest Mode at the launch, accept no sign-in but that of the account that the journal names, and end that move there ("An unfinished guest import of an earlier version") | Left out: a genuine backup holds them when the move of an earlier version had not ended, which can stay so for good. Nothing is lost: the guest's directory stays, and that version staged a directory only after its rows and its screenshots had moved. A guest whose data had moved is then in Guest Mode as well as in the account, and a new sign-in from Guest Mode brings it a second time |
+| `users/.<guest>.guest-transfer-<ID>.pending-delete` | Nothing until the next move, which deletes it | Left out: its data is in the account |
 
 A new record of such work is a new case of the list. `ResumableWorkTests` scans the app's Swift
 sources for the files that name the data folder or an account's directory and for the names that they
@@ -2975,6 +2984,22 @@ and goes on.
 | The account's directory is gone from this device | The record is dropped and the guest stays |
 | A sign-in to another account from the login gate | Nothing moves: that sign-in is not the guest's. The record stays for its account |
 | A sign-in to another account from Guest Mode | The guest signs in to this account now, so the record names it |
+
+**A restored data folder** ("Backup and restore of the data folder") holds no transfer that is owed
+or was sent: a backup waits for its end, and an import refuses an archive with one. What else it can
+hold of a guest:
+
+| In the restored folder | What the next launch does |
+| --- | --- |
+| A guest's directory without a record | Nothing moves. Guest Mode opens the guest, and its next sign-in decides where the data goes. Rows that the guest had moved into an account after the backup are in the account's synced data, so when the account syncs a new sign-in from Guest Mode brings them a second time |
+| A `reopened` record | The next mount of its account drops it. The guest stays, and its next sign-in to that account is answered as in the table above |
+| A guest that the core retired | It has a `sent` record until its directory is away, so no backup and no import holds it. A folder that was copied by other means ends in the cleanup, in Guest Mode and signed in |
+
+The core's own record names the guest by the absolute path of its directory. At another path (another
+Mac, another user) the core finds nothing at the recorded one and takes the guest for removed when it
+finishes. The app asks it to finish only a transfer that the core has just answered for the guest at
+the present path, or one that a `sent` record names, so the directory that is deleted then holds
+nothing that is not in the account.
 
 So data is never moved into an account that the guest did not sign in to. One double is accepted: a
 transfer to account A reached A's store and could not be settled, Guest Mode opened the guest again,

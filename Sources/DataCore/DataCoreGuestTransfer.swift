@@ -80,10 +80,14 @@ struct DataCoreGuestTransferRecords: Sendable {
 
     /// Guest Mode begins again: a transfer that the core was never asked for
     /// is given up, since the guest goes on using its data and its next
-    /// sign-in decides anew. Returns the record that has to be settled with
-    /// the account's store first.
+    /// sign-in decides anew. So is a record that is no record, which would
+    /// keep the user from a backup for good (`DataCoreResumableWork`). Returns
+    /// the record that has to be settled with the account's store first.
     func guestReturns() -> DataCoreGuestTransferRecord? {
-        guard let record = read() else { return nil }
+        guard let record = read() else {
+            if (try? Data(contentsOf: fileURL)) != nil { try? remove() }
+            return nil
+        }
         switch record.phase {
         case .sent: return record
         case .reopened: return nil

@@ -1280,7 +1280,7 @@ final class AccountDataCore: @unchecked Sendable {
             if await core.setupOnScreen { return .settingUp }
             // A store that does not open has no setup that runs.
             guard core.syncAllowed, let session = try? await mount?.value else { continue }
-            if DataCoreFolderRest.settingUp(try await session.inspectSetup()) { return .settingUp }
+            if let busy = try await DataCoreFolderRest.settingUp(inspect: { try await session.inspectSetup() }) { return busy }
         }
         return nil
     }

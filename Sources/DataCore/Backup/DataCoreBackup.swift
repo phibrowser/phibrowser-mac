@@ -143,13 +143,33 @@ enum DataCoreFolderRest {
         return !cleanup.receipts.contains(barrier.reference)
     }
 
-    /// Whether a setup is under way in a mounted store, from the core's
-    /// answer. An answer that this app does not know counts as under way.
-    static func settingUp(_ state: Phi_Host_V1_SetupState) -> Bool {
-        if state.busy { return true }
-        switch state.stage {
-        case .notBegun, .joinRequired, .revoked, .paired: return false
-        default: return true
+    /// The work that a mounted store's setup has under way, from the core's
+    /// answers, or nil. A stage of a setup refuses at once; one that this app
+    /// does not know counts as under way.
+    ///
+    /// `busy` alone does not say that something is set up: the core answers it
+    /// while any request to the key service waits, so also while the Sync page
+    /// reads the device list or the join requests. Those end by themselves, a
+    /// step of a setup changes the stage. So it is asked again, every
+    /// `interval` and at most `rereads` times. What is busy still then is not
+    /// cut off: it can be the first step of a setup.
+    static func settingUp(rereads: Int = 20, interval: Duration = .milliseconds(100),
+                          inspect: () async throws -> Phi_Host_V1_SetupState) async throws -> Busy? {
+        var state = try await inspect()
+        for _ in 0..<rereads where state.busy && calm(state.stage) {
+            try await Task.sleep(for: interval)
+            state = try await inspect()
+        }
+        guard calm(state.stage) else { return .settingUp }
+        guard state.busy else { return nil }
+        return state.stage == .paired ? .unfinished : .settingUp
+    }
+
+    /// A stage in which no setup, join, approval or start-over is under way.
+    private static func calm(_ stage: Phi_Host_V1_SetupStage) -> Bool {
+        switch stage {
+        case .notBegun, .joinRequired, .revoked, .paired: true
+        default: false
         }
     }
 }

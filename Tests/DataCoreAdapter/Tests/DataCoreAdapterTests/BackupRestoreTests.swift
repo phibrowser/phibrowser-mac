@@ -147,20 +147,55 @@ final class BackupRestoreTests: XCTestCase {
         XCTAssertEqual(DataCoreFolderRest.recorded(dataRoot: root), .unfinished)
     }
 
-    func testASetupUnderWayIsNotAtRest() {
-        func state(_ stage: Phi_Host_V1_SetupStage, busy: Bool = false) -> Phi_Host_V1_SetupState {
+    /// What the core answers to each look in turn, the last one for good.
+    private func work(_ answers: [(stage: Phi_Host_V1_SetupStage, busy: Bool)], rereads: Int = 5) async throws
+        -> (found: DataCoreFolderRest.Busy?, looks: Int) {
+        var looks = 0
+        let found = try await DataCoreFolderRest.settingUp(rereads: rereads, interval: .milliseconds(1)) {
             var state = Phi_Host_V1_SetupState()
-            state.stage = stage
-            state.busy = busy
+            (state.stage, state.busy) = answers[min(looks, answers.count - 1)]
+            looks += 1
             return state
         }
-        for stage in [Phi_Host_V1_SetupStage.notBegun, .joinRequired, .revoked, .paired] {
-            XCTAssertFalse(DataCoreFolderRest.settingUp(state(stage)), "\(stage)")
-            XCTAssertTrue(DataCoreFolderRest.settingUp(state(stage, busy: true)), "\(stage)")
-        }
+        return (found, looks)
+    }
+
+    private let calmStages: [Phi_Host_V1_SetupStage] = [.notBegun, .joinRequired, .revoked, .paired]
+
+    /// A stage of a setup refuses at the first look, busy or not.
+    func testASetupUnderWayIsNotAtRest() async throws {
         for stage in [Phi_Host_V1_SetupStage.recoveryCode, .confirmRecovery, .keysConfirmed, .joined, .pairingStaged,
                       .awaitingApproval, .startOverPending, .UNRECOGNIZED(99)] {
-            XCTAssertTrue(DataCoreFolderRest.settingUp(state(stage)), "\(stage)")
+            for busy in [false, true] {
+                let (found, looks) = try await work([(stage, busy), (.paired, false)])
+                XCTAssertEqual(found, .settingUp, "\(stage)")
+                XCTAssertEqual(looks, 1, "\(stage)")
+            }
+        }
+    }
+
+    /// The Sync page's own reads of the device list and the join requests make
+    /// the core busy for a moment: no setup.
+    func testAReadThatEndsIsNoSetup() async throws {
+        for stage in calmStages {
+            var (found, looks) = try await work([(stage, false)])
+            XCTAssertNil(found, "\(stage)")
+            XCTAssertEqual(looks, 1)
+            (found, looks) = try await work([(stage, true), (stage, true), (stage, false)])
+            XCTAssertNil(found, "\(stage)")
+            XCTAssertEqual(looks, 3)
+        }
+    }
+
+    /// A setup that shows only after a busy look, and work that does not end.
+    func testABusyCoreThatDoesNotComeToRestIsRefused() async throws {
+        for stage in calmStages {
+            var (found, looks) = try await work([(stage, true), (.joined, false)])
+            XCTAssertEqual(found, .settingUp, "\(stage)")
+            XCTAssertEqual(looks, 2)
+            (found, looks) = try await work([(stage, true)])
+            XCTAssertEqual(found, stage == .paired ? .unfinished : .settingUp, "\(stage)")
+            XCTAssertEqual(looks, 6)
         }
     }
 

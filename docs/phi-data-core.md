@@ -686,7 +686,7 @@ run again. The records are read before the stores close and again after.
 | --- | --- |
 | An import of legacy data or of another browser's data runs | `AccountDataCore`'s import turn, `ImportTargetLock` |
 | The setup sheet of Settings → Sync is open, on any page: its flow keeps the session that a backup closes | `AccountDataCore.setupOnScreen`, which the sheet's model sets |
-| A sync setup, a join, an approval or a start-over is under way in a mounted store | The core's `InspectSetup`: `busy`, or a stage other than not begun, join required, revoked or paired |
+| A sync setup, a join, an approval or a start-over is under way in a mounted store | The core's `InspectSetup`: a stage other than not begun, join required, revoked or paired. `busy` with one of these four says only that a request to the key service waits, which the Sync page's own reads of the devices and the join requests cause as well; it is asked again for about two seconds, and what is busy still then is refused, for a paired store with the message for an unfinished change |
 | A removal of this device, a reset or a new setup has not finished, in any account | `sync-cleanup.json` keeps a work to send again or one that the core named as open, or its barrier has no receipt. The file alone proves nothing: it stays after a finished removal until this Mac is set up again |
 | A replace of the local data has not finished | `pairing-replace.json` exists |
 | A deletion of a Profile has not finished | `profile-deletions.json` has an entry (the file stays with none) |

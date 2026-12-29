@@ -276,13 +276,14 @@ extension BrowserState {
         }
 
         guard let realBookmark = bookmarkManager.bookmark(withGuid: bookmark.guid) else {
-            createTab(url, customGuid: nil, focusAfterCreate: true)
+            createTab(url, customGuid: nil, focusAfterCreate: true, fromPinOrBookmark: true)
             return
         }
 
         if layoutMode.isTraditional {
             detachBookmarkTabsForComfortableLayout(bookmarkGuids: [realBookmark.guid])
-            createTab(URLProcessor.processUserInput(url), customGuid: nil, focusAfterCreate: true)
+            createTab(URLProcessor.processUserInput(url), customGuid: nil, focusAfterCreate: true,
+                      fromPinOrBookmark: true)
             return
         }
 
@@ -307,7 +308,8 @@ extension BrowserState {
                 focuseTab(boundTab)
             }
         } else {
-            createTab(URLProcessor.processUserInput(url), customGuid: realBookmark.guid, focusAfterCreate: true)
+            createTab(URLProcessor.processUserInput(url), customGuid: realBookmark.guid, focusAfterCreate: true,
+                      fromPinOrBookmark: true)
         }
     }
 

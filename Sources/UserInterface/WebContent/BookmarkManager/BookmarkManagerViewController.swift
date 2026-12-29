@@ -1070,7 +1070,7 @@ final class BookmarkManagerViewController: NSViewController {
         if bookmark.secondaryUrl?.isEmpty == false {
             browserState.openURLsAsSplit(bookmark.splitPaneURLs)
         } else {
-            browserState.createTab(primaryURL)
+            browserState.createTab(primaryURL, fromPinOrBookmark: true)
         }
     }
 

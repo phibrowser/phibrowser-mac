@@ -468,6 +468,11 @@ class OmniBoxViewController: NSViewController {
         viewModel.endV2Presentation()
     }
 
+    var awaitsOpeningRows: Bool { viewModel.awaitsOpeningRows }
+    var awaitsOpeningRowsPublisher: AnyPublisher<Bool, Never> {
+        viewModel.$awaitsOpeningRows.eraseToAnyPublisher()
+    }
+
     func updateStatus(with tab: Tab) {
         viewModel.updateStatus(with: tab)
     }
@@ -648,7 +653,11 @@ extension OmniBoxViewController: OmniBoxTextFieldDelegate {
         // Another Tab in command mode must not move focus out of the field.
         if viewModel.isCommandMode { return true }
         if !viewModel.enterCommandMode() {
-            guard viewModel.acceptKeywordSearch() else { return false }
+            guard viewModel.acceptKeywordSearch() else {
+                // A site chosen in the empty Omnibox: Tab neither enters
+                // command mode nor moves focus to the list.
+                return viewModel.state.inputText.isEmpty && viewModel.showsChosenRowText
+            }
             textField.updateDisplayText(viewModel.state.inputText)
             textField.selectToEnd()
         }

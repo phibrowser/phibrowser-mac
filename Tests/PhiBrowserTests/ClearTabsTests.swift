@@ -464,7 +464,8 @@ final class ClearTabsTests: XCTestCase {
 }
 
 private final class ClearTabsLiveState: BrowserState {
-    override func createTab(_ url: String?, customGuid: String? = nil, focusAfterCreate: Bool = true) {
+    override func createTab(_ url: String?, customGuid: String? = nil, focusAfterCreate: Bool = true,
+                            fromPinOrBookmark: Bool = false) {
         ChromiumLauncher.sharedInstance().bridge?.createNewTab(withUrl: url ?? "about:blank",
             windowId: Int64(windowId), customGuid: customGuid, focusAfterCreate: focusAfterCreate)
     }

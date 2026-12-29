@@ -371,7 +371,8 @@ private final class BookmarkOriginRecordingBrowserState: BrowserState {
     override func createTab(
         _ url: String?,
         customGuid: String?,
-        focusAfterCreate: Bool
+        focusAfterCreate: Bool,
+        fromPinOrBookmark: Bool
     ) {
         createTabRequests.append(
             .init(

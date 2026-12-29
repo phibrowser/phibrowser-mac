@@ -1514,7 +1514,8 @@ class BrowserState {
             }
             wrapper.setAsActiveTab()
         } else {
-            createTab(url ?? realTab.url ?? "", customGuid: realTab.guidInLocalDB, focusAfterCreate: true)
+            createTab(url ?? realTab.url ?? "", customGuid: realTab.guidInLocalDB, focusAfterCreate: true,
+                      fromPinOrBookmark: true)
         }
     }
 
@@ -6880,7 +6881,10 @@ class BrowserState {
         }
     }
 
-    func createTab(_ url: String?, customGuid: String? = nil, focusAfterCreate: Bool = true) {
+    /// `fromPinOrBookmark`: the user opened a pin or bookmark. Chromium then
+    /// counts the load as a visit to a known destination (most visited sites).
+    func createTab(_ url: String?, customGuid: String? = nil, focusAfterCreate: Bool = true,
+                   fromPinOrBookmark: Bool = false) {
         AppLogDebug("🪟 [Restore] createTab request windowId=\(windowId) focus=\(focusAfterCreate) url=\(url ?? "") customGuid=\(customGuid ?? "nil")")
         let focusingTabText = focusingTab?.guid ?? -1
         AppLogDebug(
@@ -6890,10 +6894,15 @@ class BrowserState {
         )
         let windowId = self.windowId.int64Value
         performWithBrowser {
-            ChromiumLauncher.sharedInstance().bridge?.createNewTab(withUrl: url ?? "",
-                                                                   windowId: windowId,
-                                                                   customGuid: customGuid,
-                                                                   focusAfterCreate: focusAfterCreate)
+            guard let bridge = ChromiumLauncher.sharedInstance().bridge else { return }
+            if fromPinOrBookmark,
+               bridge.responds(to: #selector(PhiChromiumBridgeProtocol.createNewTab(withUrl:windowId:customGuid:focusAfterCreate:fromPinOrBookmark:))) {
+                bridge.createNewTab(withUrl: url ?? "", windowId: windowId, customGuid: customGuid,
+                                    focusAfterCreate: focusAfterCreate, fromPinOrBookmark: true)
+            } else {
+                bridge.createNewTab(withUrl: url ?? "", windowId: windowId, customGuid: customGuid,
+                                    focusAfterCreate: focusAfterCreate)
+            }
         }
     }
 

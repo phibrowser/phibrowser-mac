@@ -276,7 +276,7 @@ final class OmniBoxContainerViewController: NSViewController {
         if !showFromAddressBar {
             // Reposition on every opening, even when the content size is unchanged.
             updateOmniBoxFrame()
-            omniBoxController?.view.alphaValue = 1
+            omniBoxController?.view.alphaValue = shownAlpha
             hasShown = true
         } else {
             showOmniboxReletiveToAdressView(omniBoxController?.contentSize ?? .zero)
@@ -466,7 +466,7 @@ final class OmniBoxContainerViewController: NSViewController {
                 guard size.height > 52 else { return }
                 showOmniBoxFromAddressbarWithAnimation(newFrame)
             } else {
-                omniBoxView.alphaValue = 1
+                omniBoxView.alphaValue = shownAlpha
                 omniBoxView.frame = newFrame
                 needsShowAnimation = false
                 hasShown = true
@@ -477,10 +477,16 @@ final class OmniBoxContainerViewController: NSViewController {
             showFromAddressBar = false
             self.addressView = nil
             updateOmniBoxFrame(size)
-            omniBoxView.alphaValue = 1
+            omniBoxView.alphaValue = shownAlpha
             hasShown = true
         }
 
+    }
+
+    /// An Omnibox opened empty appears together with its first rows instead of
+    /// growing a moment after it is up: until then it is laid out unseen.
+    private var shownAlpha: CGFloat {
+        omniBoxController?.awaitsOpeningRows == true ? 0 : 1
     }
     
     private func calculateFrameRelativeToAddressView(size: NSSize, addressView: NSView) -> NSRect? {
@@ -703,6 +709,17 @@ final class OmniBoxContainerViewController: NSViewController {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] newSize in
                 self?.updateOmniBoxFrame(newSize)
+            }
+            .store(in: &cancellables)
+
+        // Queued behind the row updates, so the panel has its final size. The
+        // wait is read again here: a queued value may predate this opening.
+        omniBoxController.awaitsOpeningRowsPublisher
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                guard let self, self.hasShown, self.omniBoxController?.awaitsOpeningRows == false else { return }
+                self.updateOmniBoxFrame()
+                self.omniBoxController?.view.alphaValue = 1
             }
             .store(in: &cancellables)
         

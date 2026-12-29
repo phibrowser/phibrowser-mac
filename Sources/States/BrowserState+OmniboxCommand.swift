@@ -2,7 +2,7 @@
 // Use of this source code is governed by an Apache license that can be
 // found in the LICENSE file.
 
-import Foundation
+import AppKit
 
 /// Phi commands offered in the V2 omnibox. Chromium ranks them by title,
 /// keywords and use, and forwards the chosen raw value back for execution.
@@ -264,6 +264,29 @@ enum OmniboxCommand: String, CaseIterable {
             if let word { words.append(word) }
         }
         return words
+    }
+
+    /// Prefix of the key the new tab page sends to `sidecar.getCustomIcon`
+    /// for a command's icon, followed by the command's raw value.
+    static let sidecarIconPrefix = "command:"
+
+    /// The symbol the Omnibox shows for the command, as a template PNG at
+    /// twice the new tab page's row size. The page tints it.
+    @MainActor
+    func symbolPNGDataURL() -> String? {
+        let side: CGFloat = 32
+        guard let symbol = NSImage(systemSymbolName: symbolName, accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: 28, weight: .medium)),
+              symbol.size.width > 0, symbol.size.height > 0 else { return nil }
+        let scale = min(side / symbol.size.width, side / symbol.size.height, 1)
+        let drawn = NSSize(width: symbol.size.width * scale, height: symbol.size.height * scale)
+        let canvas = NSImage(size: NSSize(width: side, height: side), flipped: false) { bounds in
+            symbol.draw(in: NSRect(x: bounds.midX - drawn.width / 2, y: bounds.midY - drawn.height / 2,
+                                   width: drawn.width, height: drawn.height))
+            return true
+        }
+        guard let data = canvas.pngData() else { return nil }
+        return "data:image/png;base64," + data.base64EncodedString()
     }
 }
 

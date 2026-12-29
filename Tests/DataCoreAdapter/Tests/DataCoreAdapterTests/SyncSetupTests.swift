@@ -383,6 +383,10 @@ final class ScriptedSetupWorks: DataCoreSetupWorks, @unchecked Sendable {
     /// As the core answers: the choices are complete only when they name the
     /// Space; a suggestion in the options is not a choice.
     var completeNeedsTheSpaceChoice = false
+    /// The options list the account's "Work" while "Profile 5" does not stand
+    /// for it.
+    var offersWork = false
+    var accountProfilesCanBeMade = true
     /// The choices of each evaluation, in order.
     private(set) var evaluatedChoices: [Phi_Host_V1_PairingChoices] = []
     var pairingCancellation: Phi_Host_V1_PairingCancellationOutcome = .nothingStaged
@@ -533,16 +537,23 @@ final class ScriptedSetupWorks: DataCoreSetupWorks, @unchecked Sendable {
             row.options = profile.fixed ? ["acct-default"] : ["acct-work"]
             options.profiles.append(row)
         }
-        var play = Phi_Host_V1_PairingAccountProfileOptions()
-        play.accountProfile = "acct-play"
-        play.creatable = true
-        options.accountProfiles = [play]
+        // As the core: a row for each account Profile that no Profile of the
+        // device stands for by its own selection, with the choice it took.
+        for account in ["acct-play", "acct-work"]
+        where account == "acct-play" || (offersWork && !choices.profiles.contains { $0.accountProfile == account }) {
+            var row = Phi_Host_V1_PairingAccountProfileOptions()
+            row.accountProfile = account
+            row.creatable = accountProfilesCanBeMade
+            if choices.create.contains(account) { row.create = Phi_Host_V1_Empty() }
+            options.accountProfiles.append(row)
+        }
         var space = Phi_Host_V1_PairingSpaceOptions()
         space.space = "space-1"
         space.options = ["acct-space"]
         space.suggestion = "acct-space"
         options.spaces = [space]
-        options.complete = !completeNeedsTheSpaceChoice || choices.spaces.contains { $0.space == "space-1" }
+        options.complete = (!completeNeedsTheSpaceChoice || choices.spaces.contains { $0.space == "space-1" })
+            && options.accountProfiles.allSatisfy { $0.choice != nil }
         answer.options = options
         return answer
     }
@@ -746,6 +757,50 @@ final class SyncSetupFlowTests: XCTestCase {
         XCTAssertEqual(setup.page, .done)
         let sent = try XCTUnwrap(works.confirmedChoices.last ?? nil)
         XCTAssertEqual(sent.spaces.map(\.accountSpace), ["acct-space"])
+    }
+
+    private func pairingPage(_ works: ScriptedSetupWorks) async -> DataCoreSetupFlow {
+        works.stage = .joined
+        works.reviews = [ScriptedSetupWorks.review(.choicesRequired, view: ScriptedSetupWorks.view)]
+        let setup = flow(works)
+        await setup.start()
+        XCTAssertEqual(setup.page, .pairing(.profiles, note: nil))
+        return setup
+    }
+
+    /// The core takes no pairing that leaves a Profile of the account off this
+    /// Mac: the row is preselected to be made here, so Finish works as the
+    /// pages open, and follows the user's other choices.
+    func testAnAccountProfileThatThisMacLacksIsPreselectedToBeMade() async throws {
+        let works = ScriptedSetupWorks()
+        works.offersWork = true
+        let setup = await pairingPage(works)
+        XCTAssertEqual(setup.pairing?.accountProfiles, ["acct-play": .create, "acct-work": .create])
+        XCTAssertEqual(setup.pairing?.options?.complete, true)
+        // "Profile 5" takes "Work": its row goes, and the choice with it, which
+        // the confirmation would refuse. It comes back with the row.
+        await setup.choose(profile: "Profile 5", .accountProfile("acct-work"))
+        XCTAssertEqual(setup.pairing?.choices.create, ["acct-play"])
+        XCTAssertEqual(setup.pairing?.options?.complete, true)
+        await setup.choose(profile: "Profile 5", .registerNew)
+        XCTAssertEqual(setup.pairing?.choices.create.sorted(), ["acct-play", "acct-work"])
+        await setup.choose(profile: "Profile 5", .accountProfile("acct-work"))
+        await setup.confirmPairing()
+        XCTAssertEqual(setup.page, .done)
+        let sent = try XCTUnwrap(works.confirmedChoices.last ?? nil)
+        XCTAssertEqual(sent.create, ["acct-play"])
+        XCTAssertEqual(works.evaluatedChoices.last, sent)
+    }
+
+    /// One that cannot be made here has no choice: the options stay incomplete,
+    /// and the page says so.
+    func testAnAccountProfileThatCannotBeMadeHereStaysWithoutAChoice() async {
+        let works = ScriptedSetupWorks()
+        works.accountProfilesCanBeMade = false
+        let setup = await pairingPage(works)
+        XCTAssertEqual(setup.pairing?.accountProfiles, [:])
+        XCTAssertEqual(setup.pairing?.options?.complete, false)
+        XCTAssertEqual(setup.pairing?.choices.create, [])
     }
 
     /// A stale pairing is reviewed again and never confirmed with the old rows:
@@ -1206,6 +1261,50 @@ final class SyncSetupSessionTests: XCTestCase {
         XCTAssertEqual(start, .started)
         await waitUntil(seconds: 15) { feed.state == .ready }
         XCTAssertEqual(feed.state, .ready)
+        await second.close()
+    }
+
+    /// The account has a Profile that the joining Mac lacks: the join finishes
+    /// with what the pages show, and the Profile is made here. The core takes
+    /// no plan without it.
+    @MainActor
+    func testAJoinFinishesWithThePreselectedProfileOfTheAccount() async throws {
+        FakeKeyService.reset()
+        let first = try await SyncDevice(names: [("Default", "Person 1"), ("Profile 1", "Work")],
+                                         key: Curve25519.KeyAgreement.PrivateKey())
+        let made = DataCoreSetupFlow(works: first.session, deviceName: "First Mac")
+        await made.start()
+        await made.begin()
+        guard case .recoveryCode(let code) = made.page else { return XCTFail("\(made.page)") }
+        made.codeSaved()
+        await made.confirm(code)
+        await first.close()
+        let accountProfiles = FakeKeyService.profileIDs
+
+        let second = try await SyncDevice(names: [("Default", "Person 1")], key: Curve25519.KeyAgreement.PrivateKey())
+        let join = DataCoreSetupFlow(works: second.session, deviceName: "Second Mac")
+        await join.start()
+        await join.begin()
+        join.chooseRecoveryCode()
+        await join.join(code)
+        XCTAssertEqual(join.page, .pairing(.profiles, note: nil), "\(FakeKeyService.requests)")
+        let draft = try XCTUnwrap(join.pairing)
+        let work = try XCTUnwrap(draft.view.accountProfiles.first { $0.name == "Work" }?.id)
+        XCTAssertEqual(draft.accountProfiles, [work: .create])
+        XCTAssertEqual(draft.options?.complete, true)
+        var without = draft.choices
+        without.create = []
+        without.newProfileName = ""
+        let left = try await second.session.evaluatePairing(choices: without)
+        XCTAssertEqual(left.state, .evaluated)
+        XCTAssertFalse(left.options.complete, "the core takes a pairing without the Profile: the sheet can offer it")
+
+        join.pairingContinue()
+        if case .pairing(.spaces, _) = join.page { join.pairingContinue() }
+        await join.confirmPairing()
+        XCTAssertEqual(join.page, .done, "\(FakeKeyService.requests)")
+        XCTAssertEqual(second.fake.names.values.sorted(), ["Person 1", "Work"])
+        XCTAssertEqual(FakeKeyService.profileIDs, accountProfiles)
         await second.close()
     }
 

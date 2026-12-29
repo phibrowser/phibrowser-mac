@@ -575,13 +575,17 @@ private struct DataCorePairingPages: View {
                     }
                 }
                 Spacer()
+                // Why Finish is off, unless the page says it above already.
+                if step == .review, !complete, note != .incomplete {
+                    Text(Self.text(.incomplete)).font(.callout).foregroundColor(.orange)
+                }
                 if step == .review {
                     Button(NSLocalizedString("sync.pairing.finish", value: "Finish",
                                              comment: "Sync setup - button that applies the chosen matches")) {
                         Task { await flow.confirmPairing() }
                     }
                     .buttonStyle(.borderedProminent)
-                    .disabled(draft.options?.complete != true)
+                    .disabled(!complete)
                 } else {
                     Button(NSLocalizedString("sync.pairing.continue", value: "Continue",
                                              comment: "Sync setup - button that moves from profile matching to Space matching")) {
@@ -592,6 +596,9 @@ private struct DataCorePairingPages: View {
             }
         }
     }
+
+    /// The core takes the rows as a plan.
+    private var complete: Bool { draft.options?.complete == true }
 
     private var title: String {
         switch step {
@@ -654,10 +661,6 @@ private struct DataCorePairingPages: View {
                     Text(accountProfileName(row.accountProfile))
                     Spacer()
                     Menu(accountTargetLabel(draft.accountProfiles[row.accountProfile])) {
-                        Button(NSLocalizedString("sync.core.pairing.notOnThisMac", value: "Not on this Mac",
-                                                 comment: "Sync setup pairing - an account profile that no profile of this Mac stands for")) {
-                            Task { await flow.choose(accountProfile: row.accountProfile, nil) }
-                        }
                         if row.creatable {
                             Button(NSLocalizedString("sync.core.pairing.createProfile", value: "Add to this Mac",
                                                      comment: "Sync setup pairing - make a new profile on this Mac for an account profile")) {
@@ -689,9 +692,7 @@ private struct DataCorePairingPages: View {
 
     private func accountTargetLabel(_ target: DataCorePairingDraft.AccountProfileTarget?) -> String {
         switch target {
-        case nil:
-            NSLocalizedString("sync.core.pairing.notOnThisMac", value: "Not on this Mac",
-                              comment: "Sync setup pairing - an account profile that no profile of this Mac stands for")
+        case nil: choosePlaceholder
         case .create?:
             NSLocalizedString("sync.core.pairing.createProfile", value: "Add to this Mac",
                               comment: "Sync setup pairing - make a new profile on this Mac for an account profile")
@@ -738,11 +739,14 @@ private struct DataCorePairingPages: View {
         }
     }
 
+    private var choosePlaceholder: String {
+        NSLocalizedString("sync.pairing.spaces.choosePlaceholder", value: "Choose…",
+                          comment: "Sync setup Space matching - picker placeholder before a choice is made")
+    }
+
     private func spaceLabel(_ target: DataCorePairingDraft.SpaceTarget?) -> String {
         switch target {
-        case nil:
-            NSLocalizedString("sync.pairing.spaces.choosePlaceholder", value: "Choose…",
-                              comment: "Sync setup Space matching - picker placeholder before a choice is made")
+        case nil: choosePlaceholder
         case .addAsNew?: addAsNew
         case .accountSpace(let id)?: accountSpaceName(id)
         }
@@ -751,11 +755,11 @@ private struct DataCorePairingPages: View {
     private var reviewRows: some View {
         VStack(alignment: .leading, spacing: 12) {
             let overwrites = draft.options?.overwrites ?? []
-            if overwrites.isEmpty {
+            if overwrites.isEmpty, complete {
                 Text(NSLocalizedString("sync.core.pairing.review.nothingOverwritten",
                     value: "Your choices replace nothing on this Mac. Finish to start syncing.",
                     comment: "Sync setup - last pairing step when no Space of this Mac is overwritten"))
-            } else {
+            } else if !overwrites.isEmpty {
                 Text(NSLocalizedString("sync.core.pairing.review.overwritten",
                     value: "These Spaces of this Mac take the account’s values. Their bookmarks, pinned tabs and rules are replaced by the account’s Space.",
                     comment: "Sync setup - last pairing step listing what the chosen account Spaces overwrite"))

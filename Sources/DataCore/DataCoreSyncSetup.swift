@@ -322,11 +322,17 @@ struct DataCorePairingDraft: Equatable, Sendable {
             case nil: break
             }
         }
-        for row in evaluated.accountProfiles where accountProfiles[row.accountProfile] == nil {
+        // The rows are the account's Profiles that still need one here: the
+        // core admits no pairing that leaves one off this Mac. A row without a
+        // choice is therefore made here where it can be. A choice for a
+        // Profile that one of this Mac now stands for is dropped, because the
+        // confirmation refuses it.
+        accountProfiles = [:]
+        for row in evaluated.accountProfiles {
             switch row.choice {
             case .adoptedBy(let local)?: accountProfiles[row.accountProfile] = .adoptedBy(local)
             case .create?: accountProfiles[row.accountProfile] = .create
-            case nil: break
+            case nil: if row.creatable { accountProfiles[row.accountProfile] = .create }
             }
         }
         for row in evaluated.spaces where spaces[row.space] == nil {
@@ -900,7 +906,7 @@ final class DataCoreSetupFlow: ObservableObject {
         await evaluate(draft)
     }
 
-    func choose(accountProfile account: String, _ target: DataCorePairingDraft.AccountProfileTarget?) async {
+    func choose(accountProfile account: String, _ target: DataCorePairingDraft.AccountProfileTarget) async {
         guard var draft = pairing else { return }
         draft.accountProfiles[account] = target
         await evaluate(draft)
@@ -1125,8 +1131,9 @@ final class DataCoreSetupFlow: ObservableObject {
     /// rule): every Profile of this Mac takes the review's proposal (the
     /// default Profile and the namesakes map to their account Profiles), and
     /// every account Profile that no Profile of this Mac stands for and that
-    /// can be made here is made. Confirmed without pages when the core says
-    /// that this is a plan; otherwise the pairing pages show these choices.
+    /// can be made here is made (`DataCorePairingDraft.take`). Confirmed
+    /// without pages when the core says that this is a plan; otherwise the
+    /// pairing pages show these choices.
     private func pairAfterReplace(_ view: Phi_Host_V1_PairingView) async {
         do {
             var draft = DataCorePairingDraft(view: view)
@@ -1135,9 +1142,6 @@ final class DataCoreSetupFlow: ObservableObject {
                 return await evaluate(draft, step: .profiles)
             }
             draft.take(evaluation.options)
-            for row in evaluation.options.accountProfiles where row.creatable && draft.accountProfiles[row.accountProfile] == nil {
-                draft.accountProfiles[row.accountProfile] = .create
-            }
             evaluation = try await works.evaluatePairing(choices: draft.choices)
             guard evaluation.state == .evaluated else {
                 return await evaluate(draft, step: .profiles)
@@ -1280,8 +1284,8 @@ final class DataCoreSetupFlow: ObservableObject {
                 var next = draft
                 next.take(evaluation.options)
                 // What the draft took where the user chose nothing (the
-                // suggested Space of the account) is shown as the row's
-                // selection, so it is evaluated as a choice: otherwise the
+                // suggested Space of the account, a Profile to make) is shown
+                // as the row's selection, so it is evaluated as a choice: otherwise the
                 // options say "incomplete" for rows that look chosen, and
                 // Finish stays off until the user picks the same value again
                 // (finding V4 of the device run, 2026-11-24). Bounded: a

@@ -137415,18 +137415,6 @@
         }
       }
     },
-    "sync.core.pairing.notOnThisMac" : {
-      "comment" : "Sync setup pairing - an account profile that no profile of this Mac stands for",
-      "extractionState" : "extracted_with_value",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "Not on this Mac"
-          }
-        }
-      }
-    },
     "sync.core.pairing.note.incomplete" : {
       "comment" : "Sync setup pairing - note when the choices are not complete",
       "extractionState" : "extracted_with_value",

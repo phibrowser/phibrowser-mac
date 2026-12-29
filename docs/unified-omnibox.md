@@ -310,6 +310,54 @@ of its own:
 - a pass whose rows, default, inline text and display fields equal the last
   publish is not published.
 
+### Empty input
+
+An empty Mac Omnibox lists the user's most visited sites. The Mac sends a
+`start` with empty text when the Omnibox opens empty, when the text is cleared
+and when command mode is left. The session answers without the
+`AutocompleteController` (`StartZeroState`).
+
+- **Source.** `HistoryService::QueryMostVisitedURLs`, Chromium's own most
+  visited score: per segment, weighted by recency, counting only visits that
+  start typed in the address bar or from a bookmark. A segment is a page
+  without its query, fragment and port, shown as the last URL visited in it.
+  So that pins and bookmarks count, a tab the user opens from one loads with
+  `PAGE_TRANSITION_AUTO_BOOKMARK` (`createNewTab(…fromPinOrBookmark:)`,
+  `NewOmniboxEntityTab`), as a bookmark does in Chrome. Switching to a pin or
+  bookmark that is already open is not a visit, and split pins and bookmarks
+  are not counted.
+- **Rows** (`PickZeroStateSites`; `ComposeParams`: `zero_state_rows = 5`,
+  `zero_state_min_visits = 2`). HTTP(S) pages only, never a results page of
+  the default search engine. A segment needs two visits. One row per host: its
+  best page, `www.` ignored. The site whose best page is in front of the user
+  is left out.
+- **Pins and bookmarks.** A page saved as a single-page pin or bookmark
+  (`NativeIndex::FindByUrl`, a pin first) is shown as that row and switches
+  like one. Like every pin or bookmark row it has no delete button.
+- **No default.** No row is selected and Enter does nothing until the user
+  picks one. There are no commands and no search rows, and nothing is learned
+  from the choice: it loads with `PAGE_TRANSITION_AUTO_BOOKMARK`, as a most
+  visited tile does, which counts as a visit of the site and not as a typed
+  URL. Tab still enters command mode, unless a row is chosen with the arrow
+  keys: the field then shows that row.
+- **Delete** removes the URL from history (`DeleteVisited`); the Mac then asks
+  again. There is no delete button when the `AllowDeletingBrowserHistory`
+  policy forbids it.
+- **Idle.** The rows exist only in the unified session, so an empty Omnibox
+  left open asks again after each idle expiry, without using up the session
+  restarts.
+- **Opening.** The panel and its rows appear together. The session's replies
+  queue behind focusing the field and the panel's first layout, so the rows
+  land a frame or two after the panel is up. The panel therefore stays
+  transparent until the first answer (`awaitsOpeningRows`), for at most
+  100 ms; typing or a session that cannot serve the opening ends the wait.
+  An Incognito or Kiosk window has no list and does not wait.
+  Answering `begin` in place, so that `start` goes out before that work, was
+  measured and gained nothing: the answer still waits for the same layout.
+- **Off** for the NTP document, in command and search engine modes, and while
+  a submission is handed off as a URL (the Kiosk picker). A presentation on
+  the legacy path (Cmd+L on a page, the split pane picker) lists nothing.
+
 ## Learning
 
 [OmniboxLearningStore](../Sources/LocalStorage/OmniboxLearningStore.swift) keeps
@@ -359,7 +407,8 @@ first row is selected, Enter runs it, and Backspace on an empty query returns to
 normal search. Escape leaves command mode, or a search engine entered with Tab
 or Space, for the empty Omnibox; the next Escape closes it. Command mode is
 unavailable while the Omnibox picks a page for a split pane
-or a new Kiosk, and in the native new tab page.
+or a new Kiosk, in the native new tab page, and while a row of the empty-input
+list is chosen with the arrow keys, since the field then shows that row.
 
 ## Selection and execution
 
@@ -417,8 +466,13 @@ current rows arrive it runs once against the default, the row with the same
 resolved by its `rowKey`: if it is gone nothing runs.
 
 **Selection across passes.** A row chosen with the arrow keys is followed by
-its `rowKey` when a later pass of the same request moves it. If the row is
-gone the index is kept, unless a command now sits there.
+its `rowKey` when a later pass of the same request moves it, up or down. If the
+row is gone the index is kept, unless a command now sits there or the list
+ends before it: then the default row is selected.
+
+**Delete after the rows expired.** Chromium retains a snapshot for 30 seconds.
+A delete button pressed later asks for the rows again and deletes the row with
+the same `rowKey`; if it is gone nothing is deleted.
 
 **Recovery.** A session closed for `idle_expired`, `context_changed` or
 `store_closed` is restarted, at most three times per presentation. Any other
@@ -511,7 +565,9 @@ rebound to another account or the LocalStore closes. A new session needs a new
   learning store, local store, native adapter, search authority. Also
   `Tests/OmniboxNativeUIClient`.
 - Phi XCTest: `LocalStoreOmniboxTests`, `OmniBoxKeywordSearchTests`,
-  `OmniBoxPeekTargetTests`.
+  `OmniBoxPeekTargetTests`, `OmniBoxCommandModeTests`,
+  `OmniBoxZeroStateTests` (the empty-input list, its idle restart, a delete
+  held for fresh rows).
 - Chromium unit tests next to each `phinomenon/omnibox_*` file: composer,
   matcher, match quality, snapshot, session, frozen navigation, proxy.
 
@@ -527,5 +583,6 @@ rebound to another account or the LocalStore closes. A new session needs a new
   split is a possible improvement; the inline text would still name only one
   pane while Enter focuses the first.
 - No browser test covers the glue between the stock controller, the composer
-  and publication. The Mac view model's unified paths (held Enter, restart)
-  have no automated test.
+  and publication, and `OmniboxSessionController` has no unit test: the
+  empty-input list is covered only in its pure parts (`PickZeroStateSites`,
+  `FindByUrl`). The Mac view model's held Enter has no automated test.

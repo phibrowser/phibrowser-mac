@@ -171,6 +171,10 @@ final class OmniBoxCommandModeTests: XCTestCase {
         XCTAssertEqual(model.state.selectedSuggestion?.v2RowKey, "suggestion",
                        "A later pass must not move the selection onto a command")
 
+        publish([row("search", line: 0), row("suggestion", line: 1)])
+        XCTAssertEqual(model.state.selectedSuggestion?.v2RowKey, "suggestion",
+                       "A shorter list must not drop the selection to the default row")
+
         publish([row("search", line: 0), row("clearAllTabs", kind: "command", line: 1)])
         XCTAssertEqual(model.state.selectedIndex, 0, "The chosen row is gone and a command took its place")
     }

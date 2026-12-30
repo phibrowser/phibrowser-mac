@@ -424,6 +424,8 @@ new Kiosk picker) begins its session with `commands: false`: Chromium then
 matches pins and bookmarks only.
 
 **Command mode.** Tab in an empty Mac Omnibox lists only commands.
+Where Tab enters neither this mode nor a search engine it does nothing, and so
+does Shift+Tab: focus stays in the field.
 `OmniBoxViewModel` matches them locally
 (`BrowserState.omniboxCommands(matching:)`): title words first, then initials,
 keywords and substrings of the title, as in normal search. Within each kind of

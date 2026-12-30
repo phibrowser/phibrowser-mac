@@ -30,6 +30,8 @@ enum OmniboxCommand: String, CaseIterable {
     case newKioskWindow
     case organizeTabs
     case clearAllTabs
+    case expandAllFolders
+    case collapseAllFolders
     case toggleChat
     case newConversation
     case openLibrary
@@ -119,6 +121,12 @@ enum OmniboxCommand: String, CaseIterable {
         case .clearAllTabs:
             return NSLocalizedString("omnibox.command.clearAllTabs", value: "Clear all tabs",
                 comment: "Omnibox commands - Closes ordinary tabs that are not currently displayed")
+        case .expandAllFolders:
+            return NSLocalizedString("omnibox.command.expandAllFolders", value: "Expand all folders",
+                comment: "Omnibox commands - Expands every bookmark folder in the sidebar")
+        case .collapseAllFolders:
+            return NSLocalizedString("omnibox.command.collapseAllFolders", value: "Collapse all folders",
+                comment: "Omnibox commands - Collapses every bookmark folder in the sidebar")
         case .toggleChat:
             return NSLocalizedString("omnibox.command.toggleChat", value: "Toggle chat",
                 comment: "Omnibox commands - Shows or hides the chat panel")
@@ -207,6 +215,8 @@ enum OmniboxCommand: String, CaseIterable {
         case .newKioskWindow: return ["popup"]
         case .organizeTabs: return ["group", "tidy", "clean"]
         case .clearAllTabs: return ["close", "clean"]
+        case .expandAllFolders: return ["unfold", "bookmarks", "sidebar"]
+        case .collapseAllFolders: return ["fold", "bookmarks", "sidebar"]
         case .toggleChat: return ["ai", "assistant", "sidebar"]
         case .newConversation: return ["ai", "chat", "assistant"]
         case .openLibrary: return ["media", "archive"]
@@ -254,6 +264,8 @@ enum OmniboxCommand: String, CaseIterable {
         case .newKioskWindow: return "macwindow"
         case .organizeTabs: return "wand.and.stars"
         case .clearAllTabs: return "xmark.square"
+        case .expandAllFolders: return "rectangle.expand.vertical"
+        case .collapseAllFolders: return "rectangle.compress.vertical"
         case .toggleChat: return "bubble.left.and.bubble.right"
         case .newConversation: return "square.and.pencil"
         case .openLibrary: return "books.vertical"
@@ -433,6 +445,9 @@ extension BrowserState {
             return FarringdonOrganizer.canOrganizeTabs(in: self)
         case .clearAllTabs:
             return canClearAllTabs
+        case .expandAllFolders, .collapseAllFolders:
+            return !layoutMode.isTraditional && !isIncognito && !isKioskWindow
+                && bookmarkManager.getAllBookmarks().contains(where: \.isFolder)
         case .toggleChat, .newConversation:
             return PhiPreferences.AISettings.phiAIEnabled.loadValue() && !isIncognito
                 && !isInPlaceholderMode && groupOverviewState == nil
@@ -539,6 +554,10 @@ extension BrowserState {
             } else {
                 performShortcutCommand(.IDC_CLOSE_TAB)
             }
+        case .expandAllFolders:
+            setAllBookmarkFoldersExpanded(true)
+        case .collapseAllFolders:
+            setAllBookmarkFoldersExpanded(false)
         case .switchToBalancedMode:
             PhiPreferences.GeneralSettings.saveLayoutMode(.balanced)
         case .switchToPerformanceMode:

@@ -631,6 +631,18 @@ class BrowserState {
         }
     }
 
+    /// Sent with the new state once every bookmark folder was expanded or collapsed.
+    let allBookmarkFoldersToggled = PassthroughSubject<Bool, Never>()
+
+    /// Expanding also opens the Space root, which would hide the folders otherwise.
+    func setAllBookmarkFoldersExpanded(_ expanded: Bool) {
+        for bookmark in bookmarkManager.getAllBookmarks() where bookmark.isFolder {
+            bookmark.isExpanded = expanded
+        }
+        if expanded { isBookmarkRootExpanded = true }
+        allBookmarkFoldersToggled.send(expanded)
+    }
+
     private static let collapsedBookmarkRootSpaceIdsKey = "SidebarCollapsedBookmarkRootSpaceIds"
 
     private static func collapsedBookmarkRootSpaceIds() -> Set<String> {

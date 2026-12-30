@@ -653,20 +653,14 @@ class OmniBoxViewController: NSViewController {
 // MARK: - OmniBoxTextFieldDelegate
 
 extension OmniBoxViewController: OmniBoxTextFieldDelegate {
-    func omniBoxTextFieldDidReceiveTabEvent(_ textField: OmniBoxTextField) -> Bool {
-        // Another Tab in command mode must not move focus out of the field.
-        if viewModel.isCommandMode { return true }
+    func omniBoxTextFieldDidReceiveTabEvent(_ textField: OmniBoxTextField) {
+        if viewModel.isCommandMode { return }
         if !viewModel.enterCommandMode() {
-            guard viewModel.acceptKeywordSearch() else {
-                // A site chosen in the empty Omnibox: Tab neither enters
-                // command mode nor moves focus to the list.
-                return viewModel.state.inputText.isEmpty && viewModel.showsChosenRowText
-            }
+            guard viewModel.acceptKeywordSearch() else { return }
             textField.updateDisplayText(viewModel.state.inputText)
             textField.selectToEnd()
         }
         playModeChangeBounce()
-        return true
     }
 
     func omniBoxTextFieldDidReceiveEmptyBackspaceEvent(_ textField: OmniBoxTextField) -> Bool {

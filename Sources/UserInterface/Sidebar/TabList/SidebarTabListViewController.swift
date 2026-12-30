@@ -604,6 +604,10 @@ class SidebarTabListViewController: NSViewController {
             .sink { [weak self] _ in self?.applySpaceRootExpansion(animated: true) }
             .store(in: &cancellables)
 
+        browserState.allBookmarkFoldersToggled
+            .sink { [weak self] expanded in self?.applyAllFoldersToggle(expanded: expanded) }
+            .store(in: &cancellables)
+
         browserState.$groupOverviewState
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
@@ -1496,6 +1500,17 @@ class SidebarTabListViewController: NSViewController {
         // A collapsed Space root reapplies the flags when it expands.
         guard isActive, outlineView.isItemExpanded(spaceRootItem) else { return }
         applyBookmarkExpandedFlags(to: spaceRootItem.childrenItems)
+    }
+
+    private func applyAllFoldersToggle(expanded: Bool) {
+        guard isActive else { return }
+        if !expanded {
+            // Nested folders too: AppKit would reopen them along with their parent.
+            for case let folder as Bookmark in spaceRootItem.childrenItems where folder.isFolder {
+                outlineView.collapseItem(folder, collapseChildren: true)
+            }
+        }
+        applyBookmarkExpandedFlags()
     }
 
     private func applyBookmarkExpandedFlags(to items: [SidebarItem]) {

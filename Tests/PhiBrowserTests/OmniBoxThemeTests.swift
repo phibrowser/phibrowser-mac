@@ -171,6 +171,59 @@ final class OmniBoxThemeTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(background.phi.selectedColor)[blue, .dark], NSColor(hex: 0x000000))
     }
 
+    func testShortcutStaysReadableWhenHoveredAndWhenTheAppearanceChanges() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        self.directory = directory
+        let store = LocalStore(account: Account(userID: UUID().uuidString), storeDirectoryURL: directory)
+        self.store = store
+        let state = BrowserState(windowId: UUID().hashValue, localStore: store, profileId: "Default")
+        let context = state.themeContext
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let controller = SpaceSessionWindowController(window: window, windowId: state.windowId,
+                                                     profileId: state.profileId, account: store.account,
+                                                     browserState: state)
+        context.mirrorsSharedAppearance = false
+        context.setUserAppearanceChoice(.light)
+        drainThemeUpdates()
+        defer {
+            window.close()
+            withExtendedLifetime(controller) {}
+        }
+
+        let tableRow = NSTableRowView(frame: NSRect(x: 0, y: 0, width: 740, height: 40))
+        try XCTUnwrap(window.contentView).addSubview(tableRow)
+        let suggestion = OmniBoxSuggestion(command: OmniboxCommandItem(.openSettings), shortcut: "⌘,")
+        let cell = OmniBoxSuggestionCellView(suggestion: suggestion, index: 0, showsSwitchToTabHint: true)
+        cell.frame = tableRow.bounds
+        tableRow.addSubview(cell)
+        cell.configure(with: suggestion, index: 0)
+        cell.layoutSubtreeIfNeeded()
+        let background = try XCTUnwrap(cell.subviews.first as? HoverableView)
+        let hint = try XCTUnwrap(Self.firstSubview(of: SwitchToTabView.self, in: cell))
+        let icon = try XCTUnwrap(Self.firstSubview(of: NSImageView.self, in: cell))
+        XCTAssertEqual(background.bounds.maxX - hint.frame.maxX, icon.frame.minX, accuracy: 0.5)
+
+        XCTAssertEqual(hint.textColor, .secondaryLabelColor)
+        background.hoverStateChanged?(true)
+        XCTAssertEqual(hint.textColor, .labelColor, "The hovered fill is too light for white text")
+        background.hoverStateChanged?(false)
+
+        let white = NSColor.white.withAlphaComponent(0.85)
+        tableRow.isSelected = true
+        cell.updateAppearance()
+        XCTAssertEqual(hint.textColor, white)
+        context.setUserAppearanceChoice(.dark)
+        drainThemeUpdates()
+        XCTAssertEqual(hint.textColor, .labelColor)
+        context.setUserAppearanceChoice(.light)
+        drainThemeUpdates()
+        XCTAssertEqual(hint.textColor, white)
+        XCTAssertEqual(icon.contentTintColor, .white)
+    }
+
     func testTabTitleAndSwitchableURLsRenderTheSameUntintedIcon() throws {
         let url = "https://www.163.com/news/article/LDS1H36G000189FH.html"
         let key = "phi:phi-icon-mail"

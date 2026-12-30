@@ -3,6 +3,7 @@
 // found in the LICENSE file.
 
 import AppKit
+import Carbon.HIToolbox
 import XCTest
 @testable import Phi
 
@@ -212,6 +213,123 @@ final class OmniBoxCommandModeTests: XCTestCase {
         XCTAssertEqual(searched, state.commands(matching: "").map(\.rawValue))
     }
 
+    func testRowsShowTheShortcutThatRunsTheirCommand() throws {
+        let (model, state) = try makeModel()
+        XCTAssertTrue(model.enterCommandMode())
+        func row(_ command: OmniboxCommand) throws -> OmniBoxSuggestion {
+            try XCTUnwrap(model.state.suggestions.first { $0.command == command })
+        }
+        for (command, shortcut) in [(OmniboxCommand.openSettings, CommandWrapper.IDC_OPTIONS), (.copyURL, .PHI_COPY_URL)] {
+            XCTAssertEqual(try row(command).shortcut, Shortcuts.key(for: shortcut)?.displayString)
+        }
+        XCTAssertNil(try row(.switchToDarkMode).shortcut)
+        XCTAssertEqual(OmniboxCommand.newSplitView.shortcut, .PHI_SPLIT_WITH_NEW_TAB)
+
+        let searched = OmniBoxSuggestion(
+            chromiumDic: ["type": "phi-command", "contents": "Open Settings", "phiCommandId": "openSettings",
+                          "phiV2": ["kind": "command"]],
+            shortcutOfCommand: state.omniboxShortcut(ofCommand:))
+        XCTAssertEqual(searched.shortcut, try row(.openSettings).shortcut)
+
+        for (shortcut, isShown) in [("⌘,", true), (nil, false)] as [(String?, Bool)] {
+            let suggestion = OmniBoxSuggestion(command: OmniboxCommandItem(.openSettings), shortcut: shortcut)
+            let cell = OmniBoxSuggestionCellView(suggestion: suggestion, index: 0, showsSwitchToTabHint: true)
+            cell.configure(with: suggestion, index: 0)
+            XCTAssertEqual(cell.trailingHint, shortcut)
+            XCTAssertEqual(cell.isSwitchToTabViewHiddenForTesting, !isShown)
+        }
+    }
+
+    func testCommandShortcutsCloseTheOmniboxAndThenRun() throws {
+        let (_, state) = try makeModel()
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let content = try XCTUnwrap(window.contentView)
+        func makeContainer(isDetached: Bool = false) -> OmniBoxContainerViewController {
+            let container = OmniBoxContainerViewController(browserState: state, isDetachedFromHostWindow: isDetached)
+            container.view.frame = content.bounds
+            return container
+        }
+        func press(_ key: String, _ code: Int, _ modifiers: NSEvent.ModifierFlags = .command, layoutKey: String? = nil,
+                   in container: OmniBoxContainerViewController) throws -> (isPassedOn: Bool, isOpen: Bool) {
+            let event = try XCTUnwrap(NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0,
+                windowNumber: window.windowNumber, context: nil, characters: key,
+                charactersIgnoringModifiers: layoutKey ?? key, isARepeat: false, keyCode: UInt16(code)))
+            return (container.handleKeyboardEvent(event) === event, container.hasShown)
+        }
+        func open(_ container: OmniBoxContainerViewController) {
+            content.addSubview(container.view)
+            container.showOmniBox(fromAddressBar: false)
+            XCTAssertTrue(container.hasShown)
+        }
+
+        let container = makeContainer()
+        for (key, code) in [("r", kVK_ANSI_R), ("f", kVK_ANSI_F), ("d", kVK_ANSI_D)] {
+            open(container)
+            let result = try press(key, code, in: container)
+            XCTAssertFalse(result.isPassedOn || result.isOpen, key)
+        }
+
+        let aiKey = PhiPreferences.AISettings.phiAIEnabled.rawValue
+        let savedAI = UserDefaults.standard.object(forKey: aiKey)
+        defer { UserDefaults.standard.set(savedAI, forKey: aiKey) }
+        UserDefaults.standard.set(true, forKey: aiKey)
+        let page = try XCTUnwrap(state.focusingTab)
+        page.aiChatEnabled = true
+        let wasCollapsed = page.aiChatCollapsed
+        open(container)
+        XCTAssertFalse(try press("S", kVK_ANSI_S, [.command, .shift], in: container).isOpen)
+        XCTAssertEqual(page.aiChatCollapsed, wasCollapsed, "The command waits for the page beneath to take the keyboard")
+        drainMainQueue()
+        XCTAssertNotEqual(page.aiChatCollapsed, wasCollapsed)
+
+        open(container)
+        for (key, code, modifiers) in [("c", kVK_ANSI_C, .command), ("v", kVK_ANSI_V, .command), ("l", kVK_ANSI_L, .command),
+                                       ("r", kVK_ANSI_R, [])] as [(String, Int, NSEvent.ModifierFlags)] {
+            let result = try press(key, code, modifiers, in: container)
+            XCTAssertTrue(result.isPassedOn && result.isOpen, key)
+        }
+
+        let editor = try XCTUnwrap(window.firstResponder as? NSTextView)
+        editor.setMarkedText("ni", selectedRange: NSRange(location: 2, length: 0),
+                             replacementRange: NSRange(location: NSNotFound, length: 0))
+        XCTAssertTrue(try press("r", kVK_ANSI_R, in: container).isOpen, "The input method is composing")
+        editor.unmarkText()
+
+        let newTab = Tab(guid: 2, url: "chrome://newtab/", isActive: true, index: 1)
+        state.tabs.append(newTab)
+        state.focusingTab = newTab
+        XCTAssertTrue(try press("r", kVK_ANSI_R, in: container).isOpen, "A new tab page has no Reload command")
+
+        XCTAssertNil(state.omniboxShortcut(ofCommand: OmniboxCommand.closeTab.rawValue))
+        for layoutKey in ["w", "ц"] {
+            open(container)
+            let close = try press("w", kVK_ANSI_W, layoutKey: layoutKey, in: container)
+            XCTAssertFalse(close.isPassedOn || close.isOpen, "Cmd+W closes the Omnibox, not the tab: \(layoutKey)")
+        }
+
+        let configuration = Shortcuts.configuration
+        defer { Shortcuts.configuration = configuration }
+        Shortcuts.configuration = ShortcutConfiguration(overrides: [
+            CommandWrapper.IDC_CLOSE_TAB.rawValue: .custom(.init(characters: "k", modifiers: .control)),
+            CommandWrapper.IDC_OPTIONS.rawValue: .custom(.init(characters: "\r", modifiers: .command)),
+        ])
+        open(container)
+        let rebound = try press("k", kVK_ANSI_K, .control, in: container)
+        XCTAssertFalse(rebound.isPassedOn || rebound.isOpen)
+        for command in [OmniboxCommand.closeTab, .openSettings] {
+            XCTAssertNil(state.omniboxShortcut(ofCommand: command.rawValue), "The Omnibox keeps this key for itself")
+        }
+
+        let detached = makeContainer(isDetached: true)
+        state.focusingTab = page
+        open(detached)
+        XCTAssertTrue(try press("r", kVK_ANSI_R, in: detached).isOpen, "The Kiosk launch panel runs no commands")
+    }
+
     func testCloseTabClosesThePeekOrReaderInFrontFirst() throws {
         let (_, state) = try makeModel()
         let peek = Tab(guid: 7, url: "https://example.com/peek", isActive: false, index: 1)
@@ -235,6 +353,13 @@ final class OmniBoxCommandModeTests: XCTestCase {
             let drained = expectation(description: "Main queue drained")
             DispatchQueue.main.async { drained.fulfill() }
             wait(for: [drained], timeout: 2)
+        }
+    }
+
+    func testDefaultTabShortcutsAreShownAsThePhysicalKeys() throws {
+        for (command, keys) in [(CommandWrapper.IDC_SELECT_NEXT_TAB, "⇧⌘]"), (.PHI_SPLIT_WITH_NEW_TAB, "⌃⇧=")] {
+            let key = try XCTUnwrap(Shortcuts.DefaultShortcuts[command])
+            XCTAssertEqual(Shortcuts.displayKey(for: command, key: key).displayString, keys)
         }
     }
 

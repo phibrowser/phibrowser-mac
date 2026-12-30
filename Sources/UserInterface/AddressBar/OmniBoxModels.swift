@@ -86,6 +86,8 @@ struct OmniBoxSuggestion: Equatable {
     var isOpenTab = false
     /// The ID of the Phi command a command mode row runs.
     private(set) var commandID: String?
+    /// The keys that run a command row's command.
+    private(set) var shortcut: String?
     /// Resolved by the tab matcher for both title and URL suggestions.
     private(set) var openTabIcon: IconPickerSelection?
 
@@ -119,10 +121,11 @@ struct OmniBoxSuggestion: Equatable {
         self.hasTabMatch = hasTabMatch
     }
     
-    init(command: OmniboxCommandItem) {
+    init(command: OmniboxCommandItem, shortcut: String? = nil) {
         self.init(type: .pedal, title: command.title, url: "", iconName: command.iconName,
                   index: -1, stringToFill: "", swapContentsAndDescription: false)
         commandID = command.id
+        self.shortcut = shortcut
     }
 
     func defaultIconName() -> String {
@@ -144,7 +147,7 @@ struct OmniBoxSuggestion: Equatable {
         }
     }
     
-    init(chromiumDic: [String: Any], allowsTabSwitch: Bool = true) {
+    init(chromiumDic: [String: Any], allowsTabSwitch: Bool = true, shortcutOfCommand: (String) -> String? = { _ in nil }) {
         let relevance = chromiumDic["relevance"] as? Int ?? 0
         let contents = chromiumDic["contents"] as? String ?? ""
         let description = chromiumDic["description"] as? String ?? ""
@@ -204,6 +207,7 @@ struct OmniBoxSuggestion: Equatable {
                   swapContentsAndDescription: tabTitle != nil || swap,
                   canDelete: selectionEngine == nil && deletable,
                   hasTabMatch: tabMatch)
+        self.shortcut = commandID.flatMap(shortcutOfCommand)
         self.inlineCompletionString = inlineCompletion
         self.isOpenTab = type == "open-tab"
         if tabMatch, let key = chromiumDic["customIcon"] as? String {

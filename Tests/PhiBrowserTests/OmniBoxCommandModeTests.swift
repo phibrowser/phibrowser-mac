@@ -201,8 +201,35 @@ final class OmniBoxCommandModeTests: XCTestCase {
         XCTAssertEqual(searched, state.omniboxCommands(matching: "").map(\.rawValue))
     }
 
+    func testCloseTabClosesThePeekOrReaderInFrontFirst() throws {
+        let (_, state) = try makeModel()
+        let peek = Tab(guid: 7, url: "https://example.com/peek", isActive: false, index: 1)
+        let reader = Tab(guid: 8, url: "https://example.com/reader", isActive: false, index: 2)
+        state.peekState.present(peek, openerTabId: 1)
+        state.readerOverlayState.present(reader, originTabId: peek.guid)
+
+        XCTAssertTrue(state.scheduleOmniboxCommand(OmniboxCommand.closeTab.rawValue))
+        drainMainQueue()
+        XCTAssertNil(state.readerOverlayState.reader(forOrigin: peek.guid))
+        XCTAssertTrue(state.peekState.peek(forOpener: 1) === peek)
+
+        XCTAssertTrue(state.scheduleOmniboxCommand(OmniboxCommand.closeTab.rawValue))
+        drainMainQueue()
+        XCTAssertNil(state.peekState.peek(forOpener: 1))
+        XCTAssertEqual(state.tabs.map(\.guid), [1])
+    }
+
+    private func drainMainQueue() {
+        for _ in 0..<3 {
+            let drained = expectation(description: "Main queue drained")
+            DispatchQueue.main.async { drained.fulfill() }
+            wait(for: [drained], timeout: 2)
+        }
+    }
+
     func testOnlyCommandsThatChangeManyTabsMustBePicked() {
-        XCTAssertEqual(OmniboxCommand.allCases.filter { !$0.canBeOmniboxDefault }, [.organizeTabs, .clearAllTabs])
+        XCTAssertEqual(OmniboxCommand.allCases.filter { !$0.canBeOmniboxDefault },
+                       [.closeWindow, .organizeTabs, .clearAllTabs])
     }
 
     func testUnifiedSearchKeepsOneTrailingSpace() {
@@ -214,7 +241,7 @@ final class OmniBoxCommandModeTests: XCTestCase {
 
     func testPageCommandsNeedAWebPage() throws {
         let (_, state) = try makeModel()
-        let pageCommands: Set<OmniboxCommand> = [.copyURL, .sharePage, .toggleReaderView]
+        let pageCommands: Set<OmniboxCommand> = [.copyURL, .sharePage, .toggleReaderView, .reloadPage, .forceReloadPage]
         XCTAssertEqual(state.omniboxCommands(matching: "").first, .copyURL)
         XCTAssertTrue(pageCommands.isSubset(of: state.omniboxCommands(matching: "")))
 
@@ -222,6 +249,22 @@ final class OmniBoxCommandModeTests: XCTestCase {
         state.tabs.append(newTab)
         state.focusingTab = newTab
         XCTAssertTrue(pageCommands.isDisjoint(with: state.omniboxCommands(matching: "")))
+        XCTAssertTrue(state.canPerformOmniboxCommand(.closeTab), "A new tab page can still be closed")
+    }
+
+    func testTabSwitchingNeedsAnotherTabToSwitchTo() throws {
+        let (_, state) = try makeModel()
+        state.updateNormalTabs()
+        XCTAssertFalse(state.canPerformOmniboxCommand(.nextTab))
+        state.tabs.append(Tab(guid: 2, url: "https://example.org/", isActive: false, index: 1))
+        state.updateNormalTabs()
+        XCTAssertTrue(state.canPerformOmniboxCommand(.nextTab))
+        XCTAssertTrue(state.canPerformOmniboxCommand(.previousTab))
+        XCTAssertFalse(state.canPerformOmniboxCommand(.nextSpace), "This window shows no other Space")
+
+        state.focusingTab = nil
+        XCTAssertFalse(state.canPerformOmniboxCommand(.nextTab))
+        XCTAssertFalse(state.canPerformOmniboxCommand(.closeTab))
     }
 
     func testEveryCommandHasASymbolAndAUniqueTitle() {

@@ -387,7 +387,8 @@ results stale, and it is not synced.
 
 The Mac Omnibox offers Phi commands
 ([BrowserState+OmniboxCommand.swift](../Sources/States/BrowserState+OmniboxCommand.swift)):
-Manage extensions, the split commands (add, vertical, left, top, remove), the
+Manage extensions, the split commands (add, vertical, left, top, remove),
+expanding or collapsing all sidebar folders (not in Comfortable), the
 appearance and layout switches, and actions from Settings > Shortcuts such as
 Copy URL, Reload page, Next tab and Open History, which run the shortcut's own
 action (`OmniboxCommand.shortcut`). Each has a localized title and English

@@ -65504,6 +65504,18 @@
         }
       }
     },
+    "omnibox.command.collapseAllFolders" : {
+      "comment" : "Omnibox commands - Collapses every bookmark folder in the sidebar",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Collapse all folders"
+          }
+        }
+      }
+    },
     "omnibox.command.copyURL" : {
       "comment" : "Omnibox commands - Copies the current page's URL",
       "extractionState" : "manual",
@@ -65524,6 +65536,18 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Duplicate tab"
+          }
+        }
+      }
+    },
+    "omnibox.command.expandAllFolders" : {
+      "comment" : "Omnibox commands - Expands every bookmark folder in the sidebar",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Expand all folders"
           }
         }
       }

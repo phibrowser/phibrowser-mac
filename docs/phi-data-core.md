@@ -64,14 +64,15 @@ without them an official build would not install the core and would fail to reso
 **Architectures.** The core's library is arm64 only, as `Phi Framework` is, and the official
 builds pass `ARCHS=arm64`. A Release build for both architectures does not link.
 
-**The pin now** is the core's public release `v0.8.0` (`1b0886f`, ABI 1.71, data schema 13):
-`MakeProfileDeviceOnly` and the Profile rows' `in_account` and `leaving_account` ("Converting a
-Profile between the user and the agents"), an import that keeps a legacy Profile of the agents on
-the device, and the adoption, without a round that the user asks for, of a Profile that another
-device added while this Mac was closed.
+**The pin now** is the core's public release `v0.9.0` (`25bc9fa`, ABI 1.73, data schema 13):
+the transfer of a guest's store into the account at a sign-in (`TransferGuest` and the works
+beside it, "The guest's data at a sign-in"; this code does not compile against an older
+release), and an import that drops a deleted URL rule without a sync identity (ABI 1.72). A
+store that a guest's data was moved into does not open in a core before this release.
 
 | Release before it | What it brought |
 | --- | --- |
+| `v0.8.0` (`1b0886f`, ABI 1.71) | `MakeProfileDeviceOnly` and the Profile rows' `in_account` and `leaving_account` ("Converting a Profile between the user and the agents"), an import that keeps a legacy Profile of the agents on the device, and the adoption, without a round that the user asks for, of a Profile that another device added while this Mac was closed |
 | `v0.7.0` (`aa256d5`, ABI 1.70) | An import shows what the legacy client showed and says what it dropped or changed ("Import as shown") |
 | `v0.6.0` (`a64c90f`, ABI 1.69) | A third answer to the device key effects for a secret store that cannot be read now (`deviceKeyUnavailable`, ABI 1.67); a call that derives a device key's public key (1.68, not used here); the refusal detail of an import (1.69) |
 | `v0.5.0` (`823f8e2`, ABI 1.66) | `SetSpaceTheme` can keep a Space's palette (`keep_palette`, which the launch's pin of the global theme sends) |

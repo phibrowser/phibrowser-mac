@@ -123,7 +123,7 @@ protocol OmniBoxTextFieldDelegate: AnyObject {
     func omniBoxTextFieldDidReceiveMoveDownEvent(_ textField: OmniBoxTextField) -> Bool
     func omniBoxTextFieldDidReceiveMoveUpEvent(_ textField: OmniBoxTextField) -> Bool
     func omniBoxTextFieldDidReceiveEnterEvent(_ textField: OmniBoxTextField, commandKeyPressed: Bool) -> Bool
-    func omniBoxTextFieldDidReceiveTabEvent(_ textField: OmniBoxTextField) -> Bool
+    func omniBoxTextFieldDidReceiveTabEvent(_ textField: OmniBoxTextField)
     func omniBoxTextFieldDidReceiveEmptyBackspaceEvent(_ textField: OmniBoxTextField) -> Bool
     func omniBoxTextFieldDidReceiveEscapeEvent(_ textField: OmniBoxTextField) -> Bool
 }
@@ -429,9 +429,12 @@ extension OmniBoxTextField: NSTextFieldDelegate {
         }
         guard !textView.hasMarkedText() else { return false }
 
+        // Neither key may move focus out of the field, to the page beneath.
         if commandSelector == #selector(NSTextView.insertTab(_:)) {
-            return omniBoxDelegate?.omniBoxTextFieldDidReceiveTabEvent(self) ?? false
+            omniBoxDelegate?.omniBoxTextFieldDidReceiveTabEvent(self)
+            return true
         }
+        if commandSelector == #selector(NSTextView.insertBacktab(_:)) { return true }
         if commandSelector == #selector(NSTextView.deleteBackward(_:)), textView.string.isEmpty,
            omniBoxDelegate?.omniBoxTextFieldDidReceiveEmptyBackspaceEvent(self) == true {
             return true

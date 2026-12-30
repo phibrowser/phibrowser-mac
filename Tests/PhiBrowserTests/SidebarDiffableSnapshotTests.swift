@@ -350,6 +350,59 @@ final class SidebarTabSectionFastPathTests: XCTestCase {
         XCTAssertTrue(folder.isExpanded)
     }
 
+    func testFolderCommandsToggleEveryFolderAndKeepTheFocusedBookmarkVisible() throws {
+        let layoutKey = PhiPreferences.GeneralSettings.layoutModeKey
+        let previousLayout = UserDefaults.standard.object(forKey: layoutKey)
+        defer { UserDefaults.standard.set(previousLayout, forKey: layoutKey) }
+        PhiPreferences.GeneralSettings.saveLayoutMode(.balanced)
+        let state = try makeState(spaceId: LocalStore.defaultSpaceId)
+        state.layoutMode = .balanced
+        XCTAssertFalse(state.canPerformOmniboxCommand(.expandAllFolders), "There is no folder yet")
+        let outerId = CoreBackedStore.submitFolder(in: state, title: "Outer")
+        let innerId = CoreBackedStore.submitFolder(in: state, title: "Inner", parent: outerId)
+        let activeId = CoreBackedStore.submitBookmark(in: state, url: "https://active.example", title: "Active",
+                                                      parent: innerId)
+        guard waitUntil({ state.bookmarkManager.bookmark(withGuid: activeId) != nil }) else { return }
+        func bookmark(_ guid: String) throws -> Bookmark {
+            try XCTUnwrap(state.bookmarkManager.bookmark(withGuid: guid))
+        }
+        let (controller, outline) = try makeActiveSidebar(for: state)
+        let (floating, floatingOutline) = try makeActiveSidebar(for: state)
+        defer { controller.setActive(false); floating.setActive(false) }
+        let outlines = [outline, floatingOutline]
+        let outer = try bookmark(outerId), inner = try bookmark(innerId), active = try bookmark(activeId)
+        guard waitUntil({ outlines.allSatisfy { $0.row(forItem: outer) >= 0 } }) else { return }
+        for command in [OmniboxCommand.expandAllFolders, .collapseAllFolders] {
+            XCTAssertTrue(state.canPerformOmniboxCommand(command))
+        }
+
+        state.isBookmarkRootExpanded = false
+        guard waitUntil({ outlines.allSatisfy { $0.row(forItem: outer) < 0 } }) else { return }
+        state.setAllBookmarkFoldersExpanded(true)
+        guard waitUntil({ outlines.allSatisfy { $0.row(forItem: active) >= 0 } }) else { return }
+        XCTAssertTrue(state.isBookmarkRootExpanded)
+        XCTAssertTrue(outer.isExpanded && inner.isExpanded)
+
+        let tab = seedActiveTab(in: state, guid: 713)
+        tab.guidInLocalDB = active.guid
+        active.isOpened = true
+        state.setAllBookmarkFoldersExpanded(false)
+        guard waitUntil({ outlines.allSatisfy { view in
+            view.row(forItem: active) < 0 && (0..<view.numberOfRows).contains {
+                view.item(atRow: $0) is SidebarTabListViewController.FocusedBookmarkSidebarItem
+            }
+        } }) else { return }
+        XCTAssertFalse(outer.isExpanded || inner.isExpanded)
+
+        controller.toggleItemExpanded(outer)
+        guard waitUntil({ outline.row(forItem: inner) >= 0 }) else { return }
+        XCTAssertFalse(outline.isItemExpanded(inner), "A nested folder stays collapsed when its parent opens")
+
+        state.layoutMode = .comfortable
+        XCTAssertFalse(state.canPerformOmniboxCommand(.expandAllFolders))
+        XCTAssertFalse(state.canPerformOmniboxCommand(.collapseAllFolders))
+    }
+
     func testSpaceRootCollapseIsRememberedPerSpace() throws {
         let state = try makeState()
         let other = try makeState()

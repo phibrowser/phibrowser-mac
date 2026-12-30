@@ -319,6 +319,8 @@ enum OmniboxCommand: String, CaseIterable {
         case .openBookmarkManager: return .IDC_SHOW_BOOKMARK_MANAGER
         case .openSettings: return .IDC_OPTIONS
         case .clearBrowsingData: return .IDC_CLEAR_BROWSING_DATA
+        case .manageExtensions: return .IDC_MANAGE_EXTENSIONS
+        case .newSplitView: return .PHI_SPLIT_WITH_NEW_TAB
         default: return nil
         }
     }
@@ -454,6 +456,56 @@ extension BrowserState {
     private var omniboxSwitchableSpaces: [Space] {
         guard PhiPreferences.GeneralSettings.spacesFeatureEnabled.loadValue() else { return [] }
         return (windowController?.slot?.presentedSpaces ?? []).filter { $0.spaceId != spaceId }
+    }
+
+    /// The keys that run the command from the open Omnibox, if any. Close Tab's
+    /// only close the Omnibox there.
+    @MainActor
+    func omniboxShortcut(ofCommand id: String) -> String? {
+        guard id != OmniboxCommand.closeTab.rawValue, let command = shortcutCommand(ofOmniboxCommand: id),
+              let key = Shortcuts.effectiveKey(for: command),
+              !OmniBoxContainerViewController.reserves(key) else { return nil }
+        return Shortcuts.displayString(for: command)
+    }
+
+    /// A Space's shortcut goes by its position in the strip.
+    @MainActor
+    private func shortcutCommand(ofOmniboxCommand id: String) -> CommandWrapper? {
+        guard let spaceID = OmniboxCommandItem.spaceID(ofCommand: id) else {
+            return OmniboxCommand(rawValue: id)?.shortcut
+        }
+        return windowController?.slot?.presentedSpaces.firstIndex { $0.spaceId == spaceID }
+            .flatMap(CommandWrapper.spaceSelectionCommand(at:))
+    }
+
+    /// What the open Omnibox runs for `event` once it has closed: the available
+    /// command with that shortcut, or an action that shows its UI over the page.
+    @MainActor
+    func omniboxShortcutAction(for event: NSEvent) -> (@MainActor () -> Void)? {
+        guard let keys = ShortcutsKey.eventKeys(for: event),
+              keys.canonical.isStandardFunctionKey
+                || !event.modifierFlags.isDisjoint(with: [.command, .control, .option]) else { return nil }
+        func matches(_ command: CommandWrapper) -> Bool { keys.matches(Shortcuts.effectiveKey(for: command)) }
+
+        if let id = omniboxCommandID(where: matches) {
+            return { [weak self] in self?.runOmniboxCommand(id: id) }
+        }
+        let pageActions: [CommandWrapper] = isIncognito ? [.IDC_FIND] : [.IDC_FIND, .IDC_BOOKMARK_THIS_TAB]
+        guard omniboxCommandPage != nil, let action = pageActions.first(where: matches) else { return nil }
+        return { [weak self] in self?.performShortcutCommand(action) }
+    }
+
+    @MainActor
+    private func omniboxCommandID(where matches: (CommandWrapper) -> Bool) -> String? {
+        if let command = OmniboxCommand.allCases.first(where: {
+            $0.shortcut.map(matches) == true && canPerformOmniboxCommand($0)
+        }) { return command.rawValue }
+        let spaces = windowController?.slot?.presentedSpaces ?? []
+        guard let index = spaces.indices.first(where: {
+            CommandWrapper.spaceSelectionCommand(at: $0).map(matches) == true
+        }) else { return nil }
+        let id = OmniboxCommandItem(switchingTo: spaces[index]).id
+        return canPerformOmniboxCommand(id: id) ? id : nil
     }
 
     /// Available commands matching `query`, best kind of match first: every
@@ -614,6 +666,16 @@ extension BrowserState {
         if let omnibox = windowController?.omniBoxContainerViewController, omnibox.hasShown {
             omnibox.hideOmniBox()
         }
+        // A Peek or Reader beneath takes the keyboard back on the turn after the
+        // hide. Run after that, so it cannot take it from what the command opens.
+        DispatchQueue.main.async { [weak self] in
+            self?.runOmniboxCommand(id: id)
+        }
+    }
+
+    @MainActor
+    private func runOmniboxCommand(id: String) {
+        guard canPerformOmniboxCommand(id: id) else { return }
         AppLogInfo("[OmniboxNative] perform command=\(id)")
         if let spaceID = OmniboxCommandItem.spaceID(ofCommand: id) {
             windowController?.slot?.activate(spaceId: spaceID, userInitiated: true)

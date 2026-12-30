@@ -742,7 +742,9 @@ class OmniBoxViewModel: ObservableObject {
 
     private func showCommands(matching query: String) {
         canUseTemporaryText = false
-        state.suggestions = browserState.omniboxCommands(matching: query).map(OmniBoxSuggestion.init(command:))
+        state.suggestions = browserState.omniboxCommands(matching: query).map {
+            OmniBoxSuggestion(command: $0, shortcut: browserState.omniboxShortcut(ofCommand: $0.id))
+        }
         state.selectedIndex = state.suggestions.isEmpty ? -1 : 0
     }
 
@@ -1133,7 +1135,10 @@ class OmniBoxViewModel: ObservableObject {
     
     private func handleSearchResults(results: [[String: Any]]) {
         let allowsTabSwitch = !browserState.isKioskWindow && submissionURLHandler == nil && !shouldCreateInGroupOverview
-        let finalSuggestions = results.map { OmniBoxSuggestion(chromiumDic: $0, allowsTabSwitch: allowsTabSwitch) }
+        let finalSuggestions = results.map {
+            OmniBoxSuggestion(chromiumDic: $0, allowsTabSwitch: allowsTabSwitch,
+                              shortcutOfCommand: browserState.omniboxShortcut(ofCommand:))
+        }
             .filter { !$0.isEmpty && $0.isSupportedType }
 
         // Preserve the user's manual selection (arrow-key navigation) across streamed

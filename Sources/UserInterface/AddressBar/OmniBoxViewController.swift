@@ -437,6 +437,10 @@ class OmniBoxViewController: NSViewController {
         viewModel.isInMode && textField.textFiled.currentEditor() != nil
     }
 
+    var isComposingText: Bool {
+        (textField.textFiled.currentEditor() as? NSTextView)?.hasMarkedText() == true
+    }
+
     /// Routes submissions to `handler` instead of this window (see
     /// `OmniBoxViewModel.submissionURLHandler`); nil restores normal opens.
     /// A handed-off submission never switches to an open tab, so the hint

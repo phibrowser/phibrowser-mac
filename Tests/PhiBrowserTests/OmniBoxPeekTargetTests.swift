@@ -105,6 +105,46 @@ final class OmniBoxPeekTargetTests: XCTestCase {
         XCTAssertTrue((window.childWindows ?? []).isEmpty)
     }
 
+    /// Cmd+L centers the omnibox; a clicked address bar has it opened over itself.
+    func testCommandLOpensTheCurrentURLCenteredAndAClickOpensItOnTheAddressBar() throws {
+        let (_, state) = try makeModel()
+        let (tab, _) = makeTab(1, url: "https://example.com/page")
+        state.tabs = [tab]
+        state.focusingTab = tab
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1200, height: 800),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let controller = SpaceSessionWindowController(window: window, windowId: state.windowId,
+                                                profileId: state.profileId,
+                                                account: try XCTUnwrap(store).account,
+                                                browserState: state)
+        defer {
+            window.close()
+            withExtendedLifetime(controller) {}
+        }
+        let addressBar = NSView(frame: NSRect(x: 20, y: 740, width: 500, height: 32))
+        try XCTUnwrap(window.contentView).addSubview(addressBar)
+
+        controller.toggleOmniBox(fromAddressBar: false)
+        let container = try XCTUnwrap(controller.omniBoxContainerViewController)
+        let omnibox = try XCTUnwrap(container.omniBoxController)
+        let centeredX = omnibox.view.frame.midX
+        container.hideOmniBox()
+
+        controller.openLocationBar(nil)
+        XCTAssertTrue(container.hasShown)
+        XCTAssertFalse(container.isAnchoredToAddressBarForTesting)
+        XCTAssertEqual(omnibox.view.frame.midX, centeredX, accuracy: 1)
+        XCTAssertTrue(omnibox.openningFromCurrenTab, "It still describes the current page")
+        XCTAssertEqual((window.firstResponder as? NSTextView)?.string, "https://example.com/page")
+        container.hideOmniBox()
+
+        controller.openLocationBar(addressBar)
+        XCTAssertTrue(container.isAnchoredToAddressBarForTesting)
+        XCTAssertTrue(omnibox.openningFromCurrenTab)
+        container.hideOmniBox()
+    }
+
     func testAddressBarOpenPrefillsThePresentedPeeksURL() throws {
         let (model, state, _, _) = try makePeekedOmniBox()
 

@@ -56,13 +56,10 @@ extension SpaceSessionWindowController {
         return false
     }
 
+    /// A clicked address bar passes itself as `sender` and the omnibox opens over
+    /// it. Cmd+L passes none and gets it centered. Both show the current URL.
     @IBAction func openLocationBar(_ sender: Any?) {
-        var addressView = sender as? NSView
-        if addressView == nil,
-           PhiPreferences.GeneralSettings.loadLayoutMode() != .performance {
-            addressView = mainSplitViewController.webContentContainerViewController.addressBarAnchorView
-        }
-        toggleOmniBox(fromAddressBar: true, addressView: addressView)
+        toggleOmniBox(fromAddressBar: true, addressView: sender as? NSView)
     }
 
     /// The omnibox that picks the pane of `BrowserState.pendingSplitPreview`.

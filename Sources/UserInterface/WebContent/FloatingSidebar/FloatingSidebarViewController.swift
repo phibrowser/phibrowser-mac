@@ -339,16 +339,22 @@ class FloatingSidebarViewController: NSViewController, BrowserThemeContextProvid
         updatePaletteBackdrop()
     }
 
+    /// As strong as the window's while Tinker makes that one glass.
+    private static func panelFill(_ colors: [NSColor]) -> [NSColor] {
+        guard let opacity = Tinker.windowGlass()?.themeOpacity else { return colors }
+        return ColoredVisualEffectView.glassFill(colors, opacity: opacity)
+    }
+
     private func updatePaletteBackdrop() {
         guard !isSpaceSwitchBackdropOverridden else { return }
         let context = presented.themeContext
         let noise = context.currentTheme.navigationNoise
         let colors = context.currentTheme.navigationColors(for: context.currentAppearance)
-            ?? (noise > 0 ? [ThemedColor.windowOverlayBackground.resolve(in: view)] : nil)
+            ?? (noise > 0 || Tinker.windowGlass() != nil ? [ThemedColor.windowOverlayBackground.resolve(in: view)] : nil)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
-        guard let colors else {
+        guard let colors = colors.map(Self.panelFill) else {
             paletteBackdropLayer.isHidden = true
             paletteBackdropColors = nil
             view.phiLayer?.setBackgroundColor(.windowOverlayBackground)
@@ -539,6 +545,15 @@ class FloatingSidebarViewController: NSViewController, BrowserThemeContextProvid
                 self?.updateChatButtonVisibility()
                 self?.updateMemoryButtonVisibility()
                 self?.updateSpaceStripPlacement()
+            }
+            .store(in: &cancellables)
+        NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
+            .map { _ in Tinker.windowGlass() }
+            .removeDuplicates()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                guard let self, !(view is BackdropContainerView) else { return }
+                updatePaletteBackdrop()
             }
             .store(in: &cancellables)
 
@@ -1168,7 +1183,7 @@ extension FloatingSidebarViewController: SpaceSwitchBandSurface {
             isSpaceSwitchBackdropOverridden = true
             view.phiLayer?.backgroundColor = nil
             layer.backgroundColor = nil
-            paletteBackdropLayer.setColors(toColors)
+            paletteBackdropLayer.setColors(Self.panelFill(toColors))
             paletteBackdropLayer.setNoise(context.currentTheme.navigationNoise)
             paletteBackdropColors = nil
             paletteBackdropLayer.isHidden = false

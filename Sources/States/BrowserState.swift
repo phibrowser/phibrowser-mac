@@ -304,7 +304,7 @@ class BrowserState {
     private var nativeRelationGraph: NativeTabRelationGraph = .empty
     private var pendingSelectionOverride: NativePendingSelectionOverride?
 
-    private var lastLegacyLayout: Bool?
+    private var lastShowedBookmarksInBar: Bool?
     @Published var layoutMode: LayoutMode = .performance
 
     /// Evaluate on the destination window when the creation arrives. A source
@@ -1236,12 +1236,12 @@ class BrowserState {
     }
 
     private func mayUpdateNormalTabsOnLayoutChanged() {
-        let traditionalLayout = PhiPreferences.GeneralSettings.loadLayoutMode().isTraditional
-        if lastLegacyLayout != nil && traditionalLayout == lastLegacyLayout {
-            return
-        }
-        lastLegacyLayout = traditionalLayout
-        if traditionalLayout {
+        let showsBookmarksInBar = PhiPreferences.GeneralSettings.loadLayoutMode().showsBookmarksInBar
+        guard showsBookmarksInBar != lastShowedBookmarksInBar else { return }
+        lastShowedBookmarksInBar = showsBookmarksInBar
+        if showsBookmarksInBar {
+            // Selected bookmark rows leave the sidebar.
+            clearMultiSelection()
             detachBookmarkTabsForComfortableLayout()
         }
         self.updateNormalTabs()
@@ -1389,13 +1389,13 @@ class BrowserState {
             return ids
         }()
 
-        let traditionalLayout = PhiPreferences.GeneralSettings.loadLayoutMode().isTraditional
+        let showsBookmarksInBar = PhiPreferences.GeneralSettings.loadLayoutMode().showsBookmarksInBar
         let normalTabGuids = tabs.compactMap { tab -> Int? in
             if let localGuid = tab.guidInLocalDB, !localGuid.isEmpty {
                 if openedPinnedGuids.contains(localGuid) {
                     return nil
                 }
-                if !traditionalLayout {
+                if !showsBookmarksInBar {
                     if openedBookmarkGuids.contains(localGuid) {
                         return nil
                     }
@@ -1404,7 +1404,7 @@ class BrowserState {
             if tab.isPinned {
                 return nil
             }
-            if !traditionalLayout,
+            if !showsBookmarksInBar,
                splitBookmarkBoundTabIds.contains(tab.guid)
                 || splitPaneIdsOpeningBehindBookmark.contains(tab.guid)
                 || splitPaneIdsClosingBehindBookmark.contains(tab.guid) {
@@ -4326,10 +4326,10 @@ class BrowserState {
         guard let localGuid = tab.guidInLocalDB, !localGuid.isEmpty,
               !Self.isAIChatId(localGuid),
               !Self.isBookmarkGroupSeedGuid(localGuid) else { return nil }
-        if let bookmark = bookmarkManager.bookmark(withGuid: localGuid),
-           !bookmark.isFolder,
-           let url = bookmark.url, !url.isEmpty {
-            return url
+        if let bookmark = bookmarkManager.bookmark(withGuid: localGuid) {
+            // Without a sidebar row, its tab is an ordinary one.
+            guard !layoutMode.showsBookmarksInBar, !bookmark.isFolder else { return nil }
+            if let url = bookmark.url, !url.isEmpty { return url }
         }
         if let pinnedTab = pinnedTabs.first(where: { $0.guidInLocalDB == localGuid }),
            let url = pinnedTab.pinnedUrl ?? pinnedTab.url, !url.isEmpty {
@@ -4350,7 +4350,7 @@ class BrowserState {
     func addressBarNavigationOpensNewTab(for tab: Tab) -> Bool {
         guard !layoutMode.isTraditional else { return false }
         return boundRecordURLString(for: tab) != nil
-            || markedSplitBookmarkPaneWrappers[tab.guid] != nil
+            || (!layoutMode.showsBookmarksInBar && markedSplitBookmarkPaneWrappers[tab.guid] != nil)
     }
 
     /// Completes the pending candidate's decision: same site (unless the
@@ -6651,7 +6651,7 @@ class BrowserState {
         let eligible = normalTabs.filter { tab in
             !tab.isPinned
                 && !pinnedGuids.contains(tab.guidInLocalDB ?? "")
-                && (layoutMode.isTraditional || !isBookmarkBackedTab(tab))
+                && (layoutMode.showsBookmarksInBar || !isBookmarkBackedTab(tab))
         }
         let eligibleIds = Set(eligible.map(\.guid))
         return eligible.filter { tab in
@@ -8493,11 +8493,11 @@ class BrowserState {
     /// Where a tab sits among the tabs the tab list shows, not counting tabs
     /// the same gesture already moved out of it.
     func tabListIndexForUndo(of tabId: Int) -> Int {
-        let traditionalLayout = PhiPreferences.GeneralSettings.loadLayoutMode().isTraditional
+        let showsBookmarksInBar = PhiPreferences.GeneralSettings.loadLayoutMode().showsBookmarksInBar
         return normalTabOrder.prefix { $0 != tabId }.filter { id in
             guard let tab = tabs.first(where: { $0.guid == id }), !tab.isPinned else { return false }
             let isUnbound = tab.guidInLocalDB?.isEmpty != false || Self.isPeekOpenerGuid(tab.guidInLocalDB)
-            return isUnbound || (traditionalLayout && bookmarkGuidBacking(tab) != nil)
+            return isUnbound || (showsBookmarksInBar && bookmarkGuidBacking(tab) != nil)
         }.count
     }
 

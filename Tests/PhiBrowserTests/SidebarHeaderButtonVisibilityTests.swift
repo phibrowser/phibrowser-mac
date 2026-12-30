@@ -257,6 +257,7 @@ final class SidebarHeaderButtonVisibilityTests: XCTestCase {
         let helper = TabAreaContextMenuHelper(browserState: state, isHorizontalLayout: true, defaults: defaults)
         helpers.append(helper)
         let menu = NSMenu()
+        Tinker.setHeaderArrangement(HeaderArrangement(hidden: [.archive, .downloads]), in: .comfortable, defaults: defaults)
         helper.populate(menu)
 
         XCTAssertNil(topButtonsSubmenu(in: menu), "the tab strip has its own Toolbar Buttons")
@@ -266,6 +267,7 @@ final class SidebarHeaderButtonVisibilityTests: XCTestCase {
         }
         XCTAssertEqual(button(.topBarShowsLibrary)?.state, .on)
         XCTAssertEqual(button(.topBarShowsArchive)?.state, .off)
+        XCTAssertEqual(button(.topBarShowsDownloads)?.state, .off, "hidden in Tinker")
         XCTAssertNil(button(.sidebarBottomBarShowsLibrary))
         XCTAssertNil(button(.sidebarBottomBarShowsArchive))
     }

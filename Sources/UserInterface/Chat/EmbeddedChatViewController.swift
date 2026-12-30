@@ -58,7 +58,7 @@ class EmbeddedChatViewController: NSViewController {
         view.addSubview(contentView)
         contentView.wantsLayer = true
         contentView.layer?.cornerCurve = .continuous
-        contentView.layer?.cornerRadius = LiquidGlassCompatible.webContentInnerComponentsCornerRadius
+        contentView.layer?.cornerRadius = WebContentLayout(browserState: nil).innerCornerRadius
         applyFill()
 
         contentView.layer?.borderWidth = 0
@@ -67,6 +67,13 @@ class EmbeddedChatViewController: NSViewController {
             make.top.bottom.trailing.equalToSuperview().inset(WebContentConstant.contentEdgeSpacing)
             make.leading.equalToSuperview()
         }
+
+        NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
+            .receive(on: DispatchQueue.main)
+            .map { _ in WebContentLayout(browserState: nil).innerCornerRadius }
+            .removeDuplicates()
+            .sink { [weak self] in self?.contentView.layer?.cornerRadius = $0 }
+            .store(in: &cancellables)
 
         NotificationCenter.default.publisher(for: .browserAccessStateDidChange)
             .receive(on: DispatchQueue.main)

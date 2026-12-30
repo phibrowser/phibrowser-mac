@@ -25,11 +25,13 @@ class PinnedSplitItem: NSCollectionViewItem, NSMenuDelegate {
         /// Spacing that keeps every favicon's dashed outline apart.
         let separatedCenterSpacing: CGFloat
 
+        static let narrow = PaneMetrics(faviconSize: 12, centerSpacing: 14, separatedCenterSpacing: 16)
+
         static func forPaneCount(_ count: Int) -> PaneMetrics {
             switch count {
             case ...2: return PaneMetrics(faviconSize: 16, centerSpacing: 20, separatedCenterSpacing: 22)
             case 3: return PaneMetrics(faviconSize: 14, centerSpacing: 17, separatedCenterSpacing: 19)
-            default: return PaneMetrics(faviconSize: 12, centerSpacing: 14, separatedCenterSpacing: 16)
+            default: return narrow
             }
         }
     }
@@ -56,6 +58,10 @@ class PinnedSplitItem: NSCollectionViewItem, NSMenuDelegate {
     private var slots: [PaneSlot] = []
     private var activeSlots: ArraySlice<PaneSlot> { slots.prefix(panes.count) }
     private var panes: [Tab] = []
+    /// A tile too narrow for the usual favicons shows two smaller ones,
+    /// however many panes the split has.
+    private var isNarrow = false
+    private var shownPaneCount: Int { isNarrow ? min(panes.count, 2) : panes.count }
     private var backgroundView: PinnedTabCardBackgroundView!
     // Created when first shown, as in `PinnedTabItem`.
     private var openIndicatorHost: TabDecorativeHostingView?
@@ -84,6 +90,15 @@ class PinnedSplitItem: NSCollectionViewItem, NSMenuDelegate {
     override func loadView() {
         view = PinnedGridItemView()
         setupUI()
+    }
+
+    override func viewDidLayout() {
+        super.viewDidLayout()
+        let isNarrow = view.bounds.width > 0
+            && view.bounds.width < PinnedTabGridStyle.standard.minimumTabWidth
+        guard isNarrow != self.isNarrow else { return }
+        self.isNarrow = isNarrow
+        applyPaneLayout(separatesDashedOutlines: everyFaviconShowsDashedOutline)
     }
 
     override func prepareForReuse() {
@@ -319,8 +334,8 @@ class PinnedSplitItem: NSCollectionViewItem, NSMenuDelegate {
 
     /// Centers the used favicons in the cell and hides the rest.
     private func applyPaneLayout(separatesDashedOutlines: Bool) {
-        let count = panes.count
-        let metrics = PaneMetrics.forPaneCount(count)
+        let count = shownPaneCount
+        let metrics = isNarrow ? .narrow : PaneMetrics.forPaneCount(count)
         let spacing = separatesDashedOutlines ? metrics.separatedCenterSpacing : metrics.centerSpacing
         for (index, slot) in slots.enumerated() {
             let isUsed = index < count
@@ -395,8 +410,8 @@ class PinnedSplitItem: NSCollectionViewItem, NSMenuDelegate {
 
     private func tab(at point: NSPoint) -> Tab? {
         guard !panes.isEmpty, backgroundView.bounds.width > 0 else { return panes.first }
-        let index = Int(point.x / backgroundView.bounds.width * CGFloat(panes.count))
-        return panes[max(0, min(index, panes.count - 1))]
+        let index = Int(point.x / backgroundView.bounds.width * CGFloat(shownPaneCount))
+        return panes[max(0, min(index, shownPaneCount - 1))]
     }
 
     private func subscribeFaviconUpdates(for tab: Tab) {

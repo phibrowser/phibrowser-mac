@@ -177,8 +177,8 @@ enum TabStripLayoutEngine {
 
         let spacing = TabStripMetrics.PinnedTab.spacing
         let itemWidth = TabStripMetrics.PinnedTab.width
-        let itemHeight = TabStripMetrics.PinnedTab.height // 28
-        // Center pinned tabs vertically in the 32pt strip.
+        let itemHeight = TabStripMetrics.PinnedTab.height
+        // Center pinned tabs vertically in the strip.
         let containerHeight = TabStripMetrics.Strip.tabHeight
         let y = (containerHeight - itemHeight) / 2.0
 

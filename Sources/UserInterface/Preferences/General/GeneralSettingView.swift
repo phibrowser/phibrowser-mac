@@ -151,6 +151,37 @@ private struct AppearanceSectionView: View {
 
     @State private var showAdaptiveDarkModeSites = false
 
+    @AppStorage(Tinker.Key.pageMargin.rawValue) private var tinkerPageMargin: Int?
+    @AppStorage(Tinker.Key.fullScreenWithoutMargin.rawValue) private var tinkerFullScreenWithoutMargin = false
+    @AppStorage(Tinker.Key.sidebarTextSize.rawValue) private var tinkerSidebarTextSize: Int?
+    @AppStorage(Tinker.Key.addressBarTextSize.rawValue) private var tinkerAddressBarTextSize: Int?
+    @AppStorage(Tinker.Key.omniboxTextSize.rawValue) private var tinkerOmniboxTextSize: Int?
+
+    private var textSizeOverrideNote: String? {
+        // Comfortable has no sidebar, and Performance no address bar of its own.
+        let layoutMode = LayoutMode(rawValue: layoutModeRawValue)
+        let overridden = [
+            (layoutMode == .comfortable ? nil : tinkerSidebarTextSize, TinkerView.sidebarTitle),
+            (layoutMode == .performance ? nil : tinkerAddressBarTextSize, TinkerView.addressBarTitle),
+            (tinkerOmniboxTextSize, TinkerView.omniboxTitle),
+        ].filter { $0.0 != nil }.map(\.1)
+        guard !overridden.isEmpty else { return nil }
+        return String(
+            format: NSLocalizedString("settings.general.appearance.textSize.overridden", value: "Overridden in Tinker for: %@", comment: "General settings - Tooltip of the warning mark on Text size: some parts of the browser use their own size set in the Tinker panel; %@ is a comma-separated list of them, such as Sidebar, Omnibox"),
+            overridden.joined(separator: ", ")
+        )
+    }
+
+    private var edgeToEdgeOverrideNote: String? {
+        if tinkerPageMargin != nil {
+            return NSLocalizedString("settings.general.appearance.edgeToEdgeWebContent.overriddenByMargin", value: "Overridden by “Page margin” in Tinker", comment: "General settings - Tooltip of the warning mark on Edge-to-edge content: the Page margin slider in the Tinker panel decides instead")
+        }
+        if tinkerFullScreenWithoutMargin && !edgeToEdgeWebContent {
+            return NSLocalizedString("settings.general.appearance.edgeToEdgeWebContent.overriddenInFullScreen", value: "Overridden in full screen by “No margin in full screen” in Tinker", comment: "General settings - Tooltip of the warning mark on Edge-to-edge content: a switch in the Tinker panel turns it on in full screen only")
+        }
+        return nil
+    }
+
     private var interfaceTitleSize: Binding<Double> {
         Binding(
             get: { Double(interfaceTextSize.titleSize) },
@@ -240,7 +271,8 @@ private struct AppearanceSectionView: View {
                         "settings.general.appearance.textSize.description",
                         value: "Changes text in tabs, bookmarks, the address bar and the Omnibox. Web pages aren't affected.",
                         comment: "General settings - Description below the text size slider: which parts of the browser it changes, and that web pages keep their own size"
-                    )
+                    ),
+                    overrideNote: textSizeOverrideNote
                 ) {
                     Slider(
                         value: interfaceTitleSize,
@@ -276,7 +308,8 @@ private struct AppearanceSectionView: View {
                         "settings.general.appearance.edgeToEdgeWebContent.description",
                         value: "Remove margins around web content.",
                         comment: "General settings - Description below the edge-to-edge content toggle"
-                    )
+                    ),
+                    overrideNote: edgeToEdgeOverrideNote
                 ) {
                     Toggle("", isOn: $edgeToEdgeWebContent)
                         .labelsHidden()
@@ -837,15 +870,26 @@ private struct GeneralContainerView<Content: View>: View {
 private struct GeneralRowView<Accessory: View>: View {
     let title: String
     var subtitle: String? = nil
+    /// Shown by a warning mark while Tinker overrides the setting.
+    var overrideNote: String? = nil
     var alignment: VerticalAlignment = .center
     @ViewBuilder var accessory: Accessory
 
     var body: some View {
         HStack(alignment: alignment, spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
-                Text(title)
-                    .font(.system(size: 13))
-                    .themedForeground(.textPrimary)
+                HStack(spacing: 4) {
+                    Text(title)
+                        .font(.system(size: 13))
+                        .themedForeground(.textPrimary)
+                    if let overrideNote {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.yellow)
+                            .accessibilityLabel(overrideNote)
+                            .customTooltip(overrideNote)
+                    }
+                }
                 if let subtitle {
                     Text(subtitle)
                         .font(.system(size: 11))

@@ -582,7 +582,7 @@ extension BrowserState {
         case .clearAllTabs:
             return canClearAllTabs
         case .expandAllFolders, .collapseAllFolders:
-            return !layoutMode.isTraditional && !isIncognito && !isKioskWindow
+            return !layoutMode.showsBookmarksInBar && !isIncognito && !isKioskWindow
                 && bookmarkManager.getAllBookmarks().contains(where: \.isFolder)
         case .toggleChat, .newConversation:
             return PhiPreferences.AISettings.phiAIEnabled.loadValue() && !isIncognito

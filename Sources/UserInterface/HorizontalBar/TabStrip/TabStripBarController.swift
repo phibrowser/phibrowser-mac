@@ -112,9 +112,10 @@ final class TabStripBarController: NSViewController {
     private var spacesPickerLeadingConstraint: Constraint?
     private var spacesPickerLeadingInset: CGFloat = 80
 
-    /// Last-applied picker visibility, so the toggle observer only remakes
-    /// constraints when the master Spaces flag actually flips.
+    /// Last-applied picker visibility and height, so the defaults observer
+    /// only remakes constraints when one of them actually changes.
     private var lastSpacesPickerEnabled: Bool?
+    private var lastSpacesPickerHeight: CGFloat?
     private var cancellables = Set<AnyCancellable>()
     /// Frame observers of this bar and of the zoom button the picker is
     /// aligned to; see `observeFrameChanges(zoomButton:)`.
@@ -341,8 +342,10 @@ final class TabStripBarController: NSViewController {
         // exactly what they got before when it was built and hidden.
         let spacesView = spaceChipView
         let enabled = spacesPickerEligible && SpaceManager.shared.spaces.count > 1
-        guard lastSpacesPickerEnabled != enabled else { return }
+        let height = SpaceChipView.height
+        guard lastSpacesPickerEnabled != enabled || lastSpacesPickerHeight != height else { return }
         lastSpacesPickerEnabled = enabled
+        lastSpacesPickerHeight = height
 
         spacesView?.isHidden = !enabled
         spacesView?.snp.remakeConstraints { make in
@@ -355,7 +358,7 @@ final class TabStripBarController: NSViewController {
             } else {
                 make.width.equalTo(0)
             }
-            make.height.equalTo(SpaceChipView.height)
+            make.height.equalTo(height)
         }
         rightButtons.snp.remakeConstraints { make in
             make.centerY.equalToSuperview().offset(-2)

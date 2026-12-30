@@ -55,7 +55,7 @@ class OmniBoxViewController: NSViewController {
     @Published var contentSize: NSSize = NSSize(width: boxWidth, height: OmniBoxViewController.inputHeight)
     static let boxWidth = 680.0
     static var inputHeight: CGFloat {
-        InterfaceTextSize.current.rowHeight(InterfaceTextSize.Base.Height.omniboxInput)
+        InterfaceTextSize.omnibox.rowHeight(InterfaceTextSize.Base.Height.omniboxInput)
     }
     static let maxVisibleSuggestions = 5
     static var maxSuggestionHeight: CGFloat {
@@ -67,15 +67,36 @@ class OmniBoxViewController: NSViewController {
     private lazy var backgroundContainer: NSView = {
         let view = NSView()
         view.wantsLayer = true
-        view.phiLayer?.setBackgroundColor(.searchPanelBackground)
-        view.layer?.cornerRadius = 14
+        view.layer?.cornerRadius = Self.cornerRadius
         view.layer?.cornerCurve = .continuous
-        view.layer?.borderWidth = 1
         view.phiLayer?.borderColor = NSColor.black.withAlphaComponent(0.2).cgColor <> NSColor.white.withAlphaComponent(0.2).cgColor
         view.clipsToBounds = true
         return view
     }()
     
+    private static let cornerRadius: CGFloat = 14
+    private var glassView: NSView?
+
+    /// Solid, or Liquid Glass when Tinker asks for it.
+    private func updateBackground() {
+        if #available(macOS 26.0, *), Tinker.glassOmnibox() {
+            guard glassView == nil else { return }
+            let glass = NSGlassEffectView(frame: view.bounds)
+            glass.cornerRadius = Self.cornerRadius
+            glass.autoresizingMask = [.width, .height]
+            view.addSubview(glass, positioned: .below, relativeTo: backgroundContainer)
+            glassView = glass
+            backgroundContainer.phiLayer?.backgroundColor = nil
+            backgroundContainer.layer?.backgroundColor = nil
+            backgroundContainer.layer?.borderWidth = 0
+        } else {
+            glassView?.removeFromSuperview()
+            glassView = nil
+            backgroundContainer.phiLayer?.setBackgroundColor(.searchPanelBackground)
+            backgroundContainer.layer?.borderWidth = 1
+        }
+    }
+
     private lazy var shadow: NSShadow = {
         let shadow = NSShadow()
         shadow.shadowColor = .omniboxShadow
@@ -230,6 +251,7 @@ class OmniBoxViewController: NSViewController {
         backgroundContainer.addSubview(suggestionView)
         backgroundContainer.addSubview(separatorView)
         setupConstraints()
+        updateBackground()
         applyTextSizeFonts()
         applyIconScaling()
     }
@@ -237,7 +259,7 @@ class OmniBoxViewController: NSViewController {
     /// The default size keeps glyphs and favicons at their natural size;
     /// larger text sizes scale the icon up with the text.
     private func applyIconScaling() {
-        iconImageView.imageScaling = InterfaceTextSize.current == .standard
+        iconImageView.imageScaling = InterfaceTextSize.omnibox == .standard
             ? .scaleProportionallyDown : .scaleProportionallyUpOrDown
         iconImageView.snp.updateConstraints { make in
             make.width.height.equalTo(Self.iconSize)
@@ -245,18 +267,18 @@ class OmniBoxViewController: NSViewController {
     }
 
     private func applyTextSizeFonts() {
-        let size = InterfaceTextSize.current
+        let size = InterfaceTextSize.omnibox
         searchEngineLabel.font = size.font(InterfaceTextSize.Base.Font.title, weight: .semibold)
         keywordHintLabel.font = size.font(InterfaceTextSize.Base.Font.caption)
         searchEngineBadge.layer?.cornerRadius = Self.searchEngineBadgeHeight / 2
     }
 
     private static var iconSize: CGFloat {
-        InterfaceTextSize.current.faviconSize(InterfaceTextSize.Base.Icon.favicon)
+        InterfaceTextSize.omnibox.faviconSize(InterfaceTextSize.Base.Icon.favicon)
     }
 
     private static var searchEngineBadgeHeight: CGFloat {
-        InterfaceTextSize.current.rowHeight(InterfaceTextSize.Base.Height.omniboxSearchEngineBadge)
+        InterfaceTextSize.omnibox.rowHeight(InterfaceTextSize.Base.Height.omniboxSearchEngineBadge)
     }
 
     private func interfaceTextSizeDidChange() {
@@ -339,6 +361,12 @@ class OmniBoxViewController: NSViewController {
     }
     
     private func setupBindings() {
+        NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
+            .map { _ in Tinker.glassOmnibox() }
+            .removeDuplicates()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.updateBackground() }
+            .store(in: &cancellables)
         viewModel.$selectedSearchEngine.combineLatest(viewModel.$isCommandMode).combineLatest(
             viewModel.$keywordSearchHint,
             viewModel.state.$selectedIndex.combineLatest(viewModel.state.$suggestions),

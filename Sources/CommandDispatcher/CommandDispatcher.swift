@@ -204,7 +204,7 @@ struct CommandDispatcher {
             return true
         case .IDC_SHOW_BOOKMARK_BAR:
             // Keep the Chromium command identity while Phi owns its presentation.
-            if PhiPreferences.GeneralSettings.loadLayoutMode().isTraditional {
+            if PhiPreferences.GeneralSettings.loadLayoutMode().showsBookmarksInBar {
                 AppController.shared?.toggleBookmarkBar(nil)
             }
             return true

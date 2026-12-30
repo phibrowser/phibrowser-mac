@@ -114,7 +114,13 @@ struct TabGroupHeaderView: View {
     var viewModel: TabGroupHeaderViewModel
     @State private var isCloseButtonHovered = false
     @AppStorage(PhiPreferences.GeneralSettings.interfaceTextSizeKey)
-    private var textSize: InterfaceTextSize = .standard
+    private var interfaceTextSize: InterfaceTextSize = .standard
+    @AppStorage(Tinker.Key.sidebarTextSize.rawValue)
+    private var sidebarTitleSize: Int?
+
+    private var textSize: InterfaceTextSize {
+        sidebarTitleSize.map(InterfaceTextSize.init(titleSize:)) ?? interfaceTextSize
+    }
 
     var body: some View {
         HStack(spacing: 0) {

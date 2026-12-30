@@ -202,7 +202,7 @@ final class TabStrip: NSView, TitlebarAwareHitTestable {
     // MARK: - Dependencies
     private let browserState: BrowserState
     private var cancellables = Set<AnyCancellable>()
-    private var textSizeCancellable: AnyCancellable?
+    private var metricsCancellable: AnyCancellable?
     /// Per-group `objectWillChange` subscriptions. `WebContentGroupInfo`
     /// is a class — its title / color / collapsed mutations don't
     /// republish `BrowserState.$groups`, and tab → group membership
@@ -457,7 +457,9 @@ final class TabStrip: NSView, TitlebarAwareHitTestable {
     /// container stops before it, so tabs scrolled under the button sit
     /// outside the container and get neither clicks nor hover; the layout
     /// still runs over the full width, button included.
-    private let normalContainerTrailingReserve = TabStripMetrics.NewTabButton.size.width + TabStripMetrics.Tab.spacing * 2
+    private var normalContainerTrailingReserve: CGFloat {
+        TabStripMetrics.NewTabButton.size.width + TabStripMetrics.Tab.spacing * 2
+    }
 
     // MARK: - Subviews
     private lazy var newTabButton: NewTabButton = {
@@ -500,6 +502,9 @@ final class TabStrip: NSView, TitlebarAwareHitTestable {
     private static let wheelLineWidth: CGFloat = 16
     private var normalContainerLeading: Constraint?
     private var pinnedOverflowButtonWidthConstraint: Constraint?
+    /// The pinned zone's width as last constrained; its frame trails this
+    /// until the next layout pass.
+    private var pinnedZoneWidth: CGFloat = 0
     /// Transparent space between a cut-off pinned zone and the normal zone.
     private var pinnedZoneGap: CGFloat = 0
 
@@ -532,8 +537,14 @@ final class TabStrip: NSView, TitlebarAwareHitTestable {
         dragController.delegate = self
         groupDragController.delegate = self
         setupUI()
-        textSizeCancellable = NotificationCenter.default.publisher(for: InterfaceTextSize.didChangeNotification)
-            .sink { [weak self] _ in self?.applyInterfaceTextSize() }
+        metricsCancellable = NotificationCenter.default.publisher(for: InterfaceTextSize.didChangeNotification)
+            .merge(with: NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
+                .receive(on: DispatchQueue.main))
+            .map { _ in (InterfaceTextSize.current, TabStripMetrics.isCompact) }
+            .prepend((InterfaceTextSize.current, TabStripMetrics.isCompact))
+            .removeDuplicates(by: ==)
+            .dropFirst()
+            .sink { [weak self] _ in self?.applyMetrics() }
     }
 
     required init?(coder: NSCoder) {
@@ -1548,14 +1559,21 @@ final class TabStrip: NSView, TitlebarAwareHitTestable {
     }
 
     /// Rebuilds every tab and chip view so fonts, chip widths and frames
-    /// pick up the new size.
-    private func applyInterfaceTextSize() {
+    /// pick up the new text size or compact setting.
+    private func applyMetrics() {
         let tabHeight = TabStripMetrics.Strip.tabHeight
         pinnedContainer.snp.updateConstraints { make in
             make.height.equalTo(tabHeight)
         }
         normalContainer.snp.updateConstraints { make in
             make.height.equalTo(tabHeight + TabStripMetrics.Strip.bottomSpacing)
+            make.trailing.equalToSuperview().offset(-normalContainerTrailingReserve)
+        }
+        pinnedOverflowButton.snp.updateConstraints { make in
+            make.height.equalTo(TabStripMetrics.PinnedTab.height)
+        }
+        newTabButton.snp.updateConstraints { make in
+            make.size.equalTo(TabStripMetrics.NewTabButton.size)
         }
         guard isActive else { return }
         deactivate()
@@ -1626,9 +1644,6 @@ final class TabStrip: NSView, TitlebarAwareHitTestable {
         applyingFinalDragCommitLayout = false
 
         pinnedContainer.layer?.backgroundColor = NSColor.clear.cgColor
-        pinnedContainer.snp.updateConstraints { make in
-            make.width.equalTo(0)
-        }
         applyPinnedZone(width: 0, gap: 0)
         newTabButton.frame = .zero
         needsLayout = true
@@ -2202,7 +2217,8 @@ final class TabStrip: NSView, TitlebarAwareHitTestable {
     private func applyPinnedZone(width: CGFloat, gap: CGFloat, buttonWidth: CGFloat = TabStrip.pinnedOverflowButtonWidth) {
         pinnedOverflowButtonWidthConstraint?.update(offset: buttonWidth)
         // Avoid recursive layout caused by constraint updates.
-        if abs(pinnedContainer.frame.width - width) > 0.1 {
+        if abs(pinnedZoneWidth - width) > 0.1 {
+            pinnedZoneWidth = width
             pinnedContainer.snp.updateConstraints { make in
                 make.width.equalTo(width)
             }

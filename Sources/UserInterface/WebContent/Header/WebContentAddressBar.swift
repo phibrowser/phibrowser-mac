@@ -207,6 +207,8 @@ struct WebContentAddressBarView: View {
     private let isProgressVisible: Bool
     private let backgroundColor: Color?
     private let allowsWindowDrag: Bool
+    private let hiddenButtons: HeaderButtons
+    private let itemOrder: [AddressBarItem]
     private let onOpenLocationBar: (NSView?) -> Void
 
     @StateObject private var viewModel: WebContentAddressBarViewModel
@@ -227,7 +229,12 @@ struct WebContentAddressBarView: View {
     @Environment(\.phiTheme) private var theme
     @Environment(\.phiAppearance) private var appearance
     @AppStorage(PhiPreferences.GeneralSettings.interfaceTextSizeKey)
-    private var textSize: InterfaceTextSize = .standard
+    private var interfaceTextSize: InterfaceTextSize = .standard
+    @AppStorage(Tinker.Key.addressBarTextSize.rawValue) private var tinkerTextSize: Int?
+
+    private var textSize: InterfaceTextSize {
+        tinkerTextSize.map(InterfaceTextSize.init(titleSize:)) ?? interfaceTextSize
+    }
 
     private let onAnchorResolved: ((NSView?) -> Void)?
 
@@ -240,6 +247,8 @@ struct WebContentAddressBarView: View {
         isProgressVisible: Bool = false,
         backgroundColor: Color? = nil,
         allowsWindowDrag: Bool = false,
+        hiddenButtons: HeaderButtons = [],
+        itemOrder: [AddressBarItem] = AddressBarItem.allCases,
         onOpenLocationBar: @escaping (NSView?) -> Void,
         onAnchorResolved: ((NSView?) -> Void)? = nil
     ) {
@@ -251,6 +260,8 @@ struct WebContentAddressBarView: View {
         self.isProgressVisible = isProgressVisible
         self.backgroundColor = backgroundColor
         self.allowsWindowDrag = allowsWindowDrag
+        self.hiddenButtons = hiddenButtons
+        self.itemOrder = itemOrder
         self.onOpenLocationBar = onOpenLocationBar
         self.onAnchorResolved = onAnchorResolved
         _viewModel = StateObject(wrappedValue: WebContentAddressBarViewModel(
@@ -260,7 +271,13 @@ struct WebContentAddressBarView: View {
     }
 
     var body: some View {
+        let sides = itemSides
         HStack(spacing: 0) {
+            if !sides.leading.isEmpty {
+                // Hidden like the trailing ones, these would leave an unexplained gap.
+                controls(sides.leading, isShown: true)
+            }
+
             HStack(spacing: 8) {
                 Text(displayText)
                     .font(.system(size: textSize.fontSize(InterfaceTextSize.Base.Font.title)))
@@ -275,22 +292,16 @@ struct WebContentAddressBarView: View {
             .allowsHitTesting(false)
             // The leading padding and the gap before the trailing controls
             // belong to the text region, so the click surface covers every
-            // point left of those controls and none of them.
-            .padding(.leading, 12)
+            // point between the controls and none of them.
+            .padding(.leading, sides.leading.isEmpty ? 12 : 8)
             .padding(.trailing, viewModel.isInPlaceholderMode ? 0 : 8)
             .background(WebContentAddressBarDragSurface(allowsWindowDrag: allowsWindowDrag) {
                 onOpenLocationBar(anchorView)
             })
 
             if !viewModel.isInPlaceholderMode {
-                HStack(spacing: 2) {
-                    readerButton
-                    memoryMenuButton
-                    copyURLButton
-                    menuButton
-                    adaptiveDarkModeButton
-                }
-                .overlay { touchRevealSurface }
+                controls(sides.trailing, isShown: isHoverActive || isMenuShown)
+                    .overlay { touchRevealSurface }
             }
         }
         .frame(height: textSize.rowHeight(InterfaceTextSize.Base.Height.addressBar))
@@ -317,6 +328,29 @@ struct WebContentAddressBarView: View {
             }
         }
         .clipShape(Capsule())
+    }
+
+    /// The controls shown before and after the text.
+    private var itemSides: (leading: [AddressBarItem], trailing: [AddressBarItem]) {
+        guard !viewModel.isInPlaceholderMode else { return ([], []) }
+        let sides = itemOrder.split(separator: .text, omittingEmptySubsequences: false)
+            .map { $0.filter { item in item.button.map { !hiddenButtons.contains($0) } ?? true } }
+        return (sides.first ?? [], sides.last ?? [])
+    }
+
+    private func controls(_ items: [AddressBarItem], isShown: Bool) -> some View {
+        HStack(spacing: 2) {
+            ForEach(items, id: \.self) { item in
+                switch item {
+                case .text: EmptyView()
+                case .reader: readerButton(isShown: isShown)
+                case .siteMemories: memoryMenuButton(isShown: isShown)
+                case .copyURL: copyURLButton(isShown: isShown)
+                case .menu: menuButton(isShown: isShown)
+                case .adaptiveTint: adaptiveDarkModeButton(isShown: isShown)
+                }
+            }
+        }
     }
 
     private var isHoverActive: Bool {
@@ -450,11 +484,11 @@ struct WebContentAddressBarView: View {
     }
 
     @ViewBuilder
-    private var readerButton: some View {
+    private func readerButton(isShown: Bool) -> some View {
         if viewModel.isReaderApplicable {
             ReaderButtonView(
                 isActive: viewModel.isReaderViewActive,
-                isAddressBarHovering: isHoverActive,
+                isAddressBarHovering: isShown,
                 isMenuShown: isMenuShown,
                 action: {
                     anchorView?.window?.customTooltipController.dismissAll()
@@ -474,10 +508,10 @@ struct WebContentAddressBarView: View {
     /// Shown during the tab's announcement, otherwise hover-gated like the
     /// other controls.
     @ViewBuilder
-    private var adaptiveDarkModeButton: some View {
+    private func adaptiveDarkModeButton(isShown: Bool) -> some View {
         // No button in private windows: the choice would persist beyond them.
         if viewModel.adaptiveDarkMode != .inactive, browserState?.isIncognito == false {
-            let isShown = viewModel.isAnnouncingAdaptiveDarkMode || isHoverActive || isMenuShown
+            let isShown = viewModel.isAnnouncingAdaptiveDarkMode || isShown
             AdaptiveDarkModeButtonView(
                 state: viewModel.adaptiveDarkMode,
                 action: { currentTab?.toggleAdaptiveDarkMode() }
@@ -488,7 +522,7 @@ struct WebContentAddressBarView: View {
     }
 
     @ViewBuilder
-    private var memoryMenuButton: some View {
+    private func memoryMenuButton(isShown: Bool) -> some View {
         if let browserState,
            SiteMemoryMenuActions(
             urlString: currentTab?.url ?? "", profileID: browserState.profileId,
@@ -521,8 +555,8 @@ struct WebContentAddressBarView: View {
             .buttonStyle(.plain)
             .background(AddressBarAnchorView { memoryMenuAnchorView = $0 }.allowsHitTesting(false))
             .onHover { isMemoryButtonHovering = $0 }
-            .opacity(isHoverActive || isMenuShown ? 1 : 0)
-            .animation(.easeInOut(duration: 0.15), value: isHoverActive || isMenuShown)
+            .opacity(isShown ? 1 : 0)
+            .animation(.easeInOut(duration: 0.15), value: isShown)
             .accessibilityLabel(title)
             .onAppear(perform: refreshSiteMemoryStatus)
             .onChange(of: currentTab?.url) { refreshSiteMemoryStatus() }
@@ -539,12 +573,12 @@ struct WebContentAddressBarView: View {
     }
 
     @ViewBuilder
-    private var copyURLButton: some View {
+    private func copyURLButton(isShown: Bool) -> some View {
         CopyURLButtonView(
             browserState: browserState,
             currentTab: currentTab,
             showCopyConfirmation: $showCopyConfirmation,
-            isAddressBarHovering: isHoverActive,
+            isAddressBarHovering: isShown,
             isMenuShown: isMenuShown,
             dismissTooltip: {
                 anchorView?.window?.customTooltipController.dismissAll()
@@ -558,7 +592,7 @@ struct WebContentAddressBarView: View {
         }
     }
 
-    private var menuButton: some View {
+    private func menuButton(isShown: Bool) -> some View {
         let config = LottieAnimationViewConfig(
             animationName: "extension-button",
             size: CGSize(width: 22, height: 22),
@@ -586,8 +620,8 @@ struct WebContentAddressBarView: View {
             )
         }
         .frame(width: 24, height: 24)
-        .opacity((isHoverActive || isMenuShown) ? 1 : 0)
-        .animation(.easeInOut(duration: 0.15), value: isHoverActive || isMenuShown)
+        .opacity(isShown ? 1 : 0)
+        .animation(.easeInOut(duration: 0.15), value: isShown)
     }
 
     private func presentAddressBarMenu() {

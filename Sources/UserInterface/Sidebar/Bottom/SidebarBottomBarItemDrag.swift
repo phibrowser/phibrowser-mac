@@ -6,9 +6,34 @@
 import AppKit
 import SwiftUI
 
+/// Items the user can rearrange. `allCases` is their default order.
+protocol ArrangeableItem: RawRepresentable, CaseIterable, Equatable where RawValue == String, AllCases == [Self] {}
+
+extension ArrangeableItem {
+    /// Items missing from the stored order, such as ones added later, take
+    /// their place after their predecessor in the default order.
+    static func order(from storedValue: String) -> [Self] {
+        var order: [Self] = []
+        for item in storedValue.split(separator: ",").compactMap({ Self(rawValue: String($0)) })
+        where !order.contains(item) {
+            order.append(item)
+        }
+        for (index, item) in allCases.enumerated() where !order.contains(item) {
+            let predecessor = allCases[..<index].last { order.contains($0) }
+            let position = predecessor.flatMap { order.firstIndex(of: $0) }.map { $0 + 1 } ?? 0
+            order.insert(item, at: position)
+        }
+        return order
+    }
+
+    static func storedValue(of order: [Self]) -> String {
+        order.map(\.rawValue).joined(separator: ",")
+    }
+}
+
 /// The bottom bar's items, in their default order. The spacer splits the
 /// buttons kept at the window's edge from those beside the page.
-enum SidebarBottomBarItem: String, CaseIterable {
+enum SidebarBottomBarItem: String, ArrangeableItem {
     case profile
     case library
     case archive
@@ -31,26 +56,6 @@ enum SidebarBottomBarItem: String, CaseIterable {
         case .chat: return .sidebarBottomBarShowsChat
         case .cardEntry, .spacer: return nil
         }
-    }
-
-    /// Items missing from the stored order, such as ones added later, take
-    /// their place after their predecessor in the default order.
-    static func order(from storedValue: String) -> [Self] {
-        var order: [Self] = []
-        for item in storedValue.split(separator: ",").compactMap({ Self(rawValue: String($0)) })
-        where !order.contains(item) {
-            order.append(item)
-        }
-        for (index, item) in allCases.enumerated() where !order.contains(item) {
-            let predecessor = allCases[..<index].last { order.contains($0) }
-            let position = predecessor.flatMap { order.firstIndex(of: $0) }.map { $0 + 1 } ?? 0
-            order.insert(item, at: position)
-        }
-        return order
-    }
-
-    static func storedValue(of order: [Self]) -> String {
-        order.map(\.rawValue).joined(separator: ",")
     }
 }
 

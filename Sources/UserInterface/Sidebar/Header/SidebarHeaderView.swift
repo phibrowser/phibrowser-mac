@@ -32,7 +32,7 @@ class SidebarHeaderView: NSView, TitlebarAwareHitTestable {
     ) -> CGFloat {
         if layoutMode == .performance { return 8 }
         if layoutMode == .balanced && edgeToEdgeEnabled {
-            return WebContentConstant.headerHeight / 2 - 12
+            return InterfaceTextSize.current.rowHeight(InterfaceTextSize.Base.Height.webContentHeader) / 2 - 12
         }
         // Balanced centers this row on the page header, which grows with the text size.
         if layoutMode == .balanced {
@@ -44,7 +44,7 @@ class SidebarHeaderView: NSView, TitlebarAwareHitTestable {
     var controlRowTopOffset: CGFloat {
         usesFloatingMetrics ? 8 : Self.controlRowTopOffset(
             for: browserState?.layoutMode ?? .performance,
-            edgeToEdgeEnabled: WebContentLayout(browserState: browserState).edgeToEdgeEnabled
+            edgeToEdgeEnabled: WebContentLayout(browserState: browserState).chromeEdgeToEdgeEnabled
         )
     }
     /// Address bar gap under the nav row, and under the Spaces-switch row.
@@ -63,7 +63,7 @@ class SidebarHeaderView: NSView, TitlebarAwareHitTestable {
         return band + addressViewTopOffsetBelowSpaceSwitch - addressViewTopOffset
     }
     private static var addressViewHeight: CGFloat {
-        InterfaceTextSize.current.rowHeight(InterfaceTextSize.Base.Height.sidebarAddressBar)
+        InterfaceTextSize.sidebar.rowHeight(InterfaceTextSize.Base.Height.sidebarAddressBar)
     }
     /// Header height the sidebar address bar adds below the nav row.
     static var addressRowHeight: CGFloat {
@@ -608,7 +608,7 @@ class SidebarHeaderView: NSView, TitlebarAwareHitTestable {
         sidebarButton.snp.remakeConstraints { make in
             make.top.equalToSuperview().offset(usesFloatingMetrics ? 8 : Self.controlRowTopOffset(
                 for: layoutMode,
-                edgeToEdgeEnabled: WebContentLayout(browserState: browserState).edgeToEdgeEnabled
+                edgeToEdgeEnabled: WebContentLayout(browserState: browserState).chromeEdgeToEdgeEnabled
             ))
             make.size.equalTo(NSSize(width: 24, height: 24))
 
@@ -701,7 +701,7 @@ class SidebarHeaderView: NSView, TitlebarAwareHitTestable {
             .receive(on: DispatchQueue.main)
             .map { [weak browserState] _ -> (Bool, Bool) in
                 let layout = WebContentLayout(browserState: browserState)
-                return (layout.edgeToEdgeEnabled, layout.sidebarOnRight)
+                return (layout.chromeEdgeToEdgeEnabled, layout.sidebarOnRight)
             }
             .removeDuplicates { (previous: (Bool, Bool), current: (Bool, Bool)) in
                 guard previous.0 == current.0 else { return false }

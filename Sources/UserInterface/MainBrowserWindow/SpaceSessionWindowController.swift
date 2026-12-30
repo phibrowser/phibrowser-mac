@@ -1319,7 +1319,7 @@ class SpaceSessionWindowController: BrowserWindowController {
             return
         }
         let textSize = InterfaceTextSize.current
-        guard trafficLightLayout != layout
+        guard !layout.placesTrafficLights(like: trafficLightLayout)
                 || trafficLightTextSize != textSize
                 || trafficLightPositioner == nil else { return }
 

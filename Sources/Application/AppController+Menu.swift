@@ -1639,8 +1639,8 @@ extension AppController {
     }
 
     @objc func toggleBookmarkBar(_ sender: Any?) {
-        let currentValue = PhiPreferences.GeneralSettings.alwaysShowBookmarkBar.loadValue()
-        UserDefaults.standard.set(!currentValue, forKey: PhiPreferences.GeneralSettings.alwaysShowBookmarkBar.rawValue)
+        let layoutMode = PhiPreferences.GeneralSettings.loadLayoutMode()
+        layoutMode.setAlwaysShowsBookmarkBar(!layoutMode.alwaysShowsBookmarkBar)
     }
 
     /// View ▸ Agent Autoview — follow the operating agent's Space while it
@@ -2363,7 +2363,7 @@ extension AppController {
 
         menu.addItem(.separator())
         addPresentedAction(TabAreaContextMenuHelper.newFolderTitle, enabled: !incognito) { controller in
-            TabAreaContextMenuHelper.newSidebarFolder(in: controller.browserState)
+            TabAreaContextMenuHelper.newFolder(in: controller.browserState)
         }
         menu.addItem(.separator())
         addAction(SpaceMenuTitle.delete, enabled: manager.canDeleteSpace(spaceId: id)) {
@@ -3938,23 +3938,21 @@ extension AppController {
             }
         }
 
-        let traditionalLayout = PhiPreferences.GeneralSettings.loadLayoutMode().isTraditional
+        let layoutMode = PhiPreferences.GeneralSettings.loadLayoutMode()
         if item.action == #selector(toggleBookmarkBar(_:)) {
             if let menuItem = item as? NSMenuItem {
-                if !traditionalLayout {
+                if !layoutMode.showsBookmarksInBar {
                     menuItem.isHidden = true
                     return false
                 }
                 menuItem.isHidden = false
-                let isAlwaysShow = PhiPreferences.GeneralSettings.alwaysShowBookmarkBar.loadValue()
-                menuItem.state = isAlwaysShow ? .on : .off
+                menuItem.state = layoutMode.alwaysShowsBookmarkBar ? .on : .off
                 return true
             }
         }
         if item.action == #selector(toggleBookmarkBarOnNewTab(_:)) {
             if let menuItem = item as? NSMenuItem {
-                let isAlwaysShow = PhiPreferences.GeneralSettings.alwaysShowBookmarkBar.loadValue()
-                if !traditionalLayout || isAlwaysShow {
+                if !layoutMode.showsBookmarksInBar || layoutMode.alwaysShowsBookmarkBar {
                     menuItem.isHidden = true
                     return false
                 }

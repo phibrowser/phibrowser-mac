@@ -19,10 +19,13 @@ final class WebContentContainerLayoutModeTests: XCTestCase {
     private var windows: [NSWindow] = []
     private var states: [BrowserState] = []
     private var previousLayout: Any?
+    private var previousCompactTabStrip: Any?
 
     override func setUpWithError() throws {
         previousLayout = UserDefaults.standard.object(forKey: PhiPreferences.GeneralSettings.layoutModeKey)
         PhiPreferences.GeneralSettings.saveLayoutMode(.performance)
+        previousCompactTabStrip = UserDefaults.standard.object(forKey: Tinker.Key.compactTabStrip.rawValue)
+        Tinker.set(nil, for: .compactTabStrip)
     }
 
     override func tearDownWithError() throws {
@@ -32,6 +35,8 @@ final class WebContentContainerLayoutModeTests: XCTestCase {
         UserDefaults.standard.removeObject(forKey: Self.unrelatedKey)
         UserDefaults.standard.set(previousLayout, forKey: PhiPreferences.GeneralSettings.layoutModeKey)
         previousLayout = nil
+        Tinker.set(previousCompactTabStrip, for: .compactTabStrip)
+        previousCompactTabStrip = nil
         let fileManager = FileManager.default
         for directory in tempDirectories {
             try? fileManager.removeItem(at: directory)
@@ -61,6 +66,40 @@ final class WebContentContainerLayoutModeTests: XCTestCase {
         PhiPreferences.GeneralSettings.saveLayoutMode(.performance)
         await drainMainQueue()
         XCTAssertTrue(tabStripBar.isHidden, "performance hides it again")
+    }
+
+    func testTheCompactTabStripResizesAnOpenWindow() async throws {
+        PhiPreferences.GeneralSettings.saveLayoutMode(.comfortable)
+        let tabStripBar = try await makeContainerTabStripBar()
+        let container = try XCTUnwrap(tabStripBar.superview)
+        let strip = try XCTUnwrap(tabStripBar.subviews.compactMap { $0 as? TabStrip }.first)
+        let newTabButton = try XCTUnwrap(strip.subviews.compactMap { $0 as? NewTabButton }.first)
+        try XCTUnwrap(states.last).pinnedTabs = (0..<3).map {
+            Tab(guid: 990 + $0, url: "https://pin\($0).example/", isActive: false, index: $0)
+        }
+        await drainMainQueue()
+        container.layoutSubtreeIfNeeded()
+        // Pinned tabs, their overflow button aside, sit in the strip's first subview.
+        let pinnedZone = try XCTUnwrap(strip.subviews.first)
+        let pinnedWidth = pinnedZone.frame.width
+        XCTAssertGreaterThan(pinnedWidth, 0)
+        let regular = tabStripBar.frame
+
+        Tinker.set(true, for: .compactTabStrip)
+        await drainMainQueue()
+        container.layoutSubtreeIfNeeded()
+        XCTAssertEqual(tabStripBar.frame.height, regular.height - 4)
+        XCTAssertEqual(tabStripBar.frame.maxY, regular.maxY, "the strip's top edge stays")
+        XCTAssertEqual(pinnedZone.frame.size, CGSize(width: pinnedWidth, height: regular.height - 8))
+        XCTAssertEqual(newTabButton.frame.size, CGSize(width: 28, height: 28))
+        XCTAssertEqual(newTabButton.frame.midY, TabStripMetrics.Strip.bottomSpacing + TabStripMetrics.Strip.tabHeight / 2)
+
+        Tinker.set(nil, for: .compactTabStrip)
+        await drainMainQueue()
+        container.layoutSubtreeIfNeeded()
+        XCTAssertEqual(tabStripBar.frame, regular)
+        XCTAssertEqual(pinnedZone.frame.width, pinnedWidth, "the rebuild keeps the pinned zone")
+        XCTAssertEqual(newTabButton.frame.size, CGSize(width: 32, height: 32))
     }
 
     // MARK: - Helpers

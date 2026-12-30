@@ -85,7 +85,7 @@ final class TrafficLightPositioner: NSObject {
     convenience init(window: NSWindow, layout: WebContentLayout) {
         let rowCenter = SpaceSessionWindowController.chromeRowCenter(
             for: layout.layoutMode,
-            edgeToEdgeEnabled: layout.edgeToEdgeEnabled
+            edgeToEdgeEnabled: layout.chromeEdgeToEdgeEnabled
         )
         let edgeCenter: CGFloat? = layout.layoutMode == .balanced ? 22 : nil
         self.init(

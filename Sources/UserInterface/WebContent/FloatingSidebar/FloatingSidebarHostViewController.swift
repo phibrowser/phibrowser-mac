@@ -467,6 +467,9 @@ final class FloatingSidebarHostViewController: NSViewController {
     /// panel moves; an undock starts with it and fades it out. Whenever the
     /// panel covers the column, it then looks like the column.
     private var columnMaterialSheet: NSVisualEffectView?
+    private var panelGlassStyle: AnyCancellable?
+    /// A column on the window's glass (Tinker) looks like the panel already.
+    private var columnUsesMaterial: Bool { Tinker.windowGlass() == nil }
 
     /// The window's own lights, in its titlebar.
     private var titlebarButtons: [NSButton] {
@@ -528,7 +531,7 @@ final class FloatingSidebarHostViewController: NSViewController {
             // as the panel's appear on them; until the collapsed state reaches
             // the titlebar a pass later, both would show a pixel apart. Layer
             // opacity only: showing or hiding them re-tiles the titlebar.
-            columnMaterialSheet?.alphaValue = 1
+            columnMaterialSheet?.alphaValue = columnUsesMaterial ? 1 : 0
             titlebarButtons.forEach { $0.layer?.opacity = 0 }
             panel.isHidden = false
             CATransaction.commit()
@@ -555,7 +558,7 @@ final class FloatingSidebarHostViewController: NSViewController {
     /// Explicit: on an undock the sheet was shown in this same pass and never
     /// drawn, so an implicit fade would start from its old, clear value.
     private func fadeColumnMaterialSheet(in fadesIn: Bool) {
-        guard let sheet = columnMaterialSheet, let layer = sheet.layer else { return }
+        guard columnUsesMaterial, let sheet = columnMaterialSheet, let layer = sheet.layer else { return }
         let fade = CABasicAnimation(keyPath: "opacity")
         fade.fromValue = fadesIn ? 0 : 1
         fade.toValue = fadesIn ? 1 : 0
@@ -1127,7 +1130,13 @@ final class FloatingSidebarHostViewController: NSViewController {
             glass.wantsLayer = true
             glass.contentView = panelContentView
             glass.cornerRadius = 14
-            glass.style = .regular
+            // The same style as the window's while Tinker makes that one glass.
+            glass.style = Tinker.windowGlass()?.style == .clear ? .clear : .regular
+            panelGlassStyle = NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
+                .map { _ in Tinker.windowGlass()?.style == .clear }
+                .removeDuplicates()
+                .receive(on: DispatchQueue.main)
+                .sink { [weak glass] isClear in glass?.style = isClear ? .clear : .regular }
             panelVisualContainer = glass
         } else {
             panelVisualContainer = panelContentView

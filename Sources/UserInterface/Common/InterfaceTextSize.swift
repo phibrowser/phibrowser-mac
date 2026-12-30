@@ -27,13 +27,23 @@ struct InterfaceTextSize: RawRepresentable, Hashable, CaseIterable {
 
     static let allCases = titleSizeRange.map(InterfaceTextSize.init(titleSize:))
 
-    /// Posted after the user picks another size. SwiftUI views can instead
+    /// Posted after the user picks another size, for the whole browser or in Tinker. SwiftUI views can instead
     /// read `PhiPreferences.GeneralSettings.interfaceTextSizeKey` through `@AppStorage`.
     static let didChangeNotification = Notification.Name("PhiInterfaceTextSizeDidChange")
 
     static var current: InterfaceTextSize {
         PhiPreferences.GeneralSettings.loadInterfaceTextSize()
     }
+
+    /// The sidebar's rows and its address bar; Tinker can set it apart.
+    static var sidebar: InterfaceTextSize { Tinker.sidebarTextSize() ?? current }
+
+    /// The address bar in the page header, which the Performance layout does
+    /// not have; Tinker can set it apart.
+    static var addressBar: InterfaceTextSize { Tinker.addressBarTextSize() ?? current }
+
+    /// The Omnibox; Tinker can set it apart.
+    static var omnibox: InterfaceTextSize { Tinker.omniboxTextSize() ?? current }
 
     let titleSize: Int
 
@@ -106,6 +116,7 @@ extension InterfaceTextSize {
             static let inlineRenameField: CGFloat = 22
             static let sidebarAddressBar: CGFloat = 32
             static let tabStripTab: CGFloat = 32
+            static let compactTabStripTab: CGFloat = 28
             static let bookmarkBar: CGFloat = 32
             static let bookmarkFolderPreviewHeader: CGFloat = 48
             /// Title over a "last opened" line.

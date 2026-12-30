@@ -463,9 +463,9 @@ final class AgentTranscriptDockView: NSView {
     }
 
     /// Outer edges follow the page, but the seam between sibling cards stays
-    /// 8pt even when the page no longer contributes its own outer margin.
+    /// 8pt even when the page contributes less than that, or no, outer margin.
     func updateLayout(_ layout: WebContentLayout, leadingInset: CGFloat, trailingInset: CGFloat) {
-        let seamInset = WebContentConstant.edgesSpacing - layout.edgeSpacing
+        let seamInset = max(0, WebContentConstant.edgesSpacing - layout.edgeSpacing)
         wrapperTopConstraint?.update(inset: edge == .bottom ? seamInset : 0)
         wrapperLeadingConstraint?.update(inset: edge == .right ? seamInset : leadingInset)
         wrapperTrailingBottomConstraint?.update(inset: layout.edgeSpacing)

@@ -155,7 +155,7 @@ final class SpaceRootCellView: SidebarCellView {
     }
 
     override func applyInterfaceTextSize() {
-        titleLabel.font = InterfaceTextSize.current.font(InterfaceTextSize.Base.Font.title, weight: .medium)
+        titleLabel.font = InterfaceTextSize.sidebar.font(InterfaceTextSize.Base.Font.title, weight: .medium)
         let metrics = Self.faviconColumnMetrics(iconSize: Self.chevronWidth)
         chevronLeading?.update(offset: metrics.leading)
         titleGap?.update(offset: metrics.titleGap)

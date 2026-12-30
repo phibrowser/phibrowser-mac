@@ -2621,8 +2621,7 @@ class WebContentContainerViewController: NSViewController {
     
     private func updateTitlebarAwareArea() {
         let layout = contentLayout
-        let usesHoverNotch = layout.layoutMode == .performance && layout.edgeToEdgeEnabled
-            && !layout.isFullScreen && browserState?.isKioskWindow == false
+        let usesHoverNotch = layout.usesHoverDragNotch && browserState?.isKioskWindow == false
         let hoverNotchChanged = windowDragNotch.usesHoverNotch != usesHoverNotch
         windowDragNotch.usesHoverNotch = usesHoverNotch
         windowDragNotch.layer?.zPosition = usesHoverNotch ? LayerZIndex.windowDragNotch : 0
@@ -2670,6 +2669,7 @@ class WebContentContainerViewController: NSViewController {
             }
         }
         extensionSidePanelFrameBackdrop?.layer?.cornerRadius = contentLayout.containerCornerRadius
+        extensionSidePanelView?.layer?.cornerRadius = WebContentLayout(browserState: nil).innerCornerRadius
         remakeContentLayout()
         contentContainer.needsLayout = true
     }

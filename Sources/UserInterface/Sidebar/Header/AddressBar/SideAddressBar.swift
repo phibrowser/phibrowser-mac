@@ -795,7 +795,7 @@ class SideAddressBar: NSView {
     }
     
     private func applyTextSize() {
-        textField.font = InterfaceTextSize.current.font(InterfaceTextSize.Base.Font.title)
+        textField.font = InterfaceTextSize.sidebar.font(InterfaceTextSize.Base.Font.title)
         updatePlaceholder()
     }
 

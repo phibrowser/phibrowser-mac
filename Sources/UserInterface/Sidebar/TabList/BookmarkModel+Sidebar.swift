@@ -467,7 +467,7 @@ extension Bookmark: ContextMenuRepresentable {
             return
         }
         let state = windowController.browserState
-        if state.layoutMode != .comfortable {
+        if !state.layoutMode.showsBookmarksInBar {
             // Create an untitled folder and immediately enter inline edit mode.
             let untitledName = NSLocalizedString("sidebar.bookmarkFolder.defaultName", value: "Untitled", comment: "Default name for new bookmark folder")
             state.bookmarkManager.addFolderWithEditing(title: untitledName, to: self)

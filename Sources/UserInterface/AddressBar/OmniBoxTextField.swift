@@ -232,7 +232,7 @@ class OmniBoxTextField: NSView {
     }
 
     private static var inputFont: NSFont {
-        .systemFont(ofSize: InterfaceTextSize.current.omniboxInputFontSize)
+        .systemFont(ofSize: InterfaceTextSize.omnibox.omniboxInputFontSize)
     }
 
     private func setPlaceholder(_ text: String) {

@@ -73,6 +73,7 @@ class PinnedTabViewController: NSViewController {
                 tabItem.configure(
                     with: tab,
                     browserState: browserState,
+                    gridStyle: customLayout.style,
                     themeProvider: browserState?.themeContext ?? ThemeManager.shared
                 )
                 tabItem.itemClicked = { [weak self] tab, modifierFlags in
@@ -430,6 +431,7 @@ class PinnedTabViewController: NSViewController {
             return
         }
         isActive = true
+        customLayout.style = Tinker.pinnedTabGridStyle()
         guard let browserState else {
             #if DEBUG
             loadMockDataIfNeeded()
@@ -560,7 +562,24 @@ class PinnedTabViewController: NSViewController {
             }
             .store(in: &cancellables)
 
+        NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.updateGridStyle() }
+            .store(in: &cancellables)
+
         syncCurrentState()
+    }
+
+    private func updateGridStyle() {
+        let style = Tinker.pinnedTabGridStyle()
+        guard style != customLayout.style else { return }
+        customLayout.style = style
+        // Resized in place: rebuilding the cells of every Space drops frames.
+        for index in 0..<collectionView.numberOfItems(inSection: Section.tabs.rawValue) {
+            let indexPath = IndexPath(item: index, section: Section.tabs.rawValue)
+            (collectionView.item(at: indexPath) as? PinnedTabItem)?.applyGridStyle(style)
+        }
+        updateLayout()
     }
 
     private func reloadExtensionItems() {
@@ -2029,11 +2048,11 @@ extension PinnedTabViewController {
     }
 
     private func pinnedMultiSelectionDragImage(tabIds: [Int], browserState: BrowserState) -> NSImage {
+        let style = customLayout.style
         let layoutSize = customLayout.currentItemSize
-        let imageSize = NSSize(
-            width: max(layoutSize.width, 53),
-            height: max(layoutSize.height, 45)
-        )
+        let imageSize = layoutSize == .zero
+            ? NSSize(width: style.minimumTabWidth, height: style.tabHeight)
+            : layoutSize
         let orderedIds = orderedPinnedMultiSelectionPreviewTabIds(tabIds, browserState: browserState)
         let representativeIds = Array(TabDragCountBadge.visibleRepresentativeTabIds(
             tabIds: orderedIds,
@@ -2051,7 +2070,7 @@ extension PinnedTabViewController {
         NSRect(origin: .zero, size: imageSize).fill()
 
         let iconBoxSize: CGFloat = 24
-        let faviconSize: CGFloat = 18
+        let faviconSize = style.faviconSize
         let stackOffset: CGFloat = 4
         let visibleDepth = CGFloat(max(0, representativeIds.count - 1))
         let stackSize = iconBoxSize + visibleDepth * stackOffset

@@ -126,6 +126,72 @@ struct AISettingView: View {
     }
 }
 
+#if ATHENA_CANARY_TRIAL
+struct AthenaSettingsView: View {
+    @State private var mode = PhiPreferences.AthenaSettings.mode
+    @AppStorage(PhiPreferences.AthenaSettings.openAtStartup.rawValue) private var openAtStartup = true
+    @State private var signedIn = ApplicationState.shared.isAuthenticated
+    @State private var preparingAthena = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 24) {
+            AIContainerView {
+                Picker(selection: Binding(get: { mode }, set: { value in
+                    mode = value
+                    AppController.shared.setTrialAthenaMode(value)
+                })) {
+                    Text(NSLocalizedString("settings.athena.mode.off", value: "Off", comment: "Athena settings - Mode with no AI features in Phi"))
+                        .tag(PhiPreferences.AthenaSettings.Mode.off)
+                    Text(NSLocalizedString("settings.athena.mode.basic", value: "Cloud chat", comment: "Athena settings - Mode with Phi's cloud chat in the sidebar and Athena closed"))
+                        .tag(PhiPreferences.AthenaSettings.Mode.basic)
+                    Text(NSLocalizedString("settings.athena.mode.full", value: "Athena", comment: "Athena settings - Mode that runs Athena and shows its chat in the sidebar"))
+                        .tag(PhiPreferences.AthenaSettings.Mode.full)
+                } label: {
+                    Text(NSLocalizedString("settings.athena.mode", value: "AI in Phi", comment: "Athena settings - Picker between no AI, the cloud chat, and Athena"))
+                }
+                .pickerStyle(.segmented)
+                .accessibilityIdentifier("athena.mode")
+                .padding(.vertical, 12)
+                Divider()
+                Toggle(isOn: $openAtStartup) {
+                    Text(NSLocalizedString("settings.athena.openAtStartup", value: "Open Athena when Phi starts or you sign in", comment: "Athena settings - Switch for automatically launching Athena in signed-in browser sessions"))
+                }
+                .accessibilityIdentifier("athena.openAtStartup")
+                .padding(.vertical, 12)
+                .disabled(mode != .full)
+            }
+            AISectionView(title: NSLocalizedString("settings.athena.appSection", value: "Athena app", comment: "Athena settings - Section with an action to open the companion app")) {
+                AIContainerView {
+                    AINavigationRow(title: NSLocalizedString("settings.athena.openApp", value: "Open Athena", comment: "Athena settings - Open the paired Athena app to use chat or manage its settings"), enabled: mode == .full && signedIn && !preparingAthena) {
+                        AppController.shared.requestTrialAthena(.openWindow)
+                    }
+                    if !signedIn {
+                        Divider()
+                        GuestAILoginPromptRow { LoginController.shared.showLoginWindowFromAccountSettings() }
+                    }
+                }
+                Text(preparingAthena
+                     ? NSLocalizedString("settings.athena.preparing", value: "Preparing Athena…", comment: "Athena settings - Progress while checking or installing the companion")
+                     : NSLocalizedString("settings.athena.appSettingsHint", value: "When you choose Athena, Phi installs it for your account. In Athena, press ⌘, to open its settings.", comment: "Athena settings - Explains on-demand installation and how to open the companion settings"))
+                    .font(.system(size: 12))
+                    .themedForeground(.textSecondary)
+            }
+            Spacer()
+        }
+        .toggleStyle(.switch)
+        .themedTint(.themeColor)
+        .padding(36)
+        .frame(width: 680, height: 561, alignment: .topLeading)
+        .themedBackground(PhiPreferences.fixedWindowBackground)
+        .onReceive(AppController.shared.$preparingTrialAthena) { preparingAthena = $0 }
+        .onAppear { signedIn = ApplicationState.shared.isAuthenticated }
+        .onReceive(NotificationCenter.default.publisher(for: .browserAccessStateDidChange).receive(on: DispatchQueue.main)) { _ in
+            signedIn = ApplicationState.shared.isAuthenticated
+        }
+    }
+}
+#endif
+
 // MARK: - AI Master Controls
 
 private struct AIMasterControlSection: View {

@@ -18,6 +18,22 @@ import Settings
 import PostHog
 import PhiDataCore
 
+extension ApplicationState {
+    @MainActor
+    static var isAthenaBackgroundHidden: Bool {
+        launchRole.startsHidden && (NSApp as? PhiBackgroundApplication)?.promoted != true
+    }
+
+    @MainActor
+    static func promoteAthenaBrowser() -> Bool {
+        guard !launchRole.isDocument else { return false }
+        guard isAthenaBackgroundHidden else { return true }
+        guard let app = NSApp as? PhiBackgroundApplication, app.promoteBrowser() else { return false }
+        AppController.shared?.didPromoteAthenaBrowser()
+        return true
+    }
+}
+
 @objc class AppController: NSObject, NSApplicationDelegate {
     @IBOutlet var window: NSWindow!
     @objc static private(set)var shared: AppController!
@@ -106,6 +122,8 @@ import PhiDataCore
     private var pendingHotKioskPresentationWorkItem: DispatchWorkItem?
     private var screenshotExportTerminationTask: Task<Void, Never>?
     private var hasFinishedLaunching = false
+    private var pendingBrowserReopen = false
+    private var confirmedAthenaQuit = false
     private var crashFeedbackCoordinator: CrashFeedbackCoordinator?
     /// Cached in `applicationWillFinishLaunching`; weak — owned by `ChromiumLauncher`, not AppController.
     private weak var chromiumBridge: (any PhiChromiumBridgeProtocol)?
@@ -130,15 +148,79 @@ import PhiDataCore
         // window-state restoration is redundant here; turning it off makes
         // restored windows come back as normal windows. Set in `init` (before
         // `applicationWillFinishLaunching`) so it lands before AppKit reads it.
-        UserDefaults.standard.set(false, forKey: "NSQuitAlwaysKeepsWindows")
+        ApplicationState.launchRole.disableWindowRestoration()
     }
     
+    @MainActor
+    fileprivate func didPromoteAthenaBrowser() {
+        #if !PHI_OSS_BUILD && !DEBUG
+        // A URL may arrive before applicationDidFinishLaunching sets up updates.
+        if hasFinishedLaunching && !ApplicationState.launchRole.isDisposable && updater == nil { setupSparkle() }
+        #endif
+    }
+
+    /// A normal Phi quit destroys the WebContents in Athena's hidden window.
+    /// Give the person a chance to keep Phi alive before closing the tabs
+    /// they are using in Athena. Paired updates drain Athena through
+    /// `holdForPairedUpdate` and skip this user-quit warning.
+    @MainActor
+    @objc(confirmAthenaPagesBeforeQuit)
+    func confirmAthenaPagesBeforeQuit() -> Bool {
+        if confirmedAthenaQuit { return true }
+        guard AgentDirectChannelRegistry.shared.hasActiveAthenaPages else { return true }
+        #if ATHENA_CANARY_TRIAL
+        guard pairedUpdate == .idle else { return true }
+        #endif
+        let alert = NSAlert()
+        alert.messageText = NSLocalizedString(
+            "common.quitConfirmation.title", value: "Are you sure you want to quit Phi?",
+            comment: "Quit confirmation title")
+        alert.informativeText = NSLocalizedString(
+            "athena.quit.pages.message",
+            value: "Quitting Phi will also close all Phi tabs in Athena.",
+            comment: "Quit confirmation explaining what happens to Phi tabs in Athena")
+        alert.addButton(withTitle: NSLocalizedString(
+            "common.quitConfirmation.quitButton", value: "Quit", comment: "Quit"))
+        alert.addButton(withTitle: NSLocalizedString(
+            "common.quitConfirmation.cancelButton", value: "Cancel", comment: "Cancel"))
+        // A modal quit from AppKit can block the main queue which answers
+        // sidebar commands. Keep a slow decision from expiring those requests.
+        let channels = AgentDirectChannelRegistry.shared
+        channels.sidebarQuitPrompt(visible: true)
+        defer { channels.sidebarQuitPrompt(visible: false) }
+        #if ATHENA_LIVE_QA
+        // The signed, disposable browser has no UI. Its parent may request
+        // one refusal before checking the confirmed quit on the same tabs.
+        if ApplicationState.launchRole == .backgroundFixture {
+            let cancel = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+                .appendingPathComponent("cancel-quit")
+            if FileManager.default.fileExists(atPath: cancel.path) {
+                try? FileManager.default.removeItem(at: cancel)
+                return false
+            }
+            // Outlast the five-second sidebar poll deadline on the main queue.
+            Thread.sleep(forTimeInterval: 6)
+            confirmedAthenaQuit = true
+            return true
+        }
+        #endif
+        let confirmed = alert.runModal() == .alertFirstButtonReturn
+        confirmedAthenaQuit = confirmed
+        return confirmed
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
+        if ApplicationState.launchRole.isDisposable {
+            // No login, token recovery, telemetry, updates or Agent listener.
+            ChromiumLauncher.sharedInstance().bridge?.applicationDidFinishLaunching(notification)
+            hasFinishedLaunching = true
+            return
+        }
         // Resolve the synchronous browser-access gate before Chromium asks
         // whether its windows may be shown. The async refresh below can still
         // recover a fresher shared credential snapshot afterwards.
         resolveBrowserAccessFromAuthentication(checkChromiumLaunchStatus: true)
-        if ApplicationState.shared.isGuest || !PhiBuildCapabilities.supportsAI {
+        if ApplicationState.shared.isGuest || !PhiBuildCapabilities.supportsAuthentication {
             GuestModePreferences.disableAI()
         }
         let permitsSentinelLaunch: Bool
@@ -160,12 +242,28 @@ import PhiDataCore
             permitsSentinelLaunch = true
         }
         
+        #if ATHENA_CANARY_TRIAL
+        PhiPreferences.AthenaSettings.publishBrowserAI(PhiPreferences.AthenaSettings.browserAIEnabled)
+        #if !NIGHTLY_BUILD
+        // Requests for Athena queue behind this operation.
+        trialAthenaOperation = Task { @MainActor in
+            replacedSentinelStopped = await SentinelHelper.stopReplacedSentinel()
+        }
+        #endif
+        #endif
         ChromiumLauncher.sharedInstance().bridge?.applicationDidFinishLaunching(notification)
         hasFinishedLaunching = true
         // The data core (docs/phi-data-core.md) is linked in every build. This
         // call is stateless and opens no store.
         if let core = try? CoreClient.info() {
             AppLogInfo("[PhiDataCore] linked: ABI \(core.abiMajor).\(core.abiMinor), host schema \(core.hostSchema), data schema \(core.dataSchema)")
+        }
+        if pendingBrowserReopen {
+            pendingBrowserReopen = false
+            DispatchQueue.main.async { [weak self] in
+                guard let self, ApplicationState.isAthenaBackgroundHidden else { return }
+                _ = self.applicationShouldHandleReopen(NSApp, hasVisibleWindows: false)
+            }
         }
         MainActor.assumeIsolated {
             tabArchiveCoordinator.start()
@@ -193,7 +291,7 @@ import PhiDataCore
         ASWebAuthenticationSessionWebBrowserSessionManager.shared.sessionHandler = self
         
         #if !PHI_OSS_BUILD && !DEBUG
-        setupSparkle()
+        if !ApplicationState.isAthenaBackgroundHidden { setupSparkle() }
         #endif
         setupKinfisherCache()
         
@@ -286,6 +384,16 @@ import PhiDataCore
                                                object: nil)
         kioskGlobalShortcutRegistrar.start()
         
+        #if ATHENA_CANARY_TRIAL
+        if permitsSentinelLaunch {
+            reconcileTrialAthenaSession()
+            if !ApplicationState.isAthenaBackgroundHidden,
+               UserDefaults.standard.string(forKey: Self.resumeAthenaKey) != nil {
+                UserDefaults.standard.removeObject(forKey: Self.resumeAthenaKey)
+                requestTrialAthena(.resumeAfterUpdate)
+            }
+        }
+        #else
         if permitsSentinelLaunch,
            ApplicationState.shared.isAuthenticated {
             AuthenticatedSentinelSessionLifecycle.reconcile()
@@ -301,10 +409,334 @@ import PhiDataCore
                 )
             }
         }
+        #endif
     }
+
+    #if ATHENA_CANARY_TRIAL
+    @MainActor var pairedUpdate = PairedUpdateState.idle
+    @MainActor private var pendingPairedQuit: Task<Void, Never>?
+    private static let resumeAthenaKey = "PhiResumeAthenaAfterPairedUpdate"
+
+    @MainActor
+    func cancelPairedUpdate() {
+        let restore = pairedUpdate == .released && UserDefaults.standard.string(forKey: Self.resumeAthenaKey) != nil
+        pairedUpdate = pairedUpdate.next(.cancelled)
+        pendingPairedQuit?.cancel()
+        if restore {
+            UserDefaults.standard.removeObject(forKey: Self.resumeAthenaKey)
+            requestTrialAthena(.resumeAfterUpdate)
+        }
+    }
+
+    // Chromium can quit without calling applicationShouldTerminate. Hold
+    // the original request before forwarding it into the browser.
+    @MainActor @objc(holdForPairedUpdate:)
+    func holdForPairedUpdate(_ completion: @escaping (Bool) -> Void) -> Bool {
+        guard pairedUpdate == .staged else { return pairedUpdate == .draining }
+        pairedUpdate = pairedUpdate.next(.terminate)
+        trialAthenaSessionGeneration += 1
+        trialAthenaPreparation?.cancel()
+        let previous = trialAthenaOperation
+        pendingPairedQuit = Task { @MainActor in
+            defer { pendingPairedQuit = nil }
+            var stopped = false
+            do {
+                await previous?.value
+                try Task.checkCancellation()
+                stopped = try await stopTrialAthena()
+                let identifiers = [AthenaCanaryInstaller.identifier,
+                                   AthenaPairIdentity.pageGuestIdentifier]
+                let deadline = ContinuousClock.now + .seconds(10)
+                while identifiers.contains(where: { id in
+                    NSRunningApplication.runningApplications(withBundleIdentifier: id).contains { !$0.isTerminated }
+                }) {
+                    guard ContinuousClock.now < deadline else { throw POSIXError(.ETIMEDOUT) }
+                    try await Task.sleep(for: .milliseconds(100))
+                }
+                try Task.checkCancellation()
+                guard pairedUpdate == .draining else { throw CancellationError() }
+                if stopped {
+                    UserDefaults.standard.set(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion"),
+                                              forKey: Self.resumeAthenaKey)
+                }
+                pairedUpdate = pairedUpdate.next(.drained)
+                AppLogInfo("Paired update: companion and its hosts have exited")
+                completion(true)
+            } catch {
+                pairedUpdate = pairedUpdate.next(.refused)
+                AppLogWarn("Paired update: companion quit did not complete")
+                completion(false)
+                if stopped { requestTrialAthena(.resumeAfterUpdate) }
+                reportTrialAthenaQuitFailure()
+            }
+        }
+        return true
+    }
+
+    private var trialAthenaOperation: Task<Void, Never>?
+    #if !NIGHTLY_BUILD
+    /// Whether the replaced 2.x's Sentinel is gone, as found at launch. Athena
+    /// never runs beside it on the same account.
+    private var replacedSentinelStopped = false
+    #endif
+    private var trialAthenaPreparation: Task<AthenaCanaryInstaller.Prepared, Error>?
+    private var trialAthenaSessionGeneration = 0
+    @Published private(set) var preparingTrialAthena = false
+
+    @MainActor
+    private func reconcileTrialAthenaSession(onlyIfChanged: Bool = false) {
+        guard !ApplicationState.launchRole.isDisposable else { return }
+        let change = ApplicationState.shared.reconcileTrialIdentity(subject: AccountController.shared.account?.userID)
+        if onlyIfChanged && change == .unchanged { return }
+        applyTrialAthenaExtensionPolicy(change)
+        // Keep Sidecar's login generation current even before promotion.
+        // The hidden browser's parent already owns the companion lifecycle.
+        guard !ApplicationState.isAthenaBackgroundHidden else { return }
+        guard PhiPreferences.AthenaSettings.mode == .full else { return }
+        switch change {
+        case .unchanged, .switched:
+            break
+        case .signedOut:
+            requestTrialAthena(.quit)
+        case .signedIn:
+            requestTrialAthena(PhiPreferences.AthenaSettings.openAtStartup.loadValue() ? .startInBackground : .installOnly)
+        }
+    }
+
+    @MainActor
+    func setTrialAthenaMode(_ mode: PhiPreferences.AthenaSettings.Mode) {
+        PhiPreferences.AthenaSettings.mode = mode
+        applyTrialAthenaExtensionPolicy()
+        requestTrialAthena(mode == .full ? .startInBackground : .quit)
+    }
+
+    @MainActor
+    private func applyTrialAthenaExtensionPolicy(_ change: ApplicationState.TrialIdentityChange = .unchanged) {
+        let bridge = ChromiumLauncher.sharedInstance().bridge
+        let enabled = PhiPreferences.AthenaSettings.browserAIEnabled
+        PhiPreferences.AthenaSettings.publishBrowserAI(enabled)
+        // The Chat button's mark is one login's, in Athena mode only. Sidecar
+        // reads the next login's count after the broadcast below.
+        if change != .unchanged || !PhiPreferences.AthenaSettings.athenaActive {
+            ChatAttentionStore.shared.clear()
+        }
+        if enabled { bridge?.enablePhiExtensions() }
+        if change != .unchanged {
+            // Send before disabling Sidecar or creating a replacement panel. The
+            // broadcast carries no account or selection data.
+            _ = bridge?.broadcastMessageToExtensions(withType: "athenaSidebarIdentityChanged", payload: "{}")
+        }
+        for window in BrowserWindowControllersManager.shared.getAllWindows() {
+            window.browserState.applyTrialSidebarPolicy(enabled: enabled, identity: change)
+        }
+        if !enabled { bridge?.disablePhiExtensions(false) }
+        bridge?.nativeSettingsChanged(PhiPreferences.AISettings.buildConfig())
+    }
+
+    enum TrialAthenaRequest {
+        case installOnly, startInBackground, openWindow, quit, resumeAfterUpdate
+
+        @MainActor var mayStart: Bool {
+            // Restore an independently running companion even in basic mode.
+            // This never enables Sidecar, grants a session or changes the mode.
+            if self == .resumeAfterUpdate && PhiPreferences.AthenaSettings.mode == .basic {
+                return true
+            }
+            return PhiPreferences.AthenaSettings.athenaActive
+        }
+    }
+
+    /// Athena stops its Runner asynchronously on quit. Serialize requests so
+    /// switching it back on waits for the previous instance to finish exiting.
+    @MainActor
+    func requestTrialAthena(_ request: TrialAthenaRequest) {
+        guard pairedUpdate.permitsLaunch else { return }
+        if request == .quit {
+            trialAthenaSessionGeneration += 1
+            trialAthenaPreparation?.cancel()
+        }
+        let generation = trialAthenaSessionGeneration
+        let previous = trialAthenaOperation
+        trialAthenaOperation = Task { @MainActor in
+            await previous?.value
+            let id = AthenaCanaryInstaller.identifier
+            if request == .quit {
+                do {
+                    _ = try await stopTrialAthena()
+                } catch {
+                    reportTrialAthenaQuitFailure()
+                }
+                return
+            }
+            guard generation == trialAthenaSessionGeneration, request.mayStart else { return }
+            #if !NIGHTLY_BUILD
+            guard replacedSentinelStopped else {
+                reportReplacedSentinel()
+                return
+            }
+            #endif
+            let preparation = Task.detached(priority: .userInitiated) {
+                try await AthenaCanaryInstaller.prepare(runningInstance: {
+                    await self.runningTrialAthena()
+                }) { build in
+                    try await self.stopTrialAthena(olderThan: build)
+                }
+            }
+            trialAthenaPreparation = preparation
+            preparingTrialAthena = true
+            defer {
+                trialAthenaPreparation = nil
+                preparingTrialAthena = false
+            }
+            do {
+                let prepared = try await preparation.value
+                guard generation == trialAthenaSessionGeneration, request.mayStart,
+                      request != .installOnly || prepared.stoppedOlderInstance else { return }
+                let configuration = NSWorkspace.OpenConfiguration()
+                if request != .openWindow {
+                    guard NSRunningApplication.runningApplications(withBundleIdentifier: id).isEmpty else { return }
+                    configuration.activates = false
+                    // Athena's login-item launch path starts its services with the library window closed.
+                    let event = NSAppleEventDescriptor(eventClass: AEEventClass(kCoreEventClass),
+                                                       eventID: AEEventID(kAEOpenApplication),
+                                                       targetDescriptor: nil,
+                                                       returnID: AEReturnID(kAutoGenerateReturnID),
+                                                       transactionID: AETransactionID(kAnyTransactionID))
+                    event.setParam(NSAppleEventDescriptor(boolean: true), forKeyword: keyAELaunchedAsLogInItem)
+                    configuration.appleEvent = event
+                }
+                _ = try await NSWorkspace.shared.openApplication(at: prepared.url, configuration: configuration)
+            } catch {
+                guard generation == trialAthenaSessionGeneration, request.mayStart else { return }
+                AppLogError("Athena preparation or launch failed: \(error)")
+                if case AthenaCanaryInstaller.Failure.newerIncompatibleCompanion = error {
+                    reportTrialAthenaError(String(format: NSLocalizedString("settings.athena.newerIncompatible",
+                        value: "A newer %1$@ uses a different browser setup. Update %2$@ before opening Athena.",
+                        comment: "Athena settings - Never overwrite a newer incompatible companion. %1$@ is the Athena app's name, %2$@ the browser's name"),
+                        AthenaPairIdentity.appName, AthenaPairIdentity.browserName))
+                    return
+                }
+                reportTrialAthenaError(String(format: NSLocalizedString("settings.athena.openFailed", value: "Phi could not prepare or open %@. Choose Open Athena to try again.", comment: "Athena settings - Error after installation or launch fails, with a retry action. %@ is the Athena app's name"), AthenaPairIdentity.appName))
+            }
+        }
+    }
+
+    /// The built-in Sidecar's request from its notice that Athena is not
+    /// reached (`sidecar.openAthena`). The answer says only whether the
+    /// request was taken: the sidebar sees Athena come up by connecting.
+    @MainActor
+    func openTrialAthena(for context: ExtensionMessageContext) -> String {
+        struct Request: Decodable {
+            let session: UUID
+        }
+        guard context.senderId == SidecarAIOutputStateStore.extensionId,
+              let request = try? JSONDecoder().decode(Request.self, from: Data(context.payload.utf8)),
+              ApplicationState.shared.ownsTrialSidebarSession(request.session),
+              PhiPreferences.AthenaSettings.athenaActive else {
+            return #"{"error":"unavailable"}"#
+        }
+        // The sidebar needs Athena's services, not its window: an Athena that
+        // is not running starts as it does at sign-in. One that runs and is
+        // still not reached shows its window, which says how its start goes.
+        let running = !NSRunningApplication
+            .runningApplications(withBundleIdentifier: AthenaCanaryInstaller.identifier).isEmpty
+        requestTrialAthena(running ? .openWindow : .startInBackground)
+        return "{}"
+    }
+
+    /// The bundle of an Athena that runs and passes the signing requirement,
+    /// wherever it runs from.
+    @MainActor
+    private func runningTrialAthena() async -> URL? {
+        let id = AthenaCanaryInstaller.identifier
+        for app in NSRunningApplication.runningApplications(withBundleIdentifier: id) where !app.isTerminated {
+            let pid = app.processIdentifier
+            guard let url = app.bundleURL, await Task.detached(priority: .utility, operation: {
+                AgentPeerIdentity.verifiesRunningCompanion(pid: pid, identifier: id)
+            }).value else { continue }
+            return url
+        }
+        return nil
+    }
+
+    @MainActor
+    private func stopTrialAthena(olderThan build: UInt64? = nil) async throws -> Bool {
+        let id = AthenaCanaryInstaller.identifier
+        let candidates = Set(AthenaCanaryInstaller.candidateURLs.map { $0.resolvingSymlinksInPath() })
+        var stopped = false
+        for app in NSRunningApplication.runningApplications(withBundleIdentifier: id) {
+            if app.isTerminated { continue }
+            guard let url = app.bundleURL else { throw CocoaError(.fileReadUnknown) }
+            // A downloaded Athena may be running from a read-only App Translocation
+            // mount. Verify the running code before asking that instance to quit.
+            let pid = app.processIdentifier
+            guard await Task.detached(priority: .utility, operation: {
+                AgentPeerIdentity.verifiesRunningCompanion(pid: pid, identifier: id)
+            }).value else {
+                // A process that exited during verification no longer blocks the swap.
+                if app.isTerminated || build == nil { continue }
+                throw CocoaError(.fileReadNoPermission)
+            }
+            if let build {
+                if try AthenaCanaryInstaller.Build(at: url).reusable(for: build) { continue }
+            } else if !candidates.contains(url.resolvingSymlinksInPath()) && !url.pathComponents.contains("AppTranslocation") {
+                continue
+            }
+            try Task.checkCancellation()
+            guard app.terminate() || app.isTerminated else { throw CocoaError(.userCancelled) }
+            let deadline = ContinuousClock.now + .seconds(65)
+            while !app.isTerminated && ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(200))
+            }
+            guard app.isTerminated else { throw POSIXError(.ETIMEDOUT) }
+            stopped = true
+        }
+        return stopped
+    }
+
+    @MainActor
+    private func reportTrialAthenaQuitFailure() {
+        reportTrialAthenaError(NSLocalizedString("settings.athena.quitFailed", value: "Athena is still running. Quit it from the Athena menu.", comment: "Athena settings - Error when Athena does not finish quitting"))
+    }
+
+    #if !NIGHTLY_BUILD
+    /// Nothing else tells someone who never opens Settings why Athena is missing.
+    @MainActor
+    private func reportReplacedSentinel() {
+        let message = NSLocalizedString("settings.athena.replacedSentinelRunning", value: "Phi Sentinel from your previous version of Phi is still running, so Athena can’t start yet. Wait a few minutes, then quit and reopen Phi. If this keeps happening, restart your Mac.", comment: "Athena - Error when the background app of the replaced Phi 2.x does not quit; shown in a browser window, or in Settings when it is open")
+        reportTrialAthenaError(message)
+        guard settingsWindowController?.window?.isVisible != true else { return }
+        OverlayToastCenter.shared.show(
+            title: NSLocalizedString("settings.athena.notStarted", value: "Athena didn’t start", comment: "Athena - Title of the notice in a browser window when Athena could not be started"),
+            message: message, duration: 20)
+    }
+    #endif
+
+    @MainActor
+    private func reportTrialAthenaError(_ message: String) {
+        AppLogError("Athena: \(message)")
+        guard let window = settingsWindowController?.window, window.isVisible else { return }
+        let alert = NSAlert()
+        alert.messageText = message
+        alert.beginSheetModal(for: window)
+    }
+    #endif
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         bindChromiumBridgeIfNeeded()
+        if ApplicationState.launchRole.isDisposable {
+            UserDefaultsRegistration.registerDefaults()
+            MainActor.assumeIsolated { _ = SpaceManager.shared }
+            chromiumBridge?.applicationWillFinishLaunching(notification)
+            return
+        }
+
+        #if ATHENA_CANARY_TRIAL
+        #if !NIGHTLY_BUILD
+        PhiPreferences.AthenaSettings.adoptSavedAIChoice(isGuest: ApplicationState.shared.isGuest)
+        #endif
+        PhiPreferences.AthenaSettings.publishBrowserAI(false)
+        #endif
 
         // Register defaults before any settings are read.
         UserDefaultsRegistration.registerDefaults()
@@ -419,6 +851,8 @@ import PhiDataCore
                 .prepareForPhiTermination()
         }
         MemoryUsageMonitor.shared.stop()
+        // Only this callback is past every veto, including beforeunload.
+        MainActor.assumeIsolated { AgentDirectChannelRegistry.shared.notifySidebarQuit() }
         AgentCDPListener.shared.stop()
         // Every core mount closes before the process exits, bounded as the
         // clear-data path is (docs/phi-data-core.md, "Closing at termination").
@@ -434,6 +868,9 @@ import PhiDataCore
     
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         AppLogInfo("-----------------------------  Quitting: \(Self.makeClientString()) ------------------------------")
+        if !MainActor.assumeIsolated({ confirmAthenaPagesBeforeQuit() }) {
+            return .terminateCancel
+        }
         // Note: on Cmd+Q this fires AFTER Chromium's window teardown; the restore
         // snapshot is frozen earlier, in phiWillTryToTerminateApplicationNotification.
         // Re-assert here as a backstop for any quit path that reaches this hook.
@@ -447,6 +884,9 @@ import PhiDataCore
             MainActor.assumeIsolated { resumeTerminationAfterConfirmedExports() }
             return .terminateLater
         }
+        #if ATHENA_CANARY_TRIAL
+        if MainActor.assumeIsolated({ holdForPairedUpdate { sender.reply(toApplicationShouldTerminate: $0) } }) { return .terminateLater }
+        #endif
         return .terminateNow
     }
     
@@ -466,6 +906,9 @@ import PhiDataCore
         }
         guard Self.inFlightBookmarkExportWrites == 0 else { return }
         Self.bookmarkExportTerminationPending = false
+        #if ATHENA_CANARY_TRIAL
+        if holdForPairedUpdate({ NSApp.reply(toApplicationShouldTerminate: $0) }) { return }
+        #endif
         NSApp.reply(toApplicationShouldTerminate: true)
     }
 
@@ -489,6 +932,18 @@ import PhiDataCore
         if CallbackForegroundReturn.consumeReopenSuppression() {
             AppLogInfo("reopen: ignored, sent by the sign-in callback's activation")
             return false
+        }
+        if ApplicationState.isAthenaBackgroundHidden {
+            // A hidden background browser is only exposed through an explicit
+            // user-facing reopen or handback.
+            guard ApplicationState.launchRole.promotesOnReopen else { return false }
+            guard hasFinishedLaunching else {
+                pendingBrowserReopen = true
+                return false
+            }
+            guard ApplicationState.promoteAthenaBrowser() else { return false }
+            // A reopen asks for the user's browser. Only an authenticated
+            // handback can promote a private sidebar window.
         }
         let canUseBrowser = !PhiBuildCapabilities.supportsAuthentication
             || ApplicationState.shared.canUseBrowser
@@ -515,6 +970,9 @@ import PhiDataCore
             // window takes key instead and macOS moves to its desktop.
             if PictureInPictureActivationHandOff.shared.applicationShouldHandleReopen() {
                 return false
+            }
+            if SpaceManager.shared.revealBorrowedSidebarWindowOnBrowserReopen() {
+                return true
             }
             // With no surviving browser window, spawn the persisted
             // last-active Space ourselves instead of letting Chromium's
@@ -568,6 +1026,20 @@ import PhiDataCore
                                     source: ExternalOpenSource,
                                     returnApplication: NSRunningApplication? = nil) {
         let steps = source.steps
+        if PhiBuildCapabilities.supportsAuthentication,
+           steps.resumesBrowserAuthentication {
+            for url in urls where AuthManager.shared.resumeExternalBrowserAuthentication(with: url) {
+                return
+            }
+        }
+
+        // Launch Services can deliver an ordinary URL or file without a
+        // reopen. Lift the hidden shell gate before login or window routing,
+        // while leaving background opens under macOS activation policy.
+        if ApplicationState.isAthenaBackgroundHidden,
+           ApplicationState.launchRole.promotesForExternalOpen(urls),
+           !ApplicationState.promoteAthenaBrowser() { return }
+
         // Before the login gate, as macOS does for another application's
         // link unless that link was opened in the background
         // (`ExternalOpenSource.Steps.activatesPhi`). Only the legacy call
@@ -575,12 +1047,6 @@ import PhiDataCore
         if steps.activatesPhi, !NSApp.isActive {
             AppLogDebug("[coldopen] activating Phi for a Phi Chat open")
             NSApp.activate(ignoringOtherApps: true)
-        }
-        if PhiBuildCapabilities.supportsAuthentication,
-           steps.resumesBrowserAuthentication {
-            for url in urls where AuthManager.shared.resumeExternalBrowserAuthentication(with: url) {
-                return
-            }
         }
 
         // AppKit delivers launch URLs between `applicationWillFinishLaunching`
@@ -1329,9 +1795,10 @@ import PhiDataCore
     }
     
     func application(_ application: NSApplication, continue userActivity: NSUserActivity, restorationHandler: @escaping ([any NSUserActivityRestoring]) -> Void) -> Bool {
-        if PhiPreferences.GeneralSettings.openExternalLinksInKiosk.loadValue(),
-           userActivity.activityType == NSUserActivityTypeBrowsingWeb,
-           let url = userActivity.webpageURL {
+        if userActivity.activityType == NSUserActivityTypeBrowsingWeb,
+           let url = userActivity.webpageURL,
+           PhiPreferences.GeneralSettings.openExternalLinksInKiosk.loadValue() ||
+            (ApplicationState.isAthenaBackgroundHidden && ApplicationState.launchRole.promotesForExternalOpen([url])) {
             // Handoff is not an Apple event open, so it has no sender.
             handleExternalOpen(application, urls: [url], sourceAppBundleId: nil,
                                source: .system)
@@ -1360,6 +1827,13 @@ import PhiDataCore
 
     @MainActor
     @objc func phiDidCancelTerminateApplicationNotification(_ notification: Notification) {
+        confirmedAthenaQuit = false
+        #if ATHENA_CANARY_TRIAL
+        if pairedUpdate == .released {
+            cancelPairedUpdate()
+            pairedUpdate = pairedUpdate.next(.stage)
+        }
+        #endif
         // Posted (synchronously, main thread) by phi_app_controller_mac.mm when a
         // beforeunload prompt answered "stay" calls off a quit it had announced
         // above. No window has closed by then — Chromium asks every window's
@@ -1410,8 +1884,17 @@ import PhiDataCore
     }
 
     @objc private func browserAccessStateDidChange(_ notification: Notification) {
+        #if ATHENA_CANARY_TRIAL
+        // Browser access is published synchronously on main. Sign-out closes
+        // windows in this same turn; do not wait for UserDefaults or a Task.
+        MainActor.assumeIsolated {
+            if hasFinishedLaunching { reconcileTrialAthenaSession() }
+        }
+        #endif
         Task { @MainActor in
+            #if !ATHENA_CANARY_TRIAL
             AuthenticatedSentinelSessionLifecycle.reconcile()
+            #endif
             guard ApplicationState.shared.canUseBrowser,
                   !ApplicationState.shared
                     .isGuestAccountPromotionInProgress else {
@@ -1443,7 +1926,16 @@ import PhiDataCore
     }
 
     @objc private func mainAccountChanged(_ notification: Notification) {
+        #if ATHENA_CANARY_TRIAL
+        let wasSignedIn = ApplicationState.shared.isAuthenticated
+        #endif
         resolveBrowserAccessFromAuthentication(checkChromiumLaunchStatus: false)
+        #if ATHENA_CANARY_TRIAL
+        // A direct A -> B switch does not publish a browser-access edge.
+        if wasSignedIn && ApplicationState.shared.isAuthenticated && hasFinishedLaunching {
+            MainActor.assumeIsolated { reconcileTrialAthenaSession(onlyIfChanged: true) }
+        }
+        #endif
     }
 
     private func bindChromiumBridgeIfNeeded() {

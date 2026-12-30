@@ -229,7 +229,7 @@ enum AuthenticatedSentinelSessionLifecycle {
         launchOnLogin: Bool =
             PhiPreferences.AISettings.launchSentinelOnLogin.loadValue()
     ) {
-        guard PhiBuildCapabilities.supportsAI else { return }
+        guard PhiBuildCapabilities.supportsAI, !PhiBuildCapabilities.usesAthenaCanary else { return }
         let browserAccessState =
             ApplicationState.shared.browserAccessState
         let isAuthenticated = ApplicationState.shared.isAuthenticated
@@ -287,11 +287,23 @@ enum AuthenticatedSentinelSessionLifecycle {
     /// is running; a plain quit would be refused and show a quit alert.
     static func containCredentialBoundaryFailure() {
         SentinelWatchdog.shared.stop()
+        #if ATHENA_CANARY_TRIAL
+        for app in NSRunningApplication.runningApplications(withBundleIdentifier: AthenaPairIdentity.bundleIdentifier) {
+            app.terminate()
+        }
+        #if !NIGHTLY_BUILD
+        // The Sentinel of the 2.x that the RC replaced can hold the token too.
+        if !SentinelHelper.requestReplacedSentinelTermination() {
+            AppLogError("Replaced Sentinel did not exit after credential boundary cleanup failure; it may still hold the previous account token")
+        }
+        #endif
+        #else
         if SentinelHelper.requestTerminationForBrowserUpdate() {
             AppLogInfo("Stopped Sentinel after credential boundary cleanup failure")
         } else {
             AppLogError("Sentinel did not exit after credential boundary cleanup failure; it may still hold the previous account token")
         }
+        #endif
     }
 
     private static func schedulePhiReactivationAfterRegistration() {
@@ -322,6 +334,7 @@ enum SentinelHelper {
     }
 
     static func register() {
+        guard !PhiBuildCapabilities.usesAthenaCanary else { return }
         let identifier = loginItemIdentifier()
         let service = SMAppService.loginItem(identifier: identifier)
         AppLogInfo("Sentinel login item identifier: \(identifier)")
@@ -336,6 +349,7 @@ enum SentinelHelper {
     }
 
     static func unregister() async {
+        guard !PhiBuildCapabilities.usesAthenaCanary else { return }
         let identifier = loginItemIdentifier()
         let service = SMAppService.loginItem(identifier: identifier)
         guard service.status != .notRegistered,
@@ -354,6 +368,7 @@ enum SentinelHelper {
     }
 
     static var isRunning: Bool {
+        guard !PhiBuildCapabilities.usesAthenaCanary else { return false }
         let identifier = loginItemIdentifier()
         return NSWorkspace.shared.runningApplications.contains {
             guard let bundleID = $0.bundleIdentifier else { return false }
@@ -362,6 +377,7 @@ enum SentinelHelper {
     }
 
     static func runningInfo(identifier: String = loginItemIdentifier()) -> RunningInfo? {
+        guard !PhiBuildCapabilities.usesAthenaCanary else { return nil }
         guard let app = runningApplication(identifier: identifier) else {
             return nil
         }
@@ -377,10 +393,12 @@ enum SentinelHelper {
     }
 
     static func launch() {
+        guard !PhiBuildCapabilities.usesAthenaCanary else { return }
         ensureRunning(identifier: loginItemIdentifier())
     }
 
     static func terminateAll() {
+        guard !PhiBuildCapabilities.usesAthenaCanary else { return }
         let identifiers: Set<String> = [loginItemIdentifier()]
         for app in NSWorkspace.shared.runningApplications.filter({ identifiers.contains($0.bundleIdentifier ?? "") }) {
             guard !app.isTerminated else { continue }
@@ -391,24 +409,18 @@ enum SentinelHelper {
 
     @discardableResult
     static func requestTerminationForBrowserUpdate(timeout: TimeInterval = 8) -> Bool {
+        guard !PhiBuildCapabilities.usesAthenaCanary else { return true }
+        return waitForBrowserUpdateTermination(timeout: timeout)
+    }
+
+    private static func waitForBrowserUpdateTermination(timeout: TimeInterval) -> Bool {
         let identifier = loginItemIdentifier()
         guard runningApplication(identifier: identifier) != nil else {
             AppLogInfo("Sentinel is not running; no browser update termination request needed")
             return true
         }
 
-        let request = SentinelBrowserUpdateTerminationRequest.make(
-            sentinelBundleID: identifier,
-            browserBundleID: Bundle.main.bundleIdentifier ?? ""
-        )
-        DistributedNotificationCenter.default().postNotificationName(
-            SentinelBrowserUpdateTerminationRequest.notificationName,
-            object: request.sentinelBundleID,
-            userInfo: request.userInfo,
-            deliverImmediately: true
-        )
-        AppLogInfo("Requested Sentinel termination for browser update (requestID \(request.requestID), bundleID \(identifier))")
-
+        let request = postBrowserUpdateTermination(identifier: identifier)
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
             if runningApplication(identifier: identifier) == nil {
@@ -422,7 +434,51 @@ enum SentinelHelper {
         return false
     }
 
+    private static func postBrowserUpdateTermination(identifier: String) -> SentinelBrowserUpdateTerminationRequest {
+        let request = SentinelBrowserUpdateTerminationRequest.make(
+            sentinelBundleID: identifier,
+            browserBundleID: Bundle.main.bundleIdentifier ?? ""
+        )
+        DistributedNotificationCenter.default().postNotificationName(
+            SentinelBrowserUpdateTerminationRequest.notificationName,
+            object: request.sentinelBundleID,
+            userInfo: request.userInfo,
+            deliverImmediately: true
+        )
+        AppLogInfo("Requested Sentinel termination for browser update (requestID \(request.requestID), bundleID \(identifier))")
+        return request
+    }
+
+    #if ATHENA_CANARY_TRIAL && !NIGHTLY_BUILD
+    /// The RC replaces a Phi 2.x by hand, so no updater stopped its Sentinel,
+    /// which outlives the browser and refuses an ordinary quit while a Phi with
+    /// its bundle ID runs. Left alone it keeps its own Runner and database, and
+    /// the release Athena cannot copy an account's data from a live database.
+    /// Uses the request a 2.x browser sends before an update replaces it.
+    /// False when it still runs: Athena must not start.
+    @MainActor
+    static func stopReplacedSentinel() async -> Bool {
+        let identifier = loginItemIdentifier()
+        let storage = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent(identifier, isDirectory: true)
+        let outcome = await ReplacedSentinel(
+            isRunning: { runningApplication(identifier: identifier) != nil },
+            askToQuit: { _ = postBrowserUpdateTermination(identifier: identifier) },
+            runners: { ReplacedSentinel.runners(in: storage) }
+        ).stop()
+        AppLogInfo("Replaced Sentinel: \(outcome)")
+        return outcome != .stillRunning
+    }
+
+    /// For a credential boundary failure: the replaced Sentinel can hold the
+    /// previous account's token for as long as it runs.
+    static func requestReplacedSentinelTermination() -> Bool {
+        waitForBrowserUpdateTermination(timeout: 8)
+    }
+    #endif
+
     static func openDashboard(section: String) {
+        guard !PhiBuildCapabilities.usesAthenaCanary else { return }
         let identifier = loginItemIdentifier()
 
         // Launch Sentinel if needed; ensureRunning no-ops when it is already running.
@@ -463,6 +519,7 @@ enum SentinelHelper {
     /// Phi AI is disabled) never receives the event, and its data for the
     /// account lingers — accepted residue, logged so the drop is diagnosable.
     static func postAccountDeletedEvent() {
+        guard !PhiBuildCapabilities.usesAthenaCanary else { return }
         let identifier = loginItemIdentifier()
         if runningApplication(identifier: identifier) == nil {
             AppLogWarn("Posting account deleted event while Sentinel is not running; the event will be lost (bundleID \(identifier))")
@@ -612,6 +669,7 @@ enum SentinelHelper {
     ///   resolution below, or
     /// - the file system rejected the read (sandbox, permissions).
     static func recentBootLog(maxBytes: Int = 98_000) -> Data? {
+        guard !PhiBuildCapabilities.usesAthenaCanary else { return nil }
         let url = bootLogURL()
         guard FileManager.default.fileExists(atPath: url.path) else {
             return nil

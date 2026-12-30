@@ -6,6 +6,12 @@
 import Foundation
 
 enum PhiBuildCapabilities {
+    #if ATHENA_CANARY_TRIAL
+    static let usesAthenaCanary = true
+    #else
+    static let usesAthenaCanary = false
+    #endif
+
     #if PHI_OSS_BUILD
     static let supportsAuthentication = false
     static let supportsAI = false
@@ -30,7 +36,9 @@ enum BrowserAccessState: Equatable {
 }
 
 final class ApplicationState {
-    static let shared = ApplicationState()
+    static let launchRole = AthenaLaunchRole(arguments: CommandLine.arguments)
+    static let shared = ApplicationState(supportsAuthentication:
+        PhiBuildCapabilities.supportsAuthentication && !launchRole.isDisposable)
 
     private static let guestModeEnabledKey = "guestModeEnabled"
 
@@ -38,6 +46,42 @@ final class ApplicationState {
     private let notificationCenter: NotificationCenter
     private let supportsAuthentication: Bool
     private let stateLock = NSLock()
+
+    #if ATHENA_CANARY_TRIAL
+    enum TrialIdentityChange { case unchanged, signedIn, signedOut, switched }
+
+    private var trialSidebarSubject: Data?
+    private var trialSidebarGeneration = UUID()
+
+    /// Chromium can return a panel or undo record after the owning session has ended.
+    var trialSidebarSession: UUID {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return trialSidebarGeneration
+    }
+
+    @MainActor
+    func ownsTrialSidebarSession(_ session: UUID) -> Bool {
+        guard isAuthenticated else { return false }
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return trialSidebarSubject != nil && trialSidebarGeneration == session
+    }
+
+    @MainActor
+    func reconcileTrialIdentity(subject: String?) -> TrialIdentityChange {
+        let next = isAuthenticated ? subject.map { Data($0.utf8) } : nil
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        guard trialSidebarSubject != next else { return .unchanged }
+        let hadAccount = trialSidebarSubject != nil
+        trialSidebarSubject = next
+        if hadAccount { trialSidebarGeneration = UUID() }
+        if next == nil { return .signedOut }
+        return hadAccount ? .switched : .signedIn
+    }
+    #endif
+
     private var omniboxAuthorityTransitionDepth = 0
 
     var isOmniboxAuthorityTransitioning: Bool {
@@ -137,7 +181,7 @@ final class ApplicationState {
                 : .loginRequired
         } else {
             storedBrowserAccessState = .guest
-            defaults.set(true, forKey: Self.guestModeEnabledKey)
+            if !Self.launchRole.isDisposable { defaults.set(true, forKey: Self.guestModeEnabledKey) }
         }
     }
 
@@ -350,7 +394,7 @@ final class ApplicationState {
     /// removal drops the whole preferences domain.
     func clearPersistedGuestChoice() {
         stateLock.lock()
-        defaults.set(!supportsAuthentication, forKey: Self.guestModeEnabledKey)
+        Self.launchRole.dailyBrowserDefaults(defaults)?.set(!supportsAuthentication, forKey: Self.guestModeEnabledKey)
         stateLock.unlock()
     }
 
@@ -387,7 +431,7 @@ final class ApplicationState {
                 self.guestAccountPromotionInProgress = guestPromotionInProgress
             }
         } else {
-            persistGuestChoiceIfChanged(true)
+            if !Self.launchRole.isDisposable { persistGuestChoiceIfChanged(true) }
             self.guestAccountPromotionInProgress = false
         }
         let oldRecoveryState = self.guestMigrationRecoveryInProgress

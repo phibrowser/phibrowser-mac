@@ -8,6 +8,13 @@ import Cocoa
 
 extension BrowserState {
     func onAIEnabledChanged(_ enabled: Bool, sentinelOnLogin: Bool) {
+        // AppController owns the trial's extension and Athena lifecycle. AI
+        // turns off on sign-out or with the Off mode; each window dismisses
+        // its own AI panels.
+        if PhiBuildCapabilities.usesAthenaCanary {
+            if !enabled { closeAllAIContent() }
+            return
+        }
         let effectiveEnabled = enabled && PhiBuildCapabilities.supportsAI
         if effectiveEnabled {
             ChromiumLauncher.sharedInstance().bridge?.enablePhiExtensions()
@@ -49,8 +56,9 @@ extension BrowserState {
     /// re-enter the Mac side with registry change events for a window that is
     /// not yet addressable.
     func syncPhiExtensionsIfAIDisabled() {
-        guard !PhiPreferences.AISettings.phiAIEnabled.loadValue() else { return }
+        guard !PhiChromiumCoordinator.shared.shouldEnablePhiExtensions() else { return }
         DispatchQueue.main.async {
+            guard !PhiChromiumCoordinator.shared.shouldEnablePhiExtensions() else { return }
             ChromiumLauncher.sharedInstance().bridge?.disablePhiExtensions(false)
         }
     }
@@ -65,6 +73,28 @@ extension BrowserState {
             )
         }
     }
+
+    #if ATHENA_CANARY_TRIAL
+    @MainActor
+    func applyTrialSidebarPolicy(enabled: Bool, identity: ApplicationState.TrialIdentityChange) {
+        let wasEnabled = lastPhiAIEnabled
+        if wasEnabled != enabled { lastPhiAIEnabled = enabled }
+        guard identity == .switched || identity == .signedOut || (wasEnabled && !enabled) else { return }
+
+        // Keep expansion only. Closing removes panel pages, pending conversations,
+        // output indicators and undo records before any new page can be created.
+        aiChatTabsBeingCreated.removeAll()
+        let expanded = enabled && identity == .switched ? tabs.filter { !$0.aiChatCollapsed } : []
+        let wasCollapsed = aiChatCollapsed
+        closeAllAIContent()
+        guard !expanded.isEmpty else { return }
+        aiChatCollapsed = wasCollapsed
+        for tab in expanded where tabs.contains(where: { $0 === tab }) {
+            tab.toggleAIChat(false)
+            createAIChatTab(for: chatIdentifier(for: tab), chromeTabId: tab.guid)
+        }
+    }
+    #endif
 
     func closeAllAIContent() {
         MainActor.assumeIsolated {

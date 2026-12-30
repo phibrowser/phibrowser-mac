@@ -327,6 +327,7 @@ struct WebContentAddressBarView: View {
     /// them; once shown, taps reach the controls.
     @ViewBuilder
     private var touchRevealSurface: some View {
+        #if compiler(>=6.4)
         if #available(macOS 27, *) {
             Color.clear
                 .contentShape(Rectangle())
@@ -336,6 +337,9 @@ struct WebContentAddressBarView: View {
                 })
                 .allowsHitTesting(!isHoverActive && !isMenuShown)
         }
+        #else
+        EmptyView()
+        #endif
     }
 
     /// Hides the touch reveal after a few seconds. A menu opened from these
@@ -493,7 +497,7 @@ struct WebContentAddressBarView: View {
            SiteMemoryMenuActions(
             urlString: currentTab?.url ?? "", profileID: browserState.profileId,
             isIncognito: browserState.isIncognito,
-            isPhiAIEnabled: PhiPreferences.AISettings.phiAIEnabled.loadValue(),
+            isPhiAIEnabled: PhiPreferences.AISettings.memoryAvailable,
             service: nil
            ) != nil {
             let title = NSLocalizedString("browser.webContentAddressBar.manageSiteMemoriesTooltip", value: "Manage Site Memories", comment: "Address bar - Button tooltip for opening memory controls for the current website")

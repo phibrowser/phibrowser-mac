@@ -20,4 +20,12 @@ NS_ASSUME_NONNULL_BEGIN
 
 @end
 
+// Only signed companion launches start in accessory mode. An explicit
+// handback or user reopen can turn a browser into a regular application.
+@interface PhiBackgroundApplication : PhiApplication
+@property(nonatomic, readonly) BOOL promoted;
+- (BOOL)promoteBrowser;
+- (void)activateFilePanel:(NSSavePanel *)panel;
+@end
+
 NS_ASSUME_NONNULL_END

@@ -44,6 +44,7 @@ final class SearchTabsActionExecutor {
 
         switch action {
         case let .activateChromiumTab(tabId, _):
+            guard state.permitsUserTabOperation([Int(tabId)]) else { return false }
             return activateChromiumTab(Int64(tabId), Int64(state.windowId))
         case let .restoreClosedTab(sessionId, _, _):
             return restoreClosedTab(Int64(sessionId), Int64(state.windowId))
@@ -65,6 +66,7 @@ final class SearchTabsActionExecutor {
         guard item.isClosableOpenTab,
               let tabId = item.primary.chromiumTabId,
               let state = browserState(for: item.primary.windowId),
+              state.permitsUserTabOperation([tabId]),
               let tab = state.tabs.first(where: { $0.guid == tabId }) else {
             return false
         }

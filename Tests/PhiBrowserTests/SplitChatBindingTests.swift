@@ -3,6 +3,7 @@
 // Use of this source code is governed by an Apache license that can be
 // found in the LICENSE file.
 
+import AppKit
 import XCTest
 @testable import Phi
 
@@ -245,6 +246,67 @@ final class SplitChatBindingTests: XCTestCase {
         XCTAssertEqual(state.consumeAIChatSidebarOpenTrigger(), .shortcut)
         XCTAssertEqual(state.consumeAIChatSidebarOpenTrigger(), .restore)
     }
+
+    #if ATHENA_CANARY_TRIAL
+    func testOnlyShortcutCanTakeFocusFromIdleWindowAndNeitherCanTakeItFromAnotherControl() throws {
+        let window = NSWindow(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: false)
+        let content = try XCTUnwrap(window.contentView)
+        let page = NSView()
+        let widget = NSTextView()
+        let elsewhere = NSTextView()
+        content.addSubview(page)
+        page.addSubview(widget)
+        content.addSubview(elsewhere)
+        func accepts(shortcut: Bool) -> Bool {
+            EmbeddedChatViewController.canTransferFocus(in: window, from: page, shortcut: shortcut)
+        }
+
+        XCTAssertTrue(window.makeFirstResponder(widget))
+        XCTAssertTrue(accepts(shortcut: false))
+        XCTAssertTrue(accepts(shortcut: true))
+        XCTAssertTrue(window.makeFirstResponder(elsewhere))
+        XCTAssertFalse(accepts(shortcut: false))
+        XCTAssertFalse(accepts(shortcut: true))
+        XCTAssertTrue(window.makeFirstResponder(nil))
+        XCTAssertTrue(window.firstResponder === window)
+        XCTAssertFalse(accepts(shortcut: false))
+        XCTAssertTrue(accepts(shortcut: true))
+        page.removeFromSuperview()
+        XCTAssertFalse(accepts(shortcut: true))
+    }
+
+    func testShortcutHandoffNamesOnlyAnExistingCollapsedPanelUntilOpen() throws {
+        let state = try makeState()
+        seed(state, guids: [1, 2])
+        let tab = state.tabs[0]
+        state.focusingTab = tab
+        state.splits = [splitGroup(1, 2)]
+        state.prepareAIChatSidebarOpen(trigger: .shortcut)
+        XCTAssertNil(state.sidebarShortcut(for: tab, athenaActive: true))
+        let id = state.chatIdentifier(for: tab)
+        state.aiChatTabs[id] = makeChatTab(guid: 100)
+        state.prepareAIChatSidebarOpen(trigger: .button)
+        XCTAssertNil(state.sidebarShortcut(for: tab, athenaActive: true))
+        state.prepareAIChatSidebarOpen(trigger: .shortcut)
+        let request = state.sidebarShortcut(for: tab, athenaActive: true)
+        XCTAssertEqual(request?.tabId, 1)
+        XCTAssertEqual(request?.chatId, 100)
+        XCTAssertEqual(request?.session, ApplicationState.shared.trialSidebarSession)
+        XCTAssertNil(state.sidebarShortcut(for: tab, athenaActive: false))
+        XCTAssertNil(state.sidebarShortcut(for: state.tabs[1], athenaActive: true))
+        state.focusingTab = state.tabs[1]
+        XCTAssertNil(state.sidebarShortcut(for: tab, athenaActive: true))
+        state.focusingTab = tab
+        state.aiChatTabs[id] = makeChatTab(guid: 101)
+        XCTAssertNil(state.sidebarShortcut(for: tab, athenaActive: true))
+        XCTAssertEqual(state.consumeAIChatSidebarOpenTrigger(), .shortcut)
+        state.aiChatTabs[id] = makeChatTab(guid: 100)
+        XCTAssertNil(state.sidebarShortcut(for: tab, athenaActive: true))
+        tab.aiChatCollapsed = false
+        state.prepareAIChatSidebarOpen(trigger: .shortcut)
+        XCTAssertNil(state.sidebarShortcut(for: tab, athenaActive: true))
+    }
+    #endif
 
     func testSidebarMetricsSessionOnlyTracksVisibilityEdges() {
         var session = AIChatSidebarMetricsSession()

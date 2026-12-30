@@ -109,9 +109,16 @@ class BrowserState {
         let originalURL: String
     }
 
+    var athenaNewTabPending = false
+
     /// Tabs mirrored from Chromium, including their order.
     @Published var tabs: [Tab] = [] {
-        didSet { syncSplitBookmarkPaneMarks() }
+        didSet {
+            if athenaNewTabPending && (tabs.isEmpty || tabs.contains(where: { !$0.isLentToAthena })) {
+                athenaNewTabPending = false
+            }
+            syncSplitBookmarkPaneMarks()
+        }
     }
     /// Non-pinned tabs shown in the sidebar list.
     @Published var normalTabs: [Tab] = []
@@ -355,7 +362,7 @@ class BrowserState {
     /// to dedupe parallel `createAIChatTab(for:chromeTabId:)` requests from
     /// multiple chat view controllers (e.g. sidebar + traditional layout)
     /// before `aiChatTabs` is populated.
-    private var aiChatTabsBeingCreated: Set<String> = []
+    var aiChatTabsBeingCreated: Set<String> = []
 
     /// Where AI Chat panel tabs are requested and panel records go to Chromium.
     let aiChatPanelBridge: AIChatPanelBridging
@@ -486,6 +493,9 @@ class BrowserState {
     }
     @Published var aiChatCollapsed = true
     private var pendingAIChatSidebarOpenTrigger: AIChatSidebarOpenTrigger = .restore
+    #if ATHENA_CANARY_TRIAL
+    private var pendingSidebarShortcut: (tabId: Int, chatId: Int, session: UUID)?
+    #endif
     @Published var isInFullScreenMode = false
     /// The content container owns this window's docked Transcript presentation.
     /// Docked consoles retain normal page padding without changing the preference.
@@ -695,9 +705,17 @@ class BrowserState {
     /// become ordinary tabs instead of trying to reattach to persisted data.
     static let bookmarkGroupSeedGuidPrefix = "bookmark-group-seed:"
     
+    private static var currentAIChatPrefix: String {
+        #if ATHENA_CANARY_TRIAL
+        aiChatIdPrefix + ApplicationState.shared.trialSidebarSession.uuidString + ":"
+        #else
+        aiChatIdPrefix
+        #endif
+    }
+
     /// Returns the AI Chat customGuid for a tab identifier.
     static func aiChatId(for identifier: String) -> String {
-        return "\(aiChatIdPrefix)\(identifier)"
+        return currentAIChatPrefix + identifier
     }
     
     /// Returns whether a customGuid belongs to an AI Chat tab.
@@ -708,8 +726,9 @@ class BrowserState {
     
     /// Extracts the associated tab identifier from an AI Chat customGuid.
     static func associatedIdentifier(from aiChatGuid: String) -> String? {
-        guard aiChatGuid.hasPrefix(aiChatIdPrefix) else { return nil }
-        return String(aiChatGuid.dropFirst(aiChatIdPrefix.count))
+        let prefix = currentAIChatPrefix
+        guard aiChatGuid.hasPrefix(prefix) else { return nil }
+        return String(aiChatGuid.dropFirst(prefix.count))
     }
 
     static func isBookmarkGroupSeedGuid(_ customGuid: String?) -> Bool {
@@ -1358,7 +1377,7 @@ class BrowserState {
                 if openedBookmarkGuids.contains(localGuid) { return (tab, "bookmark") }
             }
             if splitBookmarkBoundTabIds.contains(tab.guid) { return (tab, "bookmark") }
-            if normalGuids.contains(tab.guid) { return (tab, "normal") }
+            if tab.isLentToAthena || normalGuids.contains(tab.guid) { return (tab, "normal") }
             return nil
         }
     }
@@ -1437,7 +1456,7 @@ class BrowserState {
         if restoreTransactionPendingGuids != nil { return }
 
         let tabsByID = Dictionary(tabs.map { ($0.guid, $0) }, uniquingKeysWith: { first, _ in first })
-        let projected = normalTabOrder.compactMap { tabsByID[$0] }
+        let projected = normalTabOrder.compactMap { tabsByID[$0] }.filter { !$0.isLentToAthena }
         if normalTabs.count != projected.count || !zip(normalTabs, projected).allSatisfy({ $0 === $1 }) {
             normalTabs = projected
         }
@@ -1628,10 +1647,33 @@ class BrowserState {
     /// extension side panel gets closed (the panel ↔ chat mutex).
     func prepareAIChatSidebarOpen(trigger: AIChatSidebarOpenTrigger) {
         pendingAIChatSidebarOpenTrigger = trigger
+        #if ATHENA_CANARY_TRIAL
+        // Only a reused panel needs an explicit handoff. New panels already
+        // take focus when their web content becomes ready.
+        pendingSidebarShortcut = nil
+        if trigger == .shortcut, let tab = focusingTab, tab.aiChatCollapsed,
+           let chat = aiChatTabs[chatIdentifier(for: tab)] {
+            pendingSidebarShortcut = (tab.guid, chat.guid, ApplicationState.shared.trialSidebarSession)
+        }
+        #endif
         closeExtensionSidePanelForAIChatExpandIfNeeded()
     }
 
+    #if ATHENA_CANARY_TRIAL
+    // Split partners mirror the open, not the request to take the keyboard.
+    func sidebarShortcut(for tab: Tab?, athenaActive: Bool) -> (tabId: Int, chatId: Int, session: UUID)? {
+        guard athenaActive, let request = pendingSidebarShortcut,
+              let tab, tab === focusingTab, tab.guid == request.tabId,
+              request.session == ApplicationState.shared.trialSidebarSession,
+              aiChatTabs[chatIdentifier(for: tab)]?.guid == request.chatId else { return nil }
+        return request
+    }
+    #endif
+
     func consumeAIChatSidebarOpenTrigger() -> AIChatSidebarOpenTrigger {
+        #if ATHENA_CANARY_TRIAL
+        pendingSidebarShortcut = nil
+        #endif
         defer { pendingAIChatSidebarOpenTrigger = .restore }
         return pendingAIChatSidebarOpenTrigger
     }
@@ -1835,6 +1877,7 @@ class BrowserState {
     
     @MainActor
     func focuseTab(_ tab: Tab) {
+        guard !tab.isLentToAthena else { return }
         // AI Chat Tab cannot become focusingTab
         if let customGuid = tab.guidInLocalDB, Self.isAIChatId(customGuid) {
             return
@@ -3489,6 +3532,13 @@ class BrowserState {
         return lastGroupIndex.map { $0 + 1 } ?? normalTabs.count
     }
     
+    /// Only layout and user operations use this filter. An authenticated
+    /// agent still resolves an explicitly named tab in its original Space.
+    func permitsUserTabOperation(_ ids: [Int]) -> Bool {
+        windowController?.slot?.isAthenaSidebarHidden != true &&
+            !tabs.contains { $0.isLentToAthena && ids.contains($0.guid) }
+    }
+
     @MainActor
     func focusTabWithTabId(_ tabId: Int) {
         // AI Chat tabs redirect focus back to the associated content tab.
@@ -3508,6 +3558,18 @@ class BrowserState {
 
     @MainActor
     func handleChromiumActiveTabChanged(_ tabId: Int) {
+        if let controller = windowController, controller.slot?.isAthenaSidebarHidden == true,
+           let tab = tabs.first(where: { $0.guid == tabId }),
+           AgentDirectChannelRegistry.shared.embeddedBrowser.divertUnexpectedFocus(tab, in: controller) {
+            return
+        }
+        if let lent = tabs.first(where: { $0.guid == tabId && $0.isLentToAthena }) {
+            if let owner = BrowserWindowControllersManager.shared.controller(for: windowId),
+               owner.browserState === self {
+                SidebarTab.selectLocalTab(in: owner, replacing: lent)
+            }
+            return
+        }
         let t0 = CFAbsoluteTimeGetCurrent()
         let previousActiveTabId = focusingTab?.guid
         let previousActiveText = previousActiveTabId.map(String.init) ?? "nil"
@@ -3652,6 +3714,9 @@ class BrowserState {
         AppLogDebug("🤖 [AIChat] createAIChatTab windowId=\(windowId) url=\(url) customGuid=\(customGuid)")
         let windowId = self.windowId
         performWithBrowser { [aiChatPanelBridge] in
+            #if ATHENA_CANARY_TRIAL
+            guard customGuid == Self.aiChatId(for: identifier) else { return }
+            #endif
             aiChatPanelBridge.createAIChatPanelTab(url: url, customGuid: customGuid, windowId: windowId)
         }
     }
@@ -3696,8 +3761,11 @@ class BrowserState {
         // pipeline below — short-circuit before the defer so the split-pending
         // consumers don't fire for a tab that was never added to `tabs`.
         if let customGuid = tab.guidInLocalDB,
-           Self.isAIChatId(customGuid),
-           let identifier = Self.associatedIdentifier(from: customGuid) {
+           Self.isAIChatId(customGuid) {
+            guard let identifier = Self.associatedIdentifier(from: customGuid) else {
+                tab.webContentWrapper?.close()
+                return
+            }
             aiChatTabsBeingCreated.remove(identifier)
             // Defensive: if Chromium produced more than one AI Chat tab for the
             // same identifier (e.g. two callers raced before our dedup landed,
@@ -5770,8 +5838,11 @@ class BrowserState {
         for item in snapshot.tabs {
             let tab = item.tab
             if let customGuid = tab.guidInLocalDB,
-               Self.isAIChatId(customGuid),
-               let identifier = Self.associatedIdentifier(from: customGuid) {
+               Self.isAIChatId(customGuid) {
+                guard let identifier = Self.associatedIdentifier(from: customGuid) else {
+                    DispatchQueue.main.async { tab.webContentWrapper?.close() }
+                    continue
+                }
                 aiChatTabsBeingCreated.remove(identifier)
                 if let existing = aiChatTabs[identifier] {
                     AppLogWarn("🤖 [AIChat] duplicate AI tab for identifier=\(identifier) existing=\(existing.guid) duplicate=\(tab.guid); closing duplicate")
@@ -6569,7 +6640,7 @@ class BrowserState {
             "from=\(currentIdx) to=\(targetIdx) token=\(token)"
         )
         normalTabs = normalTabOrder.compactMap { guid in
-            tabs.first { $0.guid == guid }
+            tabs.first { $0.guid == guid && !$0.isLentToAthena }
         }
     }
 
@@ -6714,7 +6785,7 @@ class BrowserState {
 
     /// `recordsUndo` makes the close one entry in the Space's Undo history.
     func closeTabs(_ tabsToClose: [Tab], recordsUndo: Bool = true) {
-        guard !tabsToClose.isEmpty,
+        guard !tabsToClose.isEmpty, permitsUserTabOperation(tabsToClose.map(\.guid)),
               let bridge = ChromiumLauncher.sharedInstance().bridge else { return }
         guard bridge.responds(to: #selector(PhiChromiumBridgeProtocol.closeTabs(withWindowId:tabIds:))) else {
             AppLogWarn("[TabBatch] Close requires a framework with batch tab commands")
@@ -7107,6 +7178,7 @@ class BrowserState {
     ///     convention; same semantics as `moveNormalTabLocally`'s `toIndex`).
     @MainActor
     func moveGroupBlock(token: String, to toIndex: Int) {
+        let toIndex = normalOrderInsertionIndex(toIndex)
         // Members carry their order through their position in normalTabOrder;
         // the resolver guarantees membership is contiguous, but we don't rely
         // on that here — gather positions and splice the block as-is.
@@ -7157,7 +7229,7 @@ class BrowserState {
         }
 
         normalTabs = normalTabOrder.compactMap { guid in
-            tabs.first { $0.guid == guid }
+            tabs.first { $0.guid == guid && !$0.isLentToAthena }
         }
 
         // TODO(P5): verify the strip vs. normal-tabs index conversion. The
@@ -7172,6 +7244,14 @@ class BrowserState {
         )
     }
 
+    // The strip omits loans while the model keeps their original order.
+    // Translate a drop by its visible neighbor before editing the model.
+    private func normalOrderInsertionIndex(_ index: Int) -> Int {
+        guard normalTabs.count != normalTabOrder.count, index > 0 else { return index }
+        guard normalTabs.indices.contains(index) else { return normalTabOrder.count }
+        return normalTabOrder.firstIndex(of: normalTabs[index].guid) ?? normalTabOrder.count
+    }
+
     /// Reorders normal tabs locally and mirrors their relative order to Chromium.
     /// - Parameters:
     ///   - fromIndex: Source index inside `normalTabs`.
@@ -7181,7 +7261,9 @@ class BrowserState {
     func moveNormalTabLocally(from fromIndex: Int,
                               to toIndex: Int,
                               syncChromiumOrder: Bool = true) {
-        guard fromIndex >= 0, fromIndex < normalTabOrder.count else { return }
+        guard normalTabs.indices.contains(fromIndex),
+              let fromIndex = normalTabOrder.firstIndex(of: normalTabs[fromIndex].guid) else { return }
+        let toIndex = normalOrderInsertionIndex(toIndex)
 
         // Split tabs travel as a unit. If the dragged tab is in a split, move
         // both pair members together via Chromium's MoveSplit so the split
@@ -7224,7 +7306,7 @@ class BrowserState {
         normalTabOrder.insert(guid, at: insertIndex)
 
         normalTabs = normalTabOrder.compactMap { guid in
-            tabs.first { $0.guid == guid }
+            tabs.first { $0.guid == guid && !$0.isLentToAthena }
         }
 
         if syncChromiumOrder {
@@ -7240,10 +7322,11 @@ class BrowserState {
                                to toIndex: Int,
                                syncChromiumOrder: Bool = true) {
         var seen = Set<Int>()
+        guard permitsUserTabOperation(tabIds) else { return }
         let requestedIds = tabIds.filter { seen.insert($0).inserted }
         guard requestedIds.count > 1 else {
             if let id = requestedIds.first,
-               let fromIndex = normalTabOrder.firstIndex(of: id) {
+               let fromIndex = normalTabs.firstIndex(where: { $0.guid == id }) {
                 moveNormalTabLocally(from: fromIndex,
                                      to: toIndex,
                                      syncChromiumOrder: syncChromiumOrder)
@@ -7259,7 +7342,7 @@ class BrowserState {
         }
 
         let beforeOrder = normalTabOrder
-        let snappedToIndex = snapDropOutsideSplit(toIndex: toIndex,
+        let snappedToIndex = snapDropOutsideSplit(toIndex: normalOrderInsertionIndex(toIndex),
                                                   fromIndex: firstSourceIndex)
         let clampedToIndex = min(max(0, snappedToIndex), normalTabOrder.count)
         let removedBeforeTarget = normalTabOrder
@@ -7316,6 +7399,7 @@ class BrowserState {
     ///     method double-checks.
     @MainActor
     func moveNormalTabSlice(memberIds: [Int], to: Int) {
+        let to = normalOrderInsertionIndex(to)
         guard !memberIds.isEmpty,
               let firstIdx = normalTabOrder.firstIndex(of: memberIds[0]) else {
             AppLogWarn("[TabGroupDrag] moveNormalTabSlice: empty or unknown members=\(memberIds)")
@@ -7870,7 +7954,7 @@ class BrowserState {
         newOrder.insert(contentsOf: memberGuidsInOrder, at: insertIndex)
         normalTabOrder = newOrder
         normalTabs = normalTabOrder.compactMap { guid in
-            tabs.first { $0.guid == guid }
+            tabs.first { $0.guid == guid && !$0.isLentToAthena }
         }
 
         ChromiumLauncher.sharedInstance().bridge?.moveSplit(
@@ -8349,6 +8433,7 @@ class BrowserState {
     /// member tabs arrive, landing them at the requested base index.
     /// See `PendingGroupInsertion` doc for details.
     func scheduleGroupInsertion(memberGuids: [Int], atIndex: Int) {
+        let atIndex = normalOrderInsertionIndex(atIndex)
         pendingGroupInsertion = PendingGroupInsertion(
             memberGuids: Set(memberGuids),
             atIndex: atIndex,

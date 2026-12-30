@@ -487,6 +487,82 @@ extension PhiPreferences {
         }
     }
     
+    #if ATHENA_CANARY_TRIAL
+    enum AthenaSettings: String {
+        case openAtStartup = "PhiAthenaOpenAtStartup"
+
+        /// What a signed-in person gets: no AI, Sidecar's cloud chat (basic
+        /// mode), or Athena with its chat page in Sidecar (full mode).
+        enum Mode: String, CaseIterable {
+            case off, basic, full
+        }
+
+        static let modeKey = "PhiAthenaMode"
+        #if NIGHTLY_BUILD
+        /// Trial builds before the mode stored only whether Athena was on.
+        private static let legacyEnabledKey = "PhiAthenaEnabled"
+        #else
+        /// Whether Phi 2.x saved AI as off. Reads the saved value alone, not
+        /// the one `publishBrowserAI` sets for this process.
+        private static var savedAIOff: Bool {
+            CFPreferencesCopyValue(AISettings.phiAIEnabled.rawValue as CFString, kCFPreferencesCurrentApplication,
+                                   kCFPreferencesCurrentUser, kCFPreferencesAnyHost) as? Bool == false
+        }
+
+        /// Phi 2.x saves AI as off for someone who turned it off, and also at
+        /// every launch as a guest, where it is nobody's choice. Only the state
+        /// at launch tells them apart and signing in changes that, so store at
+        /// launch what the saved value means. A stored mode is never replaced.
+        static func adoptSavedAIChoice(isGuest: Bool) {
+            guard UserDefaults.standard.string(forKey: modeKey) == nil, savedAIOff else { return }
+            mode = isGuest ? .full : .off
+        }
+        #endif
+
+        /// The stored choice, else the build's default: Cloud chat in the
+        /// Canary trial; in the 3.0 RC, Athena, or Off for someone who turned
+        /// AI off in Phi 2.x. Read the mode only from here.
+        static var mode: Mode {
+            get {
+                let defaults = UserDefaults.standard
+                if let raw = defaults.string(forKey: modeKey), let mode = Mode(rawValue: raw) { return mode }
+                #if NIGHTLY_BUILD
+                return defaults.bool(forKey: legacyEnabledKey) ? .full : .basic
+                #else
+                return savedAIOff ? .off : .full
+                #endif
+            }
+            set { UserDefaults.standard.set(newValue.rawValue, forKey: modeKey) }
+        }
+
+        /// Browser AI and the Phi extensions: signed in and not off.
+        static var browserAIEnabled: Bool {
+            ApplicationState.shared.isAuthenticated && mode != .off
+        }
+
+        /// Whether the companion runs and Sidecar shows Athena's chat page
+        /// (full mode). Extensions read it as `athenaEnabled` in the native
+        /// settings.
+        static var athenaActive: Bool {
+            ApplicationState.shared.isAuthenticated && mode == .full
+        }
+
+        /// Browser UI and extension settings already read phiAIEnabled. Publish
+        /// the trial's effective value without changing regular Canary's choice.
+        static func publishBrowserAI(_ enabled: Bool, defaults: UserDefaults = .standard) {
+            let key = AISettings.phiAIEnabled.rawValue
+            var domain = defaults.volatileDomain(forName: UserDefaults.argumentDomain)
+            guard domain[key] as? Bool != enabled else { return }
+            domain[key] = enabled
+            defaults.setVolatileDomain(domain, forName: UserDefaults.argumentDomain)
+        }
+
+        func loadValue() -> Bool {
+            UserDefaults.standard.bool(forKey: rawValue, default: true)
+        }
+    }
+    #endif
+
     enum AISettings: String, CaseIterable {
         case phiAIEnabled, enableConnectors, enableConnectorContext , enableChatWithTabs, enableBrowserMemories, launchSentinelOnLogin, enableProactiveSuggestionsOnNTP, enableEmailProtection
         #if DEBUG || NIGHTLY_BUILD
@@ -518,6 +594,17 @@ extension PhiPreferences {
             }
         }
 
+        /// The memory surfaces (Memory button, site memory menu) need the
+        /// local phi-memory service, which in the Athena Canary trial only
+        /// Athena provides.
+        static var memoryAvailable: Bool {
+            #if ATHENA_CANARY_TRIAL
+            phiAIEnabled.loadValue() && AthenaSettings.athenaActive
+            #else
+            phiAIEnabled.loadValue()
+            #endif
+        }
+
         func loadValue() -> Bool {
             if self == .phiAIEnabled && !PhiBuildCapabilities.supportsAI {
                 return false
@@ -532,6 +619,17 @@ extension PhiPreferences {
                 .forEach {
                 result[$0.rawValue] = $0.loadValue()
             }
+            #if ATHENA_CANARY_TRIAL
+            result["athenaEnabled"] = AthenaSettings.athenaActive
+            if ApplicationState.shared.isAuthenticated {
+                result["athenaSidebarSession"] = ApplicationState.shared.trialSidebarSession.uuidString
+            }
+            // Kensington's AI mail check needs Athena; without it the mail
+            // guard would only say it could not check each message.
+            if !AthenaSettings.athenaActive {
+                result[enableEmailProtection.rawValue] = false
+            }
+            #endif
             let data = try? JSONSerialization.data(withJSONObject: result, options: [])
             return String(data: data ?? Data(), encoding: .utf8) ?? "{}"
         }
@@ -1110,7 +1208,11 @@ enum GuestModePreferences {
             default: PhiPreferences.AISettings.phiAIEnabled.defaultValue
         )
 
+        #if ATHENA_CANARY_TRIAL
+        PhiPreferences.AthenaSettings.publishBrowserAI(false, defaults: defaults)
+        #else
         defaults.set(false, forKey: aiEnabledKey)
+        #endif
         return didChange
     }
 }

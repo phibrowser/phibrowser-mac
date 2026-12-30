@@ -28,8 +28,29 @@ extension AppController: SPUUpdaterDelegate {
         updater.checkForUpdates()
     }
     
+    #if ATHENA_CANARY_TRIAL
+    // A build that runs Athena shares defaults with the regular browser of its
+    // bundle ID. A saved Sparkle feed override from that browser must not
+    // switch this installation to its channel.
+    func feedURLString(for updater: SPUUpdater) -> String? {
+        AthenaPairIdentity.updateFeedURL
+    }
+    #endif
+
     @MainActor
     func setupSparkle() {
+        #if ATHENA_CANARY_TRIAL
+        // Local signed pairs share the regular browser's defaults. Never create a Sparkle
+        // updater for them, even when the packaged trial feed is still set.
+        guard !AthenaCanaryInstaller.isLocalTrial(.main) else {
+            AppLogInfo("Sparkle disabled for a local paired trial")
+            return
+        }
+        guard Bundle.main.object(forInfoDictionaryKey: "SUFeedURL") as? String == AthenaPairIdentity.updateFeedURL else {
+            AppLogError("Sparkle: Athena trial update feed is missing or misconfigured")
+            return
+        }
+        #endif
         let userDriver = PhiSparkleUserDriver()
         let updater = SPUUpdater(
             hostBundle: Bundle.main,
@@ -78,11 +99,16 @@ extension AppController: SPUUpdaterDelegate {
     }
     
     func updaterShouldRelaunchApplication(_ updater: SPUUpdater) -> Bool {
+        #if ATHENA_CANARY_TRIAL
+        MainActor.assumeIsolated { pairedUpdate = pairedUpdate.next(.stage) }
+        AppLogInfo("Paired update: installer staged")
+        #else
         // Stop the watchdog BEFORE requesting termination so it does not
         // relaunch Sentinel during the Sparkle install (which would recreate
         // the "Sentinel survives the OTA" bug).
         MainActor.assumeIsolated { SentinelWatchdog.shared.stop() }
         SentinelHelper.requestTerminationForBrowserUpdate()
+        #endif
         return true
     }
     
@@ -102,6 +128,9 @@ extension AppController: SPUUpdaterDelegate {
     }
     
     func updater(_ updater: SPUUpdater, didAbortWithError error: Error) {
+        #if ATHENA_CANARY_TRIAL
+        MainActor.assumeIsolated { cancelPairedUpdate() }
+        #endif
         updateState = .idle
         AppLogWarn("Sparkle: didAbortWithError: \(error.localizedDescription)")
     }
@@ -116,6 +145,9 @@ extension AppController: SPUUpdaterDelegate {
                 updateState = .downloaded(item.displayVersionString)
             }
         case .skip:
+            #if ATHENA_CANARY_TRIAL
+            MainActor.assumeIsolated { cancelPairedUpdate() }
+            #endif
             // A held update dropped for a newer build is about to be checked again.
             // The user skipping the newer build afterwards is an ordinary skip.
             let dropping = MainActor.assumeIsolated { stagedUpdateRefresh?.isDroppingHeldUpdate ?? false }
@@ -152,6 +184,10 @@ extension AppController: SPUUpdaterDelegate {
     }
 
     func updater(_ updater: SPUUpdater, willInstallUpdateOnQuit item: SUAppcastItem, immediateInstallationBlock immediateInstallHandler: @escaping () -> Void) -> Bool {
+        #if ATHENA_CANARY_TRIAL
+        MainActor.assumeIsolated { pairedUpdate = pairedUpdate.next(.stage) }
+        AppLogInfo("Paired update: installer staged")
+        #endif
         updateState = .downloaded(item.displayVersionString)
         NotificationCenter.default.post(
             name: .sparkleDidDownloadUpdate,

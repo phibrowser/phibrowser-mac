@@ -667,6 +667,11 @@ typedef NS_ENUM(NSInteger, PhiGhostMaterializeOutcome) {
 
 @optional
 
+/// Give a paired Athena companion a chance to drain before Chromium closes
+/// any Browser. Return true when the completion decides whether quit
+/// continues.
+- (BOOL)holdForPairedUpdate:(void (^)(BOOL ready))completion;
+
 /// On the UI thread, resolve the starting URL once. A nil profile uses
 /// Chromium's normal profile selection. Incognito Space supplies its synthetic
 /// profile ID with incognito set. A declined request must not navigate.
@@ -2935,6 +2940,15 @@ typedef NS_ENUM(NSInteger, PhiGhostMaterializeOutcome) {
 - (void)setUserReclaimedTabs:(NSArray<NSNumber *> *)tabIds;
 
 @optional
+
+/// Only a freshly created Athena host can opt in to normal session
+/// persistence, once, on explicit handback to the user.
+- (nullable NSDictionary<NSString *, id> *)createAthenaSidebarWithProfileId:(NSString *)profileId
+    NS_SWIFT_NAME(createAthenaSidebar(profileId:));
+- (nullable NSDictionary<NSString *, id> *)createIncognitoAthenaSidebar
+    NS_SWIFT_NAME(createIncognitoAthenaSidebar());
+- (BOOL)promoteAthenaSidebarWindow:(int64_t)windowId
+    NS_SWIFT_NAME(promoteAthenaSidebar(windowId:));
 
 /// Restarts the existing OS request at its original URL in the selected Profile.
 /// A failed switch leaves the current authorization page active.

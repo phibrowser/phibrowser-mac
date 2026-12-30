@@ -269,6 +269,16 @@ final class AgentUserSpaceDriveRegistry {
         stopSweepIfIdle()
     }
 
+    /// A disconnected driver leaves the user takeover in force. Explicit
+    /// consent clears the hold without inventing a new active driver.
+    func authorizeAfterDisconnect(tabId: Int) {
+        guard isReclaimed(tabId: tabId), record(forTabId: tabId) == nil else { return }
+        reclaimedTabs[tabId] = nil
+        pushReclaimedTabs()
+        stopSweepIfIdle()
+        driveStateChanged.send(tabId)
+    }
+
     /// The user gives the tab back. Clearing the reclaim is what actually
     /// unblocks the driver — the browser stops refusing its commands, and the
     /// report that follows re-arms the mask on its own. The mask goes back up

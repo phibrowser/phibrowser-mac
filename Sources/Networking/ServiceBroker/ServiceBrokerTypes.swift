@@ -13,7 +13,21 @@ enum BrokerService: String, Codable, Sendable {
     case piAgent = "pi-agent"
     case aiGateway = "ai-gateway"
     case sentinelApp = "sentinel-app"
+    #if ATHENA_CANARY_TRIAL
+    case athenaSidebar = "athena-sidebar"
+    #endif
     case broker
+
+    /// Restricted services have dedicated HTTP routes, never generic HTTP or WebSockets.
+    var allowsGenericRouting: Bool {
+        switch self {
+        case .broker: return false
+        #if ATHENA_CANARY_TRIAL
+        case .athenaSidebar: return false
+        #endif
+        default: return true
+        }
+    }
 }
 
 struct BrokerSenderContext: Equatable, Sendable {

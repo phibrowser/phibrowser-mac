@@ -275,7 +275,7 @@ final class TabSwitchManager {
 
     private func pruneHistory() {
         guard let state = browserState else { return }
-        let validIDs = Set(state.tabs.map(\.guid))
+        let validIDs = Set(state.tabs.lazy.filter { !$0.isLentToAthena }.map(\.guid))
         visitHistoryTabIDs.removeAll { !validIDs.contains($0) }
         recentTabIDs.removeAll { !validIDs.contains($0) }
         recencyStamps = recencyStamps.filter { validIDs.contains($0.key) }
@@ -355,11 +355,11 @@ final class TabSwitchManager {
     }
 
     private func resolveTab(_ tabID: Int) -> ResolvedTab? {
-        if let tab = browserState?.tabs.first(where: { $0.guid == tabID }) {
+        if let tab = browserState?.tabs.first(where: { $0.guid == tabID && !$0.isLentToAthena }) {
             return ResolvedTab(tab: tab, otherSpaceController: nil)
         }
         for controller in otherSpaceControllers() {
-            if let tab = controller.browserState.tabs.first(where: { $0.guid == tabID }) {
+            if let tab = controller.browserState.tabs.first(where: { $0.guid == tabID && !$0.isLentToAthena }) {
                 return ResolvedTab(tab: tab, otherSpaceController: controller)
             }
         }

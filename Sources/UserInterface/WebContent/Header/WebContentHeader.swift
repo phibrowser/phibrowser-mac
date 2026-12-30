@@ -82,12 +82,11 @@ class WebContentHeaderState: ObservableObject {
         let layoutMode = PhiPreferences.GeneralSettings.loadLayoutMode()
         let navigationAtTop = layoutMode.showsNavigationAtTop
         let traditionalLayout = layoutMode.isTraditional
-        let phiAIEnabled = UserDefaults.standard.bool(forKey: PhiPreferences.AISettings.phiAIEnabled.rawValue)
         self.showAddressBar = navigationAtTop
         self.showNavigationButtons = navigationAtTop
         self.showDownloadButton = traditionalLayout
             && PhiPreferences.GeneralSettings.topBarShowsDownloads.loadValue()
-        self.showMemoryButton = traditionalLayout && phiAIEnabled
+        self.showMemoryButton = traditionalLayout && PhiPreferences.AISettings.memoryAvailable
             && PhiPreferences.GeneralSettings.topBarShowsMemory.loadValue()
         self.showLibraryButton = traditionalLayout
             && PhiPreferences.GeneralSettings.topBarShowsLibrary.loadValue()
@@ -328,7 +327,14 @@ class WebContentHeader: NSView {
         guard let unsafeBrowserState = owningBrowserState else { return }
         unsafeBrowserState
             .$layoutMode
-            .combineLatest(unsafeBrowserState.$lastPhiAIEnabled)
+            .combineLatest(
+                unsafeBrowserState.$lastPhiAIEnabled,
+                NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
+                    .receive(on: DispatchQueue.main)
+                    .map { _ in PhiPreferences.AISettings.memoryAvailable }
+                    .prepend(PhiPreferences.AISettings.memoryAvailable)
+                    .removeDuplicates()
+            )
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
                 self?.updateLayoutVisibility()
@@ -534,6 +540,7 @@ class WebContentHeader: NSView {
         let aiChatEnabled = focusedAIChat || partnerAIChat
         let isInPlaceholder = owningBrowserState?.isInPlaceholderMode ?? false
         let phiAIEnabled = UserDefaults.standard.bool(forKey: PhiPreferences.AISettings.phiAIEnabled.rawValue)
+        let memoryAvailable = PhiPreferences.AISettings.memoryAvailable
         let isGuest = ApplicationState.shared.isGuest
         // The Comfortable top bar honors its own button settings; Balanced
         // only borrows these buttons while the sidebar is collapsed.
@@ -560,7 +567,7 @@ class WebContentHeader: NSView {
             self.state.allowsWindowDrag = layoutMode == .balanced
             self.state.showDownloadButton = (traditionalLayout || (navigationAtTop && isCollapsed)) && !isInPlaceholder
                 && showsTopBarDownloads
-            self.state.showMemoryButton = (traditionalLayout || (navigationAtTop && isCollapsed)) && phiAIEnabled && !isIncognito && !isInPlaceholder
+            self.state.showMemoryButton = (traditionalLayout || (navigationAtTop && isCollapsed)) && memoryAvailable && !isIncognito && !isInPlaceholder
                 && showsTopBarMemory
             self.state.showLibraryButton = traditionalLayout && !isInPlaceholder
                 && PhiPreferences.GeneralSettings.topBarShowsLibrary.loadValue()

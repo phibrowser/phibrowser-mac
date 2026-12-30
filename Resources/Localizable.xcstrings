@@ -1,6 +1,29 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "agent.controlPill.sendToAthena" : {
+      "comment" : "Agent control pill - Present this browser tab in the Athena sidebar",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Send to Athena"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "发送到 Athena"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "傳送到 Athena"
+          }
+        }
+      }
+    },
     "app.spacesMenu.deleteProfile.beingDeletedLabel" : {
       "comment" : "Spaces menu - Delete Profile row label for a profile whose deletion is open",
       "extractionState" : "extracted_with_value",
@@ -939,6 +962,17 @@
     },
     "" : {
 
+    },
+    "athena.quit.pages.message" : {
+      "comment" : "Quit confirmation explaining what happens to Phi tabs in Athena",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Quitting Phi will also close all Phi tabs in Athena."
+          }
+        }
+      }
     },
     "・" : {
       "shouldTranslate" : false
@@ -81873,6 +81907,174 @@
         }
       }
     },
+    "settings.athena.appSection" : {
+      "comment" : "Athena settings - Section with an action to open the companion app",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Athena app"
+          }
+        }
+      }
+    },
+    "settings.athena.appSettingsHint" : {
+      "comment" : "Athena settings - Explains on-demand installation and how to open the companion settings",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "When you choose Athena, Phi installs it for your account. In Athena, press ⌘, to open its settings."
+          }
+        }
+      }
+    },
+    "settings.athena.mode" : {
+      "comment" : "Athena settings - Picker between no AI, the cloud chat, and Athena",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "AI in Phi"
+          }
+        }
+      }
+    },
+    "settings.athena.mode.basic" : {
+      "comment" : "Athena settings - Mode with Phi's cloud chat in the sidebar and Athena closed",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Cloud chat"
+          }
+        }
+      }
+    },
+    "settings.athena.mode.full" : {
+      "comment" : "Athena settings - Mode that runs Athena and shows its chat in the sidebar",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Athena"
+          }
+        }
+      }
+    },
+    "settings.athena.mode.off" : {
+      "comment" : "Athena settings - Mode with no AI features in Phi",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Off"
+          }
+        }
+      }
+    },
+    "settings.athena.notStarted" : {
+      "comment" : "Athena - Title of the notice in a browser window when Athena could not be started",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Athena didn’t start"
+          }
+        }
+      }
+    },
+    "settings.athena.openApp" : {
+      "comment" : "Athena settings - Open the paired Athena app to use chat or manage its settings",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Open Athena"
+          }
+        }
+      }
+    },
+    "settings.athena.openAtStartup" : {
+      "comment" : "Athena settings - Switch for automatically launching Athena in signed-in browser sessions",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Open Athena when Phi starts or you sign in"
+          }
+        }
+      }
+    },
+    "settings.athena.newerIncompatible" : {
+      "comment" : "Athena settings - Never overwrite a newer incompatible companion. %1$@ is the Athena app's name, %2$@ the browser's name",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "A newer %1$@ uses a different browser setup. Update %2$@ before opening Athena."
+          }
+        }
+      }
+    },
+    "settings.athena.openFailed" : {
+      "comment" : "Athena settings - Error after installation or launch fails, with a retry action. %@ is the Athena app's name",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Phi could not prepare or open %@. Choose Open Athena to try again."
+          }
+        }
+      }
+    },
+    "settings.athena.preparing" : {
+      "comment" : "Athena settings - Progress while checking or installing the companion",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Preparing Athena…"
+          }
+        }
+      }
+    },
+    "settings.athena.quitFailed" : {
+      "comment" : "Athena settings - Error when Athena does not finish quitting",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Athena is still running. Quit it from the Athena menu."
+          }
+        }
+      }
+    },
+    "settings.athena.replacedSentinelRunning" : {
+      "comment" : "Athena - Error when the background app of the replaced Phi 2.x does not quit; shown in a browser window, or in Settings when it is open",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Phi Sentinel from your previous version of Phi is still running, so Athena can’t start yet. Wait a few minutes, then quit and reopen Phi. If this keeps happening, restart your Mac."
+          }
+        }
+      }
+    },
     "settings.bitwarden.forget" : {
       "comment" : "Remove local Bitwarden login",
       "extractionState" : "extracted_with_value",
@@ -93864,6 +94066,18 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Phi 與 AI"
+          }
+        }
+      }
+    },
+    "settings.navigation.athenaTitle" : {
+      "comment" : "Settings - Tab title for the Athena companion",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Athena"
           }
         }
       }
@@ -125927,6 +126141,18 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "拖曳按鈕來重新排列，或將按鈕拖出這一列來移除。"
+          }
+        }
+      }
+    },
+    "sidebar.chatButton.newActivity" : {
+      "comment" : "Sidebar bottom chat button - Accessibility value read while a conversation has unread results or a request waiting for an answer",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "New activity"
           }
         }
       }

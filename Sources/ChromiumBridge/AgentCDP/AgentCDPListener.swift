@@ -101,6 +101,28 @@ final class AgentCDPListener {
     private var loggedCompanionPasses = Set<String>()
     private let grantsLock = NSLock()
 
+    private var temporaryDriver: AgentPeerIdentity.AthenaDriver?
+
+    @MainActor
+    func authorizeTemporaryDriver(host: pid_t, runner: pid_t, driver: pid_t) -> Bool {
+        guard ApplicationState.launchRole.requiresParentOrDriver,
+              host == getppid(),
+              let pin = AgentPeerIdentity.pinAthenaDriver(host: host, runner: runner, driver: driver)
+        else { return false }
+        grantsLock.lock()
+        defer { grantsLock.unlock() }
+        temporaryDriver = pin
+        return true
+    }
+
+    private func temporaryDriverIdentity(_ fd: Int32) -> AgentIdentity? {
+        grantsLock.lock()
+        let pin = temporaryDriver
+        grantsLock.unlock()
+        guard let pin else { return nil }
+        return AgentPeerIdentity.verifiedPinnedDriver(socketFD: fd, pin: pin)
+    }
+
     private init() {}
 
     // MARK: - Lifecycle
@@ -149,6 +171,10 @@ final class AgentCDPListener {
 
     func start() {
         ioQueue.async { [weak self] in self?.startOnQueue() }
+    }
+
+    func stopDisposableListener() {
+        ioQueue.sync { stopOnQueue() }
     }
 
     func stop() {
@@ -259,8 +285,10 @@ final class AgentCDPListener {
             return
         }
 
-        Self.sweepOrphanedSocketDirs(
-            keeping: (paths.socket as NSString).deletingLastPathComponent)
+        if !ApplicationState.launchRole.isDisposable {
+            Self.sweepOrphanedSocketDirs(
+                keeping: (paths.socket as NSString).deletingLastPathComponent)
+        }
         guard Self.prepareSocketDirectory(for: paths.socket) else { return }
         unlink(paths.socket)  // clear a stale socket from a previous run
 
@@ -401,11 +429,27 @@ final class AgentCDPListener {
         // same reason (see AgentPeerIdentity.firstPartyCompanion): it is part
         // of the product, not an agent for the walk to name and the user to
         // be asked about. Every other peer falls through to the walk.
-        let peerIdentity = AgentPeerIdentity.firstPartyAgent(socketFD: fd)
-            ?? AgentPeerIdentity.firstPartyCompanion(socketFD: fd)
-            ?? AgentPeerIdentity.resolve(socketFD: fd)
-            ?? .unresolved
-
+        let peerIdentity: AgentIdentity
+        if ApplicationState.launchRole.requiresParentOrDriver {
+            guard case .absent = Self.capabilityClaim(inRequestHead: requestHead) else {
+                Self.denyAndClose(fd)
+                return
+            }
+            if isPhiAgent, let parent = AgentPeerIdentity.firstPartyCompanion(socketFD: fd),
+               getppid() > 1, parent.pid == getppid(), parent.companion != nil {
+                peerIdentity = parent
+            } else if let driver = temporaryDriverIdentity(fd) {
+                peerIdentity = driver
+            } else {
+                Self.denyAndClose(fd)
+                return
+            }
+        } else {
+            peerIdentity = AgentPeerIdentity.firstPartyAgent(socketFD: fd)
+                ?? AgentPeerIdentity.firstPartyCompanion(socketFD: fd)
+                ?? AgentPeerIdentity.resolve(socketFD: fd)
+                ?? .unresolved
+        }
         let delegatedSession: AgentDriverSession?
         switch Self.capabilityClaim(inRequestHead: requestHead) {
         case .absent:
@@ -454,7 +498,10 @@ final class AgentCDPListener {
                 agentPid: session.identity.pid,
                 driverPrincipalId: session.principalId,
                 agentCapability: session.capability,
-                companion: session.identity.companion
+                companion: session.identity.companion,
+                handoffRole: delegatedSession == nil ? .init(peer: peerIdentity) : .none,
+                athenaDriver: delegatedSession == nil
+                    ? AgentPeerIdentity.verifiedAthenaDriver(socketFD: fd, peer: peerIdentity) : nil
             ).start()
             return
         }

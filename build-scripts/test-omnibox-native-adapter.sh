@@ -16,6 +16,7 @@ swiftc -swift-version 5 -parse-as-library -module-cache-path "$test_dir/module-c
     "$repo_root/Sources/ChromiumBridge/OmniboxNativeSearchAuthority.swift" \
     "$repo_root/Sources/ChromiumBridge/OmniboxNativeSearchAdapter.swift" \
     "$repo_root/Sources/ChromiumBridge/PhiChromiumCoordinator+OmniboxV2.swift" \
+    "$repo_root/Sources/States/AthenaLaunchRole.swift" \
     "$repo_root/Sources/States/ApplicationState.swift" \
     "$repo_root/Sources/LocalStorage/OmniboxLearningStore.swift" \
     "$test_dir/DTO.swift" "$repo_root/Tests/OmniboxNativeAdapter/main.swift" \

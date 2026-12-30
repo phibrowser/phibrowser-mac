@@ -48,6 +48,24 @@ final class SidecarCustomIconTests: XCTestCase {
         XCTAssertEqual(try request(#"{"icon":"command:openSettings"}"#, sender: "cdp"), [:])
     }
 
+    func testSpaceIconsAreTemplatesExceptEmoji() throws {
+        for (icon, isTemplate) in [("circle", true), ("phi:phi-icon-mail", true), ("emoji:1F600", false)] {
+            let item = OmniboxCommandItem(switchingTo: Space(profileId: "Default", name: "Work", colorHex: "#123456",
+                                                             iconName: icon, sortOrder: 0))
+            XCTAssertEqual(item.iconName, icon)
+            let reply = try XCTUnwrap(OmniboxCommandItem.sidecarIconReply(iconName: item.iconName))
+            let object = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(reply.utf8)) as? [String: Any])
+            XCTAssertTrue((object["dataUrl"] as? String)?.hasPrefix("data:image/png;base64,") == true)
+            XCTAssertEqual(object["template"] as? Bool ?? true, isTemplate, icon)
+
+            let row = NSImageView()
+            OmniSuggestionIconProvier.updateImage(for: row, with: OmniBoxSuggestion(command: item))
+            XCTAssertEqual(try XCTUnwrap(row.image).isTemplate, isTemplate, icon)
+        }
+        let unknown = Space(profileId: "Default", name: "Work", colorHex: "#123456", iconName: "no-such-icon", sortOrder: 0)
+        XCTAssertEqual(OmniboxCommandItem(switchingTo: unknown).iconName, "rectangle.stack")
+    }
+
     func testRejectsOtherSendersAndNonCatalogValues() throws {
         XCTAssertEqual(try request(#"{"icon":"phi:phi-icon-mail"}"#, sender: "cdp"), [:])
         for value in ["default", "phi:NSApplicationIcon", "emoji:unknown", "https://example.org/icon"] {

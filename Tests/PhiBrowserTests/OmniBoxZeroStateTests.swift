@@ -130,7 +130,7 @@ final class OmniBoxZeroStateTests: XCTestCase {
         session.answer(sites: ["github.com"])
 
         XCTAssertTrue(model.enterCommandMode())
-        XCTAssertTrue(model.state.suggestions.allSatisfy { $0.command != nil })
+        XCTAssertTrue(model.state.suggestions.allSatisfy { $0.commandID != nil })
         XCTAssertTrue(model.exitCommandModeIfEmpty())
 
         XCTAssertEqual(session.texts(), ["", ""])

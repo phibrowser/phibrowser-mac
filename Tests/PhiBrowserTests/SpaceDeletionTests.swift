@@ -243,6 +243,26 @@ final class SpaceDeletionTests: XCTestCase {
         XCTAssertTrue(manager.pendingDeletionSpaceIds.isEmpty)
     }
 
+    func testOmniboxOffersTheOtherSpacesByName() async throws {
+        let slot = try makeSlot(showing: "second")
+        let state = try XCTUnwrap(slot.visibleController?.browserState)
+        let id = "space." + LocalStore.defaultSpaceId
+        let item = try XCTUnwrap(state.omniboxCommands(matching: "").last)
+        XCTAssertEqual(item.id, id)
+        XCTAssertEqual(item.title, "Switch to Space \(LocalStore.defaultSpaceId)")
+        XCTAssertEqual(item.iconName, "circle")
+        XCTAssertEqual(state.omniboxCommands(matching: "default").map(\.id), [id], "A Space is found by its name")
+        let entry = try XCTUnwrap(state.omniboxCommandCatalog().entities.last)
+        XCTAssertEqual(entry.commandID, id)
+        XCTAssertFalse(entry.canBeDefault, "Searching for a Space's name must not switch to it")
+        XCTAssertFalse(state.scheduleOmniboxCommand("space.second"), "The current Space is not offered")
+        XCTAssertFalse(state.scheduleOmniboxCommand("space.unknown"))
+
+        XCTAssertTrue(state.scheduleOmniboxCommand(id))
+        await drain()
+        XCTAssertEqual(slot.activeSpaceId, LocalStore.defaultSpaceId)
+    }
+
     private func makeSlot(showing source: String, target: String = LocalStore.defaultSpaceId) throws -> SpaceWindowSlot {
         let slot = manager.createSlot(initialSpaceId: source)
         slots.append(slot)

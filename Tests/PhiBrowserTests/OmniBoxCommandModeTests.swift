@@ -7,6 +7,17 @@ import XCTest
 @testable import Phi
 
 @MainActor
+private extension BrowserState {
+    func commands(matching query: String) -> [OmniboxCommand] {
+        omniboxCommands(matching: query).compactMap { OmniboxCommand(rawValue: $0.id) }
+    }
+}
+
+private extension OmniBoxSuggestion {
+    var command: OmniboxCommand? { commandID.flatMap(OmniboxCommand.init(rawValue:)) }
+}
+
+@MainActor
 final class OmniBoxCommandModeTests: XCTestCase {
     private var directory: URL?
     private var store: LocalStore?
@@ -67,7 +78,7 @@ final class OmniBoxCommandModeTests: XCTestCase {
 
         pressTab(editor)
         XCTAssertTrue(model.isCommandMode)
-        XCTAssertEqual(model.state.suggestions.compactMap(\.command), state.omniboxCommands(matching: ""))
+        XCTAssertEqual(model.state.suggestions.compactMap(\.command), state.commands(matching: ""))
         XCTAssertEqual(model.state.selectedIndex, 0)
 
         editor.insertText("dark", replacementRange: NSRange(location: 0, length: 0))
@@ -133,35 +144,35 @@ final class OmniBoxCommandModeTests: XCTestCase {
 
     func testMatchingRanksTitlesAboveKeywordsAndNeedsEveryTerm() throws {
         let (_, state) = try makeModel()
-        XCTAssertEqual(state.omniboxCommands(matching: "add"),
+        XCTAssertEqual(state.commands(matching: "add"),
                        [.newSplitView, .addVerticalSplitView, .addLeftSplit, .addTopSplit, .manageExtensions])
-        XCTAssertEqual(state.omniboxCommands(matching: " theme  LIGHT "), [.switchToLightMode])
-        XCTAssertEqual(state.omniboxCommands(matching: "https://example.com"), [])
+        XCTAssertEqual(state.commands(matching: " theme  LIGHT "), [.switchToLightMode])
+        XCTAssertEqual(state.commands(matching: "https://example.com"), [])
     }
 
     func testInitialsAndSubstringsMatchAfterTitleWordsAndKeywords() throws {
         let (_, state) = try makeModel()
-        XCTAssertEqual(state.omniboxCommands(matching: "os"), [.openSettings])
-        XCTAssertEqual(state.omniboxCommands(matching: "OL"), [.openLibrary])
-        XCTAssertEqual(state.omniboxCommands(matching: "ade"), [.toggleReaderView])
-        XCTAssertEqual(state.omniboxCommands(matching: "ea"), [], "Two letters are too few for a substring")
-        XCTAssertEqual(state.omniboxCommands(matching: "o s").first, .openSettings)
-        let page = state.omniboxCommands(matching: "pa")
+        XCTAssertEqual(state.commands(matching: "os"), [.openSettings])
+        XCTAssertEqual(state.commands(matching: "OL"), [.openLibrary])
+        XCTAssertEqual(state.commands(matching: "ade"), [.toggleReaderView])
+        XCTAssertEqual(state.commands(matching: "ea"), [], "Two letters are too few for a substring")
+        XCTAssertEqual(state.commands(matching: "o s").first, .openSettings)
+        let page = state.commands(matching: "pa")
         XCTAssertEqual(page.first, .sharePage, "A title word comes before initials and keywords")
     }
 
     func testMostUsedCommandsComeFirstWithinAKindOfMatch() throws {
         let (_, state) = try makeModel()
-        let unused = state.omniboxCommands(matching: "")
+        let unused = state.commands(matching: "")
         let used: [OmniboxCommand] = [.manageExtensions, .openSettings, .openDownloads]
         for (command, count) in zip(used, [3, 2, 1]) {
             for _ in 0..<count { state.omniboxLearningStore.recordCommandUse(command.rawValue) }
         }
-        XCTAssertEqual(state.omniboxCommands(matching: ""), used + unused.filter { !used.contains($0) },
+        XCTAssertEqual(state.commands(matching: ""), used + unused.filter { !used.contains($0) },
                        "Unused commands keep their order")
-        XCTAssertEqual(Array(state.omniboxCommands(matching: "open").prefix(3)),
+        XCTAssertEqual(Array(state.commands(matching: "open").prefix(3)),
                        [.openSettings, .openDownloads, .openLibrary])
-        XCTAssertEqual(state.omniboxCommands(matching: "add").last, .manageExtensions,
+        XCTAssertEqual(state.commands(matching: "add").last, .manageExtensions,
                        "A title match comes before a more used keyword match")
     }
 
@@ -198,7 +209,7 @@ final class OmniBoxCommandModeTests: XCTestCase {
         let (_, state) = try makeModel()
         let searched = state.omniboxCommandCatalog().entities.map(\.commandID)
         XCTAssertTrue(searched.contains(OmniboxCommand.openSettings.rawValue))
-        XCTAssertEqual(searched, state.omniboxCommands(matching: "").map(\.rawValue))
+        XCTAssertEqual(searched, state.commands(matching: "").map(\.rawValue))
     }
 
     func testCloseTabClosesThePeekOrReaderInFrontFirst() throws {
@@ -242,13 +253,13 @@ final class OmniBoxCommandModeTests: XCTestCase {
     func testPageCommandsNeedAWebPage() throws {
         let (_, state) = try makeModel()
         let pageCommands: Set<OmniboxCommand> = [.copyURL, .sharePage, .toggleReaderView, .reloadPage, .forceReloadPage]
-        XCTAssertEqual(state.omniboxCommands(matching: "").first, .copyURL)
-        XCTAssertTrue(pageCommands.isSubset(of: state.omniboxCommands(matching: "")))
+        XCTAssertEqual(state.commands(matching: "").first, .copyURL)
+        XCTAssertTrue(pageCommands.isSubset(of: state.commands(matching: "")))
 
         let newTab = Tab(guid: 2, url: "chrome://newtab/", isActive: true, index: 1)
         state.tabs.append(newTab)
         state.focusingTab = newTab
-        XCTAssertTrue(pageCommands.isDisjoint(with: state.omniboxCommands(matching: "")))
+        XCTAssertTrue(pageCommands.isDisjoint(with: state.commands(matching: "")))
         XCTAssertTrue(state.canPerformOmniboxCommand(.closeTab), "A new tab page can still be closed")
     }
 

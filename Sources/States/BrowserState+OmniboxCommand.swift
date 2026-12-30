@@ -332,22 +332,14 @@ enum OmniboxCommand: String, CaseIterable {
         }
     }
 
-    fileprivate var titleWords: [String] {
-        var words: [String] = []
-        title.enumerateSubstrings(in: title.startIndex..., options: .byWords) { word, _, _, _ in
-            if let word { words.append(word) }
-        }
-        return words
-    }
-
     /// Prefix of the key the new tab page sends to `sidecar.getCustomIcon`
-    /// for a command's icon, followed by the command's raw value.
+    /// for a command's icon, followed by the command's ID.
     static let sidecarIconPrefix = "command:"
 
-    /// The symbol the Omnibox shows for the command, as a template PNG at
-    /// twice the new tab page's row size. The page tints it.
+    /// A command's symbol as a template PNG at twice the new tab page's row
+    /// size. The page tints it.
     @MainActor
-    func symbolPNGDataURL() -> String? {
+    fileprivate static func symbolPNGDataURL(_ symbolName: String) -> String? {
         let side: CGFloat = 32
         guard let symbol = NSImage(systemSymbolName: symbolName, accessibilityDescription: nil)?
             .withSymbolConfiguration(.init(pointSize: 28, weight: .medium)),
@@ -364,18 +356,104 @@ enum OmniboxCommand: String, CaseIterable {
     }
 }
 
+/// A command as the omnibox lists it: an `OmniboxCommand`, or switching to one
+/// of the window's Spaces.
+struct OmniboxCommandItem: Equatable {
+    /// `OmniboxCommand.rawValue`, or `spaceIDPrefix` and the Space's ID.
+    /// Chromium accepts up to 64 letters, digits, dots, dashes and underscores.
+    let id: String
+    let title: String
+    let keywords: [String]
+    /// An SF Symbol or an `IconPickerSelection` storage value.
+    let iconName: String
+    let canBeDefault: Bool
+
+    private static let spaceIDPrefix = "space."
+    private static let fallbackSpaceIconName = "rectangle.stack"
+
+    init(_ command: OmniboxCommand) {
+        id = command.rawValue
+        title = command.title
+        keywords = command.keywords
+        iconName = command.symbolName
+        canBeDefault = command.canBeOmniboxDefault
+    }
+
+    /// Never the default of a search: a Space's name can be any word the user
+    /// also searches for.
+    init(switchingTo space: Space) {
+        id = Self.spaceIDPrefix + space.spaceId
+        title = String(format: NSLocalizedString("omnibox.command.switchToSpace", value: "Switch to Space %@",
+            comment: "Omnibox commands - Switches to the Space with the given name"), space.name)
+        keywords = ["switch", "space"]
+        iconName = Self.iconName(of: space)
+        canBeDefault = false
+    }
+
+    static func spaceID(ofCommand id: String) -> String? {
+        id.hasPrefix(spaceIDPrefix) ? String(id.dropFirst(spaceIDPrefix.count)) : nil
+    }
+
+    static func iconName(ofCommand id: String) -> String? {
+        guard let spaceID = spaceID(ofCommand: id) else { return OmniboxCommand(rawValue: id)?.symbolName }
+        return SpaceManager.shared.spaces.first { $0.spaceId == spaceID }.map(iconName(of:))
+    }
+
+    private static func iconName(of space: Space) -> String {
+        if IconPickerSelection.fromStorageValue(space.iconName) != nil
+            || NSImage(systemSymbolName: space.iconName, accessibilityDescription: nil) != nil {
+            return space.iconName
+        }
+        return fallbackSpaceIconName
+    }
+
+    /// The reply to the new tab page's request for a command's icon. Icons are
+    /// templates unless marked otherwise.
+    @MainActor
+    static func sidecarIconReply(iconName: String) -> String? {
+        let selection = IconPickerSelection.fromStorageValue(iconName)
+        guard let url = selection.map({ $0.pngDataURL() }) ?? OmniboxCommand.symbolPNGDataURL(iconName) else {
+            return nil
+        }
+        return selection?.isEmoji == true
+            ? #"{"dataUrl":"\#(url)","template":false}"#
+            : #"{"dataUrl":"\#(url)"}"#
+    }
+
+    fileprivate var titleWords: [String] {
+        var words: [String] = []
+        title.enumerateSubstrings(in: title.startIndex..., options: .byWords) { word, _, _, _ in
+            if let word { words.append(word) }
+        }
+        return words
+    }
+}
+
 extension BrowserState {
+    /// Chromium drops the whole catalog past these limits.
+    private static let omniboxCatalogLimit = (commands: 256, titleBytes: 256)
+
     @MainActor
     func omniboxCommandCatalog() -> OmniboxNativeCommandSnapshot {
-        .init(status: .complete, entities: availableOmniboxCommands.map {
-            .init(commandID: $0.rawValue, title: $0.title, keywords: $0.keywords,
-                  useCount: omniboxCommandUseCount($0.rawValue), canBeDefault: $0.canBeOmniboxDefault)
+        let limit = Self.omniboxCatalogLimit
+        let commands = availableOmniboxCommands.filter { $0.title.utf8.count <= limit.titleBytes }.prefix(limit.commands)
+        return .init(status: .complete, entities: commands.map {
+            .init(commandID: $0.id, title: $0.title, keywords: $0.keywords,
+                  useCount: omniboxCommandUseCount($0.id), canBeDefault: $0.canBeDefault)
         })
     }
 
     @MainActor
-    private var availableOmniboxCommands: [OmniboxCommand] {
-        OmniboxCommand.allCases.filter { canPerformOmniboxCommand($0) }
+    private var availableOmniboxCommands: [OmniboxCommandItem] {
+        OmniboxCommand.allCases.filter { canPerformOmniboxCommand($0) }.map(OmniboxCommandItem.init)
+            + omniboxSwitchableSpaces.map(OmniboxCommandItem.init(switchingTo:))
+    }
+
+    /// The other Spaces this window shows, in strip order.
+    @MainActor
+    private var omniboxSwitchableSpaces: [Space] {
+        guard PhiPreferences.GeneralSettings.spacesFeatureEnabled.loadValue() else { return [] }
+        return (windowController?.slot?.presentedSpaces ?? []).filter { $0.spaceId != spaceId }
     }
 
     /// Available commands matching `query`, best kind of match first: every
@@ -384,7 +462,7 @@ extension BrowserState {
     /// query of three or more characters appears anywhere in the title.
     /// The most used come first within a kind. An empty query returns them all.
     @MainActor
-    func omniboxCommands(matching query: String) -> [OmniboxCommand] {
+    func omniboxCommands(matching query: String) -> [OmniboxCommandItem] {
         let terms = query.split(whereSeparator: \.isWhitespace)
         let folding: String.CompareOptions = [.caseInsensitive, .diacriticInsensitive, .widthInsensitive]
         func matches(_ words: [String]) -> Bool {
@@ -394,7 +472,7 @@ extension BrowserState {
         }
         let phrase = terms.joined(separator: " ")
         let isInitials = terms.count == 1 && phrase.count >= 2 && phrase.allSatisfy(\.isLetter)
-        func matchKind(_ command: OmniboxCommand) -> Int? {
+        func matchKind(_ command: OmniboxCommandItem) -> Int? {
             let words = command.titleWords
             if matches(words) { return 0 }
             if isInitials, words.count >= 2,
@@ -406,9 +484,17 @@ extension BrowserState {
             return nil
         }
         let matched = availableOmniboxCommands.compactMap { command in
-            matchKind(command).map { (command: command, kind: $0, useCount: omniboxCommandUseCount(command.rawValue)) }
+            matchKind(command).map { (command: command, kind: $0, useCount: omniboxCommandUseCount(command.id)) }
         }
         return matched.sorted { ($0.kind, $1.useCount) < ($1.kind, $0.useCount) }.map(\.command)
+    }
+
+    @MainActor
+    private func canPerformOmniboxCommand(id: String) -> Bool {
+        if let spaceID = OmniboxCommandItem.spaceID(ofCommand: id) {
+            return omniboxSwitchableSpaces.contains { $0.spaceId == spaceID }
+        }
+        return OmniboxCommand(rawValue: id).map(canPerformOmniboxCommand) ?? false
     }
 
     @MainActor
@@ -512,11 +598,10 @@ extension BrowserState {
     /// `learningText` is the search input the command was chosen for, if any.
     @MainActor
     func scheduleOmniboxCommand(_ commandID: String, learningText: String? = nil) -> Bool {
-        guard let command = OmniboxCommand(rawValue: commandID),
-              canPerformOmniboxCommand(command) else { return false }
+        guard canPerformOmniboxCommand(id: commandID) else { return false }
         recordOmniboxCommand(commandID, learningText: learningText)
         Task { @MainActor [weak self] in
-            self?.performOmniboxCommand(command)
+            self?.performOmniboxCommand(id: commandID)
         }
         return true
     }
@@ -524,12 +609,21 @@ extension BrowserState {
     /// The choosing omnibox closes first: hiding it would otherwise end a
     /// surface the command presents, such as the split pane picker.
     @MainActor
-    private func performOmniboxCommand(_ command: OmniboxCommand) {
-        guard canPerformOmniboxCommand(command) else { return }
+    private func performOmniboxCommand(id: String) {
+        guard canPerformOmniboxCommand(id: id) else { return }
         if let omnibox = windowController?.omniBoxContainerViewController, omnibox.hasShown {
             omnibox.hideOmniBox()
         }
-        AppLogInfo("[OmniboxNative] perform command=\(command.rawValue)")
+        AppLogInfo("[OmniboxNative] perform command=\(id)")
+        if let spaceID = OmniboxCommandItem.spaceID(ofCommand: id) {
+            windowController?.slot?.activate(spaceId: spaceID, userInitiated: true)
+        } else if let command = OmniboxCommand(rawValue: id) {
+            performOmniboxCommand(command)
+        }
+    }
+
+    @MainActor
+    private func performOmniboxCommand(_ command: OmniboxCommand) {
         switch command {
         case .openSettings:
             AppController.shared?.showPreferences(nil)

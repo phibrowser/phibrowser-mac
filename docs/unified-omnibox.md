@@ -391,14 +391,17 @@ Manage extensions, the split commands (add, vertical, left, top, remove),
 expanding or collapsing all sidebar folders (not in Comfortable), the
 appearance and layout switches, and actions from Settings > Shortcuts such as
 Copy URL, Reload page, Next tab and Open History, which run the shortcut's own
-action (`OmniboxCommand.shortcut`). Each has a localized title and English
+action (`OmniboxCommand.shortcut`). The other Spaces the window shows follow as
+"Switch to Space <name>" with the Space's own icon and the ID `space.<Space ID>`
+(`OmniboxCommandItem`). Each has a localized title and English
 keywords, so it matches in any language. Only commands that can run in the
 current state are sent, each with its use count and whether it may be the
-default.
+default. Chromium rejects a catalog of more than 256 commands, so the last Spaces
+past that are found in command mode only.
 
 A command is never inline. In the Mac Omnibox it can be the default (see
-Composition); Organize tabs with AI, Clear all tabs and Close window must be
-picked. Close tab does what Cmd+W does, so a split saved as a pin or bookmark
+Composition); Organize tabs with AI, Clear all tabs, Close window and the Spaces,
+whose names can be any search word, must be picked. Close tab does what Cmd+W does, so a split saved as a pin or bookmark
 closes whole; Close split pane is offered only in other splits. Selecting
 a command closes the Omnibox; Phi validates it again and runs it on a later
 main-actor turn. The NTP offers the same commands, ranked the same way; they
@@ -535,9 +538,10 @@ Sidecar resolves a key with
 Phi checks the sender and resolves only bundled Phi artwork and supported
 emoji. This message has no access to tabs or saved records. A command row
 carries no `customIcon`: Sidecar asks with the key `command:<phiCommandId>`
-and Phi answers with the command's Omnibox symbol
-(`OmniboxCommand.symbolPNGDataURL`) as a template image, which the page
-tints, so both surfaces show the same icon. The JSON string
+and Phi answers with the command's Omnibox icon
+(`OmniboxCommandItem.sidecarIconReply`) as a template image, which the page
+tints, so both surfaces show the same icon. A Space's emoji comes with
+`"template": false` and keeps its colors. The JSON string
 reply contains a 32 × 32 PNG `dataUrl` or an empty object on a miss. Sidecar
 caches by key and preserves the existing row icon while loading or on error.
 A transport failure can be retried the next time the row appears.

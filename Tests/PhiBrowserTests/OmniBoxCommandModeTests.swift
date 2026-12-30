@@ -112,6 +112,38 @@ final class OmniBoxCommandModeTests: XCTestCase {
         XCTAssertFalse(model.isCommandMode)
     }
 
+    func testTabNeverMovesFocusOutOfTheField() throws {
+        let (model, state) = try makeModel()
+        let (controller, editor) = try makeEditor(model, state)
+        let field = try XCTUnwrap(editor.delegate as? NSTextField)
+        let page = NSTextField(frame: NSRect(x: 0, y: 0, width: 100, height: 20))
+        controller.view.addSubview(page)
+        field.nextKeyView = page
+        page.nextKeyView = field
+        let keys = [#selector(NSTextView.insertTab(_:)), #selector(NSTextView.insertBacktab(_:))]
+        func assertKeysDoNothing(_ text: String) {
+            for key in keys {
+                editor.doCommand(by: key)
+                XCTAssertTrue(field.currentEditor() === editor && window?.firstResponder === editor, "\(key) \(text)")
+                XCTAssertEqual(editor.string, text)
+                window?.makeFirstResponder(field)
+            }
+        }
+
+        editor.insertText("hello", replacementRange: NSRange(location: 0, length: 0))
+        assertKeysDoNothing("hello")
+        XCTAssertFalse(model.isInMode)
+
+        editor.selectAll(nil)
+        editor.doCommand(by: #selector(NSTextView.deleteBackward(_:)))
+        editor.doCommand(by: #selector(NSTextView.insertBacktab(_:)))
+        XCTAssertFalse(model.isCommandMode, "Only Tab enters command mode")
+        pressTab(editor)
+        XCTAssertTrue(model.isCommandMode)
+        assertKeysDoNothing("")
+        XCTAssertTrue(model.isCommandMode)
+    }
+
     func testCommandModeIsUnavailableWhilePickingAPage() throws {
         let (model, _) = try makeModel()
         model.submissionURLHandler = { _ in }

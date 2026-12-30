@@ -2,7 +2,6 @@
 // Use of this source code is governed by an Apache license in the LICENSE file.
 
 import AppKit
-import SwiftData
 
 /// What a deleted Space is recreated from: its look, theme, URL rules,
 /// pinned tabs and bookmarks. Its open tabs are not kept.
@@ -40,43 +39,37 @@ struct SpaceSnapshot {
     }
 
     /// Pinned tabs belong to a Space only in the Space pinned-tab scope.
+    /// Read from the account's Pin facade.
     @MainActor
     private static func pinnedPages(profileId: String, spaceId: String, store: LocalStore) -> [PinnedPage] {
-        guard store.pinnedTabScope() == .space, let context = store.mainContext,
-              let rows = try? store.pinnedTabs(profileId: profileId, spaceId: spaceId, scope: .space, in: context) else {
-            return []
-        }
-        return rows.map { PinnedPage(url: $0.url.absoluteString, title: $0.overrideTitle ?? $0.title) }
+        let list = store.pinStore.pins(at: PinPlace(profileId: profileId, spaceId: spaceId))
+        guard list.scope == .space else { return [] }
+        return list.rows.map { PinnedPage(url: $0.url, title: $0.title) }
     }
 
+    /// The Space's bookmark tree, read from the account's bookmark facade.
     @MainActor
     private static func bookmarks(profileId: String, spaceId: String, store: LocalStore) -> [BookmarkSnapshot] {
-        guard let context = store.mainContext else { return [] }
-        let bookmarkRaw = TabDataType.bookmark.rawValue
-        let folderRaw = TabDataType.bookmarkFolder.rawValue
-        let descriptor = FetchDescriptor<TabDataModel>(
-            predicate: #Predicate {
-                ($0.type == bookmarkRaw || $0.type == folderRaw)
-                    && $0.profile?.profileId == profileId
-                    && $0.spaceId == spaceId
-            },
-            sortBy: [SortDescriptor(\.createdDate)])
-        guard let rows = try? context.fetch(descriptor) else { return [] }
+        let owner = BookmarkOwner(profileId: profileId, spaceId: spaceId)
         let scope = BookmarkManagementScope(accountId: store.account.userID, profileId: profileId, spaceId: spaceId)
         let manager = BookmarkManager(store: store, scope: scope, subscribes: false)
-        return manager.mappedModels(from: rows).map(BookmarkSnapshot.init)
+        return manager.mappedBookmarks(from: store.bookmarkStore.tree(of: owner)).map(BookmarkSnapshot.init)
     }
 
+    /// Writes the pinned pages and the bookmarks into the recreated Space
+    /// through the Pin and bookmark facades. The core made the Space's
+    /// bookmark root with the Space.
     @MainActor
     func restoreContents(into spaceId: String, store: LocalStore) {
-        for (index, page) in pinnedPages.enumerated() {
-            store.createPinnedTab(guid: UUID().uuidString, url: page.url, title: page.title,
-                                  profileId: profileId, spaceId: spaceId, index: index)
+        let place = PinPlace(profileId: profileId, spaceId: spaceId)
+        for page in pinnedPages {
+            store.pinStore.submit(.create(PinUnitContent([PinContent(url: page.url, title: page.title)]),
+                                          at: place, position: .index(nil)))
         }
-        store.createDefaultRootDir(profileId: profileId, spaceId: spaceId)
+        let owner = BookmarkOwner(profileId: profileId, spaceId: spaceId)
         for (index, bookmark) in bookmarks.enumerated() {
-            BookmarkPresenceUndoCommand.create(bookmark, guid: UUID().uuidString, parentGuid: nil, index: index,
-                                               store: store, profileId: profileId, spaceId: spaceId, history: nil)
+            BookmarkPresenceUndoCommand.create(bookmark, parentGuid: nil, index: index,
+                                               store: store, owner: owner, history: nil)
         }
     }
 }
@@ -106,7 +99,7 @@ final class SpaceDeletionUndoCommand: SpaceUndoCommand {
     }
 
     func undo(in context: SpaceUndoContext) async -> SpaceUndoOutcome {
-        guard let spaceId = manager?.recreateSpace(from: snapshot) else { return .invalid }
+        guard let spaceId = await manager?.recreateSpace(from: snapshot) else { return .invalid }
         self.spaceId = spaceId
         // The Space already exists. Retrying Undo on a failed switch would duplicate it.
         _ = await context.window?.show(spaceId: spaceId)

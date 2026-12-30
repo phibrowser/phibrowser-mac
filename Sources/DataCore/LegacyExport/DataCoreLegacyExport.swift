@@ -5,7 +5,7 @@ import PhiDataCore
 import SwiftData
 
 /// The account directory's legacy data as the migration reads it
-/// (docs/data-core-import-check.md): the legacy store's files and the files
+/// (docs/phi-data-core.md): the legacy store's files and the files
 /// of the legacy sync engine. Discovery only looks; it
 /// never opens, moves or writes a file.
 struct DataCoreLegacySource: Equatable {
@@ -278,7 +278,7 @@ enum DataCoreLegacyExport {
 
     /// Leaves out the empty hidden bookmark roots that the legacy client can
     /// no longer show, so that such a leftover does not refuse the whole
-    /// store (docs/data-core-import-check.md, "Rows left out of the export").
+    /// store (docs/phi-data-core.md, "Rows left out of the export").
     /// One structural rule; a row is left out when all of these hold:
     ///
     /// 1. It is a root folder as `LocalStore.bookmarkRoot` makes it: a folder
@@ -612,15 +612,15 @@ enum DataCoreLegacyExport {
 }
 
 /// The device-level seal of the device's listed defaults. The settings mirror
-/// of the core integration branch writes the mounted store's values (the
+/// writes the mounted store's values (the
 /// guest's, another account's) into the same `UserDefaults` keys that the
 /// legacy client kept for the account named by `phi.sync.cursorAccount`, and
-/// that branch never touches that key or the sidecars. A device's settings
+/// it never touches that key or the sidecars. A device's settings
 /// therefore count as proven for an account only from a seal taken before any
-/// store of that branch could write them: once per data root, at the first
+/// store of the core could write them: once per data root, at the first
 /// `AccountDataCore.shared(for:)` of the process, before any mount. The file
 /// is written only when absent and never rewritten. It is trusted only when
-/// no store of that branch was ever mounted on the device (no
+/// no store of the core was ever mounted on the device (no
 /// `users/*/core/claim.json`; a claim is written before every mount); an
 /// untrusted, unreadable or absent file makes the export leave
 /// `phi.sync.cursorAccount` out, so the core attributes none of the values to
@@ -700,6 +700,21 @@ enum DataCoreDeviceDefaultsSeal {
               let values = object["values"] as? [String: Any] else { return nil }
         return (object["trusted"] as? Bool == true,
                 DataCoreLegacyExport.listedDeviceDefaults(persistentDomain: values))
+    }
+
+    /// Leaves the unpacked data folder `restored` with an untrusted seal, for
+    /// a restore (docs/phi-data-core.md, "Backup and restore of the data
+    /// folder"). Without it the next launch would take a trusted seal of the
+    /// running installation's settings for the accounts of a folder that no
+    /// core store was mounted in, and their import would publish them as
+    /// edits that the user never made there. The values are kept: the
+    /// folder's own, else the running folder's, else the live domain's.
+    static func distrust(restored: URL, running: URL, persistentDomain: () -> [String: Any]?) throws {
+        let values = stored(dataRoot: restored)?.values ?? stored(dataRoot: running)?.values
+            ?? DataCoreLegacyExport.listedDeviceDefaults(persistentDomain: persistentDomain())
+        try PropertyListSerialization.data(fromPropertyList: ["trusted": false, "values": values] as [String: Any],
+                                           format: .binary, options: 0)
+            .write(to: url(dataRoot: restored), options: .atomic)
     }
 
     /// The per-source seal of `dataRoot`'s file: its listed values, without

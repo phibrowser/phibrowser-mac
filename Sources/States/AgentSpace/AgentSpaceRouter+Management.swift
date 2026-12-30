@@ -485,13 +485,17 @@ extension AgentSpaceRouter {
 
     // MARK: - Profiles
 
-    /// `agentSpace.profiles.create` — async: bridge round-trip, then reply
-    /// with the new profile id. By default the profile is an ordinary user
-    /// profile (the user asked the agent for one). `agentOnly: true` makes it
-    /// an agent-only profile instead — for an agent that needs an isolated
-    /// browsing environment of its own: it is hidden from every user-facing
-    /// profile list (Settings, pickers, menus) and never synced, and
-    /// `agentSpace.listProfiles` marks it `agentOnly`.
+    /// `agentSpace.profiles.create` — async, then reply with the new profile
+    /// id. By default the profile is an ordinary user profile (the user asked
+    /// the agent for one), made through the store's creation of a Profile
+    /// (`ProfileManager.addProfile`). `agentOnly: true` makes it an agent-only
+    /// profile instead — for an agent that needs an isolated browsing
+    /// environment of its own: it is hidden from every user-facing profile
+    /// list (Settings, pickers, menus) and never synced, and
+    /// `agentSpace.listProfiles` marks it `agentOnly`. Such a profile is made
+    /// on the device (`ProfileManager.createProfile(agentOnly:)`) and marked
+    /// before the list is published, so the data core takes it in as
+    /// device-only (docs/phi-data-core.md, "Device-only Profiles").
     static func handleProfilesCreate(context: ExtensionMessageContext) {
         let requestId = context.requestId
         guard let obj = json(context.payload),
@@ -505,17 +509,23 @@ extension AgentSpaceRouter {
         }
         let agentOnly = obj["agentOnly"] as? Bool ?? false
         MainActor.assumeIsolated {
-            ProfileManager.shared.createProfile(displayName: name, agentOnly: agentOnly) { newId in
+            let reply: (String?) -> Void = { newId in
                 if let newId {
                     ExtensionMessaging.shared.sendResponse(
                         encode(["ok": true, "profileId": newId, "agentOnly": agentOnly]),
                         requestId: requestId)
                 } else {
-                    // createProfile fails on empty/duplicate names or a
-                    // missing bridge; the name checks are the common case.
+                    // addProfile fails on empty/duplicate names, a missing
+                    // bridge or data core mount, or a creation that the core
+                    // left open; the name checks are the common case.
                     ExtensionMessaging.shared.sendResponse(
                         failure("invalid_or_duplicate_name"), requestId: requestId)
                 }
+            }
+            if agentOnly {
+                ProfileManager.shared.createProfile(displayName: name, agentOnly: true, completion: reply)
+            } else {
+                ProfileManager.shared.addProfile(displayName: name, completion: reply)
             }
         }
     }
@@ -539,7 +549,7 @@ extension AgentSpaceRouter {
                     failure("unknown_profile"), requestId: requestId)
                 return
             }
-            ProfileManager.shared.renameProfile(profileId, to: name) { success, error in
+            ProfileManager.shared.renameLocalProfile(profileId, to: name) { success, error in
                 if success {
                     ExtensionMessaging.shared.sendResponse(ok(), requestId: requestId)
                 } else {
@@ -550,17 +560,29 @@ extension AgentSpaceRouter {
         }
     }
 
-    /// Converts an existing profile between agent-only and user ownership.
-    static func handleProfilesMark(context: ExtensionMessageContext, agentOnly: Bool) -> String? {
+    /// `agentSpace.profiles.markAgent` / `markUser` — async: converts an
+    /// existing profile between agent-only and user ownership
+    /// (`ProfileManager.setProfileAgentOnly`; the data core answers the
+    /// conversion to an agent profile). An agent never takes a profile out of
+    /// the account: a profile in it is refused with `profile_synced`, and only
+    /// the user does that in Settings.
+    static func handleProfilesMark(context: ExtensionMessageContext, agentOnly: Bool) {
+        let requestId = context.requestId
         guard let obj = json(context.payload),
               let profileId = obj["profileId"] as? String, !profileId.isEmpty else {
-            return invalid()
-        }
-        return MainActor.assumeIsolated {
-            if let error = ProfileManager.shared.setProfileAgentOnly(profileId, agentOnly: agentOnly) {
-                return failure(error)
+            MainActor.assumeIsolated {
+                ExtensionMessaging.shared.sendResponse(invalid(), requestId: requestId)
             }
-            return encode(["ok": true, "profileId": profileId, "agentOnly": agentOnly])
+            return
+        }
+        Task { @MainActor in
+            let reply: String
+            if let error = await ProfileManager.shared.setProfileAgentOnly(profileId, agentOnly: agentOnly) {
+                reply = failure(error)
+            } else {
+                reply = encode(["ok": true, "profileId": profileId, "agentOnly": agentOnly])
+            }
+            ExtensionMessaging.shared.sendResponse(reply, requestId: requestId)
         }
     }
 
@@ -691,7 +713,8 @@ extension AgentSpaceRouter {
     /// a client made moments earlier; the store fetch is authoritative.
     @MainActor
     private static func storedRules() -> [SpaceRoutingRule] {
-        AccountController.shared.localDataAccount?.localStorage.getAllURLRules() ?? []
+        // The store's rules (the core's on this branch); none while not loaded.
+        AccountController.shared.localDataAccount.flatMap { SpaceManager.shared.storeURLRules(of: $0) } ?? []
     }
 
     /// A rule may target any existing normal Space, or the Incognito rule
@@ -763,7 +786,7 @@ extension AgentSpaceRouter {
                                                                  expectedStoreIdentifier: expectedStoreIdentifier)
                     ExtensionMessaging.shared.sendResponse(ok(), requestId: requestId)
                 } catch {
-                    AppLogError("[AgentSpaceRouter] urlRules write failed: \(PhiSyncLog.describe(error))")
+                    AppLogError("[AgentSpaceRouter] urlRules write failed: \(ErrorLogDescription.describe(error))")
                     ExtensionMessaging.shared.sendResponse(failure("write_failed"), requestId: requestId)
                 }
             }
@@ -832,7 +855,7 @@ extension AgentSpaceRouter {
                                                                  expectedStoreIdentifier: expectedStoreIdentifier)
                     ExtensionMessaging.shared.sendResponse(ok(), requestId: requestId)
                 } catch {
-                    AppLogError("[AgentSpaceRouter] urlRules write failed: \(PhiSyncLog.describe(error))")
+                    AppLogError("[AgentSpaceRouter] urlRules write failed: \(ErrorLogDescription.describe(error))")
                     ExtensionMessaging.shared.sendResponse(failure("write_failed"), requestId: requestId)
                 }
             }
@@ -870,7 +893,7 @@ extension AgentSpaceRouter {
                                                                  expectedStoreIdentifier: expectedStoreIdentifier)
                     ExtensionMessaging.shared.sendResponse(ok(), requestId: requestId)
                 } catch {
-                    AppLogError("[AgentSpaceRouter] urlRules write failed: \(PhiSyncLog.describe(error))")
+                    AppLogError("[AgentSpaceRouter] urlRules write failed: \(ErrorLogDescription.describe(error))")
                     ExtensionMessaging.shared.sendResponse(failure("write_failed"), requestId: requestId)
                 }
             }
@@ -1268,12 +1291,13 @@ extension AgentSpaceRouter {
                 return failure("unknown_profile")
             }
             let spaceId = resolvePinnedTabSpaceId(object?["spaceId"] as? String, profileId: profileId)
-            let pinned = store.getAllPinnedTabs(for: profileId, spaceId: spaceId).map { model -> [String: Any] in
+            let place = PinPlace(profileId: profileId, spaceId: spaceId)
+            let pinned = store.pinStore.pins(at: place).rows.map { record -> [String: Any] in
                 [
-                    "guid": model.guid,
-                    "url": model.url.absoluteString,
-                    "title": model.title,
-                    "index": model.index,
+                    "guid": record.id,
+                    "url": record.url,
+                    "title": record.title,
+                    "index": record.index,
                     "profileId": profileId,
                     "spaceId": spaceId,
                 ]
@@ -1298,13 +1322,12 @@ extension AgentSpaceRouter {
                 return failure("unknown_profile")
             }
             let spaceId = resolvePinnedTabSpaceId(obj["spaceId"] as? String, profileId: profileId)
-            let guid = UUID().uuidString
-            store.createPinnedTab(guid: guid,
-                                  url: url,
-                                  title: (obj["title"] as? String) ?? "",
-                                  profileId: profileId,
-                                  spaceId: spaceId,
-                                  index: (obj["index"] as? NSNumber)?.intValue)
+            // The store answers the new Pin's ID at once (open point 19, decision C).
+            let ticket = store.pinStore.submit(.create(
+                PinUnitContent([PinContent(url: url, title: (obj["title"] as? String) ?? "")]),
+                at: PinPlace(profileId: profileId, spaceId: spaceId),
+                position: .index((obj["index"] as? NSNumber)?.intValue)))
+            guard let guid = ticket.ids.first else { return failure("invalid_url") }
             return encode(["ok": true, "guid": guid, "profileId": profileId, "spaceId": spaceId])
         }
     }
@@ -1322,19 +1345,15 @@ extension AgentSpaceRouter {
             guard let store = AccountController.shared.localDataAccount?.localStorage else {
                 return failure("no_account")
             }
-            guard let model = store.getTab(by: guid),
-                  model.dataType == .pinnedTab,
-                  store.isPinnedTabInActiveScope(model) else {
+            guard store.pinStore.record(id: guid) != nil else {
                 return failure("unknown_pinned_tab")
             }
             let url = (obj["url"] as? String).flatMap {
                 URL(string: $0.trimmingCharacters(in: .whitespacesAndNewlines))
             }
-            store.updateActivePinnedTab(
-                guid: guid,
-                url: url,
-                title: obj["title"] as? String
-            )
+            // The exact row of the active scope (no place).
+            store.pinStore.submit(.edit(id: guid, at: nil,
+                                        PinEdit(url: url?.absoluteString, title: obj["title"] as? String)))
             return ok()
         }
     }
@@ -1347,12 +1366,12 @@ extension AgentSpaceRouter {
             guard let store = AccountController.shared.localDataAccount?.localStorage else {
                 return failure("no_account")
             }
-            guard let model = store.getTab(by: guid),
-                  model.dataType == .pinnedTab,
-                  store.isPinnedTabInActiveScope(model) else {
+            guard store.pinStore.record(id: guid) != nil else {
                 return failure("unknown_pinned_tab")
             }
-            store.removeActivePinnedTab(guid: guid)
+            // One row, as the agent API always removed it: the exact row of the
+            // active scope; the rest of a split stays.
+            store.pinStore.submit(.deletePanes(ids: [guid], at: nil))
             return ok()
         }
     }
@@ -1373,7 +1392,8 @@ extension AgentSpaceRouter {
     }
 
     /// `agentSpace.bookmarks.list` — the Space's bookmark tree (bookmarks are
-    /// per-Space). Folders carry `children`; leaves carry `url`.
+    /// per-Space). Folders carry `children`; leaves carry `url`. Read through
+    /// the bookmark facade; `index` is the row's place among its siblings.
     static func handleBookmarksList(context: ExtensionMessageContext) -> String? {
         let requestedSpace = json(context.payload)?["spaceId"] as? String
         return MainActor.assumeIsolated {
@@ -1383,46 +1403,48 @@ extension AgentSpaceRouter {
             guard let scope = bookmarkScope(requestedSpace) else {
                 return failure("unknown_space")
             }
-            @MainActor
-            func node(_ model: TabDataModel, depth: Int) -> [String: Any] {
-                var out: [String: Any] = [
-                    "guid": model.guid,
-                    "title": model.title,
-                    "index": model.index,
-                ]
-                if model.dataType == .bookmarkFolder {
-                    out["isFolder"] = true
-                    // Bookmark trees are shallow in practice; the depth cap
-                    // only guards against a pathological/corrupt cycle.
-                    if depth < 20 {
-                        out["children"] = store.fetchBookmarks(parentId: model.guid,
-                                                               profileId: scope.profileId,
-                                                               spaceId: scope.spaceId)
-                            .map { node($0, depth: depth + 1) }
+            let tree = store.bookmarkStore.tree(of: BookmarkOwner(profileId: scope.profileId, spaceId: scope.spaceId))
+            let childrenByParent = Dictionary(grouping: tree.rows, by: \.parentId)
+            func nodes(under parentId: String?, depth: Int) -> [[String: Any]] {
+                (childrenByParent[parentId] ?? []).enumerated().map { index, record in
+                    var out: [String: Any] = [
+                        "guid": record.id,
+                        "title": record.title,
+                        "index": index,
+                    ]
+                    if record.isFolder {
+                        out["isFolder"] = true
+                        // Bookmark trees are shallow in practice; the depth cap
+                        // only guards against a pathological/corrupt cycle.
+                        out["children"] = depth < 20 ? nodes(under: record.id, depth: depth + 1) : []
                     } else {
-                        out["children"] = []
+                        out["isFolder"] = false
+                        out["url"] = record.url
+                        if let secondary = record.secondaryUrl {
+                            out["secondaryUrl"] = secondary
+                        }
                     }
-                } else {
-                    out["isFolder"] = false
-                    out["url"] = model.url.absoluteString
-                    if let secondary = model.secondaryUrl {
-                        out["secondaryUrl"] = secondary.absoluteString
-                    }
+                    return out
                 }
-                return out
             }
-            let roots = store.fetchBookmarks(parentId: nil,
-                                             profileId: scope.profileId,
-                                             spaceId: scope.spaceId)
-                .map { node($0, depth: 0) }
             return encode(["ok": true, "spaceId": scope.spaceId,
-                           "profileId": scope.profileId, "bookmarks": roots])
+                           "profileId": scope.profileId, "bookmarks": nodes(under: nil, depth: 0)])
         }
+    }
+
+    /// The folder an agent names as a parent, or the root for none; nil when
+    /// the ID is not a folder.
+    @MainActor
+    private static func bookmarkParent(_ parentGuid: String?, in store: LocalStore) -> BookmarkParent? {
+        guard let parentGuid else { return .root }
+        guard let parent = store.bookmarkStore.record(id: parentGuid), parent.isFolder else { return nil }
+        return .folder(parentGuid)
     }
 
     /// `agentSpace.bookmarks.add` — create a bookmark. `parentGuid` nil means
     /// the Space's root; `index` positions it among siblings (appended when
-    /// omitted). The write is asynchronous; the returned guid is final.
+    /// omitted). The write is asynchronous; the returned guid is the one the
+    /// bookmark store answered for the creation, and it is final.
     static func handleBookmarksAdd(context: ExtensionMessageContext) -> String? {
         guard let obj = json(context.payload),
               let url = obj["url"] as? String, !url.isEmpty else { return invalid() }
@@ -1434,20 +1456,15 @@ extension AgentSpaceRouter {
                 return failure("unknown_space")
             }
             guard store.normalizedURL(from: url) != nil else { return failure("invalid_url") }
-            if let parentGuid = obj["parentGuid"] as? String {
-                guard let parent = store.fetchBookmark(with: parentGuid),
-                      parent.dataType == .bookmarkFolder else {
-                    return failure("unknown_folder")
-                }
+            guard let parent = bookmarkParent(obj["parentGuid"] as? String, in: store) else {
+                return failure("unknown_folder")
             }
-            let guid = UUID().uuidString
-            store.createBookmark(url: url,
-                                 title: obj["title"] as? String,
-                                 profileId: scope.profileId,
-                                 parentId: obj["parentGuid"] as? String,
-                                 index: (obj["index"] as? NSNumber)?.intValue,
-                                 guid: guid,
-                                 spaceId: scope.spaceId)
+            let destination = BookmarkDestination(owner: BookmarkOwner(profileId: scope.profileId, spaceId: scope.spaceId),
+                                                  parent: parent)
+            let ticket = store.bookmarkStore.submit(.createBookmark(
+                BookmarkContent(url: url, title: obj["title"] as? String),
+                at: destination, index: (obj["index"] as? NSNumber)?.intValue))
+            guard let guid = ticket.ids.first else { return failure("no_account") }
             return encode(["ok": true, "guid": guid])
         }
     }
@@ -1465,21 +1482,26 @@ extension AgentSpaceRouter {
             guard let scope = bookmarkScope(obj["spaceId"] as? String) else {
                 return failure("unknown_space")
             }
-            if let parentGuid = obj["parentGuid"] as? String {
-                guard let parent = store.fetchBookmark(with: parentGuid),
-                      parent.dataType == .bookmarkFolder else {
-                    return failure("unknown_folder")
-                }
+            guard let parent = bookmarkParent(obj["parentGuid"] as? String, in: store) else {
+                return failure("unknown_folder")
             }
-            let guid = UUID().uuidString
-            store.createDirectory(title: title,
-                                  profileId: scope.profileId,
-                                  parentId: obj["parentGuid"] as? String,
-                                  index: (obj["index"] as? NSNumber)?.intValue,
-                                  guid: guid,
-                                  spaceId: scope.spaceId)
+            let destination = BookmarkDestination(owner: BookmarkOwner(profileId: scope.profileId, spaceId: scope.spaceId),
+                                                  parent: parent)
+            let ticket = store.bookmarkStore.submit(.createFolder(
+                title: title, at: destination, index: (obj["index"] as? NSNumber)?.intValue))
+            guard let guid = ticket.ids.first else { return failure("no_account") }
             return encode(["ok": true, "guid": guid])
         }
+    }
+
+    /// The bookmark or folder an agent names, unless it is a tree's root.
+    @MainActor
+    private static func agentBookmark(_ guid: String, in store: LocalStore,
+                                      allowsRoot: Bool = false) -> BookmarkRecord? {
+        guard let record = store.bookmarkStore.record(id: guid),
+              allowsRoot || !record.isRoot,
+              !record.owner.profileId.isEmpty else { return nil }
+        return record
     }
 
     /// `agentSpace.bookmarks.update` — retitle any node; change a bookmark's
@@ -1491,21 +1513,17 @@ extension AgentSpaceRouter {
             guard let store = AccountController.shared.localDataAccount?.localStorage else {
                 return failure("no_account")
             }
-            guard let model = store.getTab(by: guid),
-                  model.dataType == .bookmark || model.dataType == .bookmarkFolder,
-                  let profileId = model.profileId else {
+            guard let record = agentBookmark(guid, in: store, allowsRoot: true) else {
                 return failure("unknown_bookmark")
             }
             let url = obj["url"] as? String
             if url != nil {
-                guard model.dataType == .bookmark else { return failure("not_a_bookmark") }
+                guard !record.isFolder else { return failure("not_a_bookmark") }
                 guard store.normalizedURL(from: url) != nil else { return failure("invalid_url") }
             }
-            store.updateBookmark(guid,
-                                 profileId: profileId,
-                                 title: obj["title"] as? String,
-                                 url: url)
-            return encode(["ok": true, "spaceId": model.spaceId ?? SpaceManager.shared.currentDefaultSpaceId])
+            store.bookmarkStore.submit(.edit(id: guid, owner: record.owner,
+                                             BookmarkEdit(title: obj["title"] as? String, url: url)))
+            return encode(["ok": true, "spaceId": record.owner.spaceId])
         }
     }
 
@@ -1518,24 +1536,16 @@ extension AgentSpaceRouter {
             guard let store = AccountController.shared.localDataAccount?.localStorage else {
                 return failure("no_account")
             }
-            guard let model = store.getTab(by: guid),
-                  model.dataType == .bookmark || model.dataType == .bookmarkFolder,
-                  model.parent != nil,
-                  let profileId = model.profileId else {
+            guard let record = agentBookmark(guid, in: store) else {
                 return failure("unknown_bookmark")
             }
-            if let parentGuid = obj["parentGuid"] as? String {
-                guard parentGuid != guid,
-                      let parent = store.fetchBookmark(with: parentGuid),
-                      parent.dataType == .bookmarkFolder else {
-                    return failure("unknown_folder")
-                }
+            let parentGuid = obj["parentGuid"] as? String
+            guard parentGuid != guid, let parent = bookmarkParent(parentGuid, in: store) else {
+                return failure("unknown_folder")
             }
-            store.moveBookmark(guid,
-                               profileId: profileId,
-                               to: obj["parentGuid"] as? String,
-                               newIndex: (obj["index"] as? NSNumber)?.intValue ?? Int.max)
-            return encode(["ok": true, "spaceId": model.spaceId ?? SpaceManager.shared.currentDefaultSpaceId])
+            store.bookmarkStore.submit(.move(id: guid, owner: record.owner, to: parent,
+                                             index: (obj["index"] as? NSNumber)?.intValue))
+            return encode(["ok": true, "spaceId": record.owner.spaceId])
         }
     }
 
@@ -1548,14 +1558,11 @@ extension AgentSpaceRouter {
             guard let store = AccountController.shared.localDataAccount?.localStorage else {
                 return failure("no_account")
             }
-            guard let model = store.getTab(by: guid),
-                  model.dataType == .bookmark || model.dataType == .bookmarkFolder,
-                  model.parent != nil,
-                  let profileId = model.profileId else {
+            guard let record = agentBookmark(guid, in: store) else {
                 return failure("unknown_bookmark")
             }
-            store.deleteBookmark(guid, profileId: profileId)
-            return encode(["ok": true, "spaceId": model.spaceId ?? SpaceManager.shared.currentDefaultSpaceId])
+            store.bookmarkStore.submit(.delete(ids: [guid], owner: record.owner))
+            return encode(["ok": true, "spaceId": record.owner.spaceId])
         }
     }
 

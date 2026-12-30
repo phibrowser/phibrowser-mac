@@ -33,6 +33,7 @@ final class SidebarOutlineLayoutFuzzTests: XCTestCase {
             try? FileManager.default.removeItem(at: directory)
         }
         tempDirectories.removeAll()
+        CoreBackedStore.closeAllBlocking()
     }
 
     /// `TEST_RUNNER_SIDEBAR_FUZZ_SEED`, `_SEEDS` and `_STEPS` widen the run.
@@ -55,13 +56,11 @@ final class SidebarOutlineLayoutFuzzTests: XCTestCase {
 
     private func run(seed: UInt64, steps: Int) throws -> String? {
         rng = SeededGenerator(seed: seed)
-        let directory = URL(fileURLWithPath: NSTemporaryDirectory())
-            .appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        tempDirectories.append(directory)
-        let store = LocalStore(account: Account(userID: UUID().uuidString), storeDirectoryURL: directory)
+        // The bookmarks live in the data core (step T): the store is the
+        // core-backed fixture's, and the core mints the rows' IDs.
+        let store = try CoreBackedStore.makeBlocking().store
         let state = BrowserState(windowId: 900 + Int(seed % 50), localStore: store,
-                                 profileId: "Default", spaceId: UUID().uuidString)
+                                 profileId: LocalStore.defaultProfileId, spaceId: LocalStore.defaultSpaceId)
         state.tabs = (0..<10).map { index in
             nextGuid += 1
             return Tab(guid: nextGuid, url: "https://tab.example/\(nextGuid)", isActive: index == 0,
@@ -69,12 +68,12 @@ final class SidebarOutlineLayoutFuzzTests: XCTestCase {
         }
         state.updateNormalTabs()
         state.focuseTab(state.tabs[0])
-        let folderID = UUID().uuidString
-        state.bookmarkManager.addFolder(title: "Folder", guid: folderID)
+        let folderID = try XCTUnwrap(state.bookmarkManager.addFolder(title: "Folder")?.ids.first)
         for index in 0..<8 {
-            store.createBookmark(url: "https://bookmark.example/\(seed)/\(index)", title: "Bookmark \(index)",
-                                 profileId: state.profileId, parentId: index < 3 ? folderID : nil,
-                                 spaceId: state.spaceId)
+            store.bookmarkStore.submit(.createBookmark(
+                BookmarkContent(url: "https://bookmark.example/\(seed)/\(index)", title: "Bookmark \(index)"),
+                at: BookmarkDestination(owner: state.bookmarkOwner, parent: index < 3 ? .folder(folderID) : .root),
+                index: nil))
         }
 
         let controller = SidebarTabListViewController(state: state)

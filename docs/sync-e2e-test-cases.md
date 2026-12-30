@@ -1,5 +1,10 @@
 # Sync E2E test cases
 
+> The legacy sync code and the `build-scripts/test-sync-*.sh` harnesses named here are
+> removed (the Phi data core syncs instead), except
+> `test-sync-profile-pause.sh`. See [Phi data core integration](phi-data-core.md), "The removal
+> of the legacy layers".
+
 This is a reusable manual acceptance reference, not an execution report. All
 cases start as **Not run** in a fresh run. Record the actual native app, embedded
 framework and service versions; source references alone do not establish which
@@ -331,11 +336,10 @@ Their exact applicability must be reviewed against the tested build.
   [replace confirmation](../Sources/Sync/Keys/UI/ReplaceLocalConfirmView.swift),
   [local data reset](../Sources/Sync/Phi/PhiLocalDataReset.swift),
   [self-removal contract](../Sources/Sync/Keys/UI/SelfRevokeStrings.swift).
-- [Start-over request pages](../Sources/Sync/Keys/UI/ResetRequestViews.swift),
-  [request journal](../Sources/Sync/Keys/SyncResetRequestJournal.swift),
-  [answering a request](../Sources/Sync/Keys/SyncResetApprovalCenter.swift),
-  [“Was that you?” alert](../Sources/Sync/Keys/UI/SyncResetApprovalAlert.swift),
-  [approval and denial rules](../Sources/Sync/Keys/DeviceApprovalService.swift).
+- [Start-over request pages](../Sources/UserInterface/Preferences/Devices/DataCoreSetupView.swift),
+  [answering a request](../Sources/DataCore/DataCoreStartOverCenter.swift),
+  [“Was that you?” alert](../Sources/DataCore/DataCoreStartOverAlert.swift),
+  [the rules](phi-data-core.md) ("Starting sync over").
 - [Registered settings](../Sources/Sync/Phi/SyncableSettings.swift),
   [Space merge](../Sources/Sync/Phi/SyncableSpaces.swift),
   [owned items](../Sources/Sync/Phi/SyncableOwnedItems.swift),

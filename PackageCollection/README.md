@@ -16,4 +16,4 @@ This avoids managing complex dependency graphs directly in the main app target a
 
 ## The Phi data core
 
-`PhiDataCore` is the one dependency that is not always present: the manifest adds it, from a `phi-data-core` checkout beside this repository, only when the build's environment holds `PHI_DATA_CORE_IMPORT_CHECK=YES`, and only builds with the data core import check use it. `PhiDataCore.pin.json` pins its revision. See [Data core import check](../docs/data-core-import-check.md).
+`PhiDataCore` is a local package: the Swift binding of a `phi-data-core` checkout beside this repository (`../phi-data-core/bindings/swift`). Every build needs it. `PhiDataCore.pin.json` pins its revision; `sh scripts/download_phi_data_core.sh` installs a pinned release, and a build phase compares the installed library with the pin. See [Phi data core integration](../docs/phi-data-core.md), "Dependency".

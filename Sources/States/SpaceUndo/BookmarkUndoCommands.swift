@@ -41,8 +41,8 @@ func bookmarkPlace(of bookmark: Bookmark, root: Bookmark) -> (parentGuid: String
 }
 
 /// Adding or deleting bookmarks: one undoes the other. Recreated bookmarks
-/// get new guids (the old ones may already be sync tombstones), and the
-/// Undo id map maps the old guids to them.
+/// get the new IDs the bookmark store answers, and the Undo id map maps the
+/// old IDs to them.
 @MainActor
 final class BookmarkPresenceUndoCommand: SpaceUndoCommand {
     enum Change {
@@ -159,7 +159,7 @@ final class BookmarkPresenceUndoCommand: SpaceUndoCommand {
             items[index].snapshot = BookmarkSnapshot(bookmark)
             items[index].index = bookmarkPlace(of: bookmark, root: manager.rootFolder).index
             // Undoing an add keeps a page the bookmark had open as an ordinary tab.
-            store.deleteBookmark(guid, profileId: profileId, expectedSpaceId: spaceId)
+            store.bookmarkStore.submit(.delete(ids: [guid], owner: owner))
             deleted = true
         }
         return deleted ? .applied : (pending ? .failed : .invalid)
@@ -173,39 +173,49 @@ final class BookmarkPresenceUndoCommand: SpaceUndoCommand {
         var created = false
         for index in order {
             guard let snapshot = items[index].snapshot else { continue }
-            let guid = UUID().uuidString
             let parentGuid = items[index].parentGuid.map(history.resolve)
-            Self.create(snapshot, guid: guid, parentGuid: parentGuid, index: items[index].index,
-                        store: store, profileId: profileId, spaceId: spaceId, history: history)
+            guard let guid = Self.create(snapshot, parentGuid: parentGuid, index: items[index].index,
+                                         store: store, owner: owner, history: history) else { continue }
             items[index].guid = guid
             created = true
         }
         return created ? .applied : .invalid
     }
 
-    /// The store writes in order, so a folder exists before its children land.
-    /// `history` maps the snapshot's guids to the new ones.
-    static func create(_ snapshot: BookmarkSnapshot, guid: String, parentGuid: String?, index: Int?,
-                       store: LocalStore, profileId: String, spaceId: String, history: UndoIdMap?) {
+    private var owner: BookmarkOwner { BookmarkOwner(profileId: profileId, spaceId: spaceId) }
+
+    /// Creates `snapshot` again through the bookmark store and answers its
+    /// new ID. The store answers each ID at submission and runs the writes in
+    /// order, so a folder exists before its children land. `history` maps
+    /// the snapshot's IDs to the new ones.
+    @discardableResult
+    static func create(_ snapshot: BookmarkSnapshot, parentGuid: String?, index: Int?,
+                       store: LocalStore, owner: BookmarkOwner, history: UndoIdMap?) -> String? {
+        let destination = BookmarkDestination(owner: owner, parent: BookmarkParent.resolve(parentGuid, storeRootId: nil))
+        let write: BookmarkWrite
+        if snapshot.isFolder {
+            write = .createFolder(title: snapshot.title, at: destination, index: index)
+        } else {
+            guard let url = snapshot.url else { return nil }
+            write = .createBookmark(BookmarkContent(url: url, title: snapshot.title,
+                                                    secondaryUrl: snapshot.secondaryUrl,
+                                                    secondaryTitle: snapshot.secondaryTitle,
+                                                    extraPanes: snapshot.splitExtraPanes,
+                                                    layout: snapshot.layout?.rawValue,
+                                                    favicon: snapshot.favicon),
+                                    at: destination, index: index)
+        }
+        guard let guid = store.bookmarkStore.submit(write).ids.first else { return nil }
         history?.alias(snapshot.guid, to: guid)
         if snapshot.isFolder {
-            store.createDirectory(title: snapshot.title, profileId: profileId, parentId: parentGuid,
-                                  index: index, guid: guid, spaceId: spaceId)
             if snapshot.folderIconName != "default" {
-                store.updateBookmark(guid, profileId: profileId, title: nil, url: nil,
-                                     iconName: snapshot.folderIconName, expectedSpaceId: spaceId)
+                store.bookmarkStore.submit(.edit(id: guid, owner: owner, BookmarkEdit(icon: snapshot.folderIconName)))
             }
             for (childIndex, child) in snapshot.children.enumerated() {
-                create(child, guid: UUID().uuidString, parentGuid: guid, index: childIndex,
-                       store: store, profileId: profileId, spaceId: spaceId, history: history)
+                create(child, parentGuid: guid, index: childIndex, store: store, owner: owner, history: history)
             }
-        } else {
-            store.createBookmark(url: snapshot.url, title: snapshot.title, profileId: profileId,
-                                 parentId: parentGuid, index: index, guid: guid, spaceId: spaceId,
-                                 secondaryUrl: snapshot.secondaryUrl, secondaryTitle: snapshot.secondaryTitle,
-                                 splitExtraPanes: snapshot.splitExtraPanes, layout: snapshot.layout?.rawValue,
-                                 favicon: snapshot.favicon)
         }
+        return guid
     }
 }
 
@@ -352,7 +362,9 @@ final class BookmarkMoveUndoCommand: SpaceUndoCommand {
                 : siblings.count
             siblings.insert(target.guid, at: insertion)
             children[target.parentGuid] = siblings
-            store.moveBookmark(target.guid, profileId: profileId, to: target.parentGuid, newIndex: insertion)
+            store.bookmarkStore.submit(.move(id: target.guid, owner: BookmarkOwner(profileId: profileId, spaceId: spaceId),
+                                             to: manager.parent(forGuid: target.parentGuid),
+                                             index: insertion))
         }
         places = current
         return .applied
@@ -360,11 +372,16 @@ final class BookmarkMoveUndoCommand: SpaceUndoCommand {
 }
 
 extension LocalStore {
-    /// Whether `guid` is stored in `spaceId` but may not be listed yet.
-    /// A record without a Space belongs to every Space.
+    /// Whether the bookmark or Pin `guid` is stored in `spaceId` but may not
+    /// be listed yet, read from the account's bookmark and Pin facades. A Pin
+    /// of the Profile or the app belongs to every Space.
     @MainActor
     func isWritten(_ guid: String, inSpace spaceId: String) -> Bool {
-        guard let record = getTab(by: guid) else { return false }
-        return record.spaceId == nil || record.spaceId == spaceId
+        if let bookmark = bookmarkStore.record(id: guid) {
+            return bookmark.owner.spaceId == spaceId
+        }
+        guard let pin = pinStore.record(id: guid) else { return false }
+        if case .space(_, let pinSpaceId) = pin.owner { return pinSpaceId == spaceId }
+        return true
     }
 }

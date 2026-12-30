@@ -48,6 +48,8 @@ import WebKit
 ///    source that other accounts on this Mac may still copy from. No sync
 ///    server call is made here. Skipped, with a warning, when the subject
 ///    could not be read before the credential clear.
+///    The shared device item that Athena reads, a mirror of this key, goes
+///    right after it (`removeSharedSyncDeviceItem`).
 ///
 /// The "Phi Safe Storage" keychain item — Chromium's profile encryption
 /// key — is deliberately NOT removed. Once the profiles are gone it
@@ -81,6 +83,28 @@ import WebKit
 enum AccountDeletionLocalDataRemoval {
     static func removeAll(auth0Sub: String?) async {
         let targets = UserDataRemoval.Targets.currentProductIncludingTimeMachine
+        // The data core deletes its own part first (docs/phi-data-core.md, "The
+        // account deletion through the core"): it seals the deleted account's
+        // store, has the device-key items removed and proved absent, and has
+        // the removal of the account's directory recorded. Bounded, and never a
+        // condition of what follows: the removal below takes the whole data
+        // root, the account's directory and that record with it.
+        if let auth0Sub, !auth0Sub.isEmpty {
+            let finished = await awaitWithDeadline(seconds: dataCoreDeletionTimeout) {
+                _ = await AccountDataCore.deleteAccountData(accountID: auth0Sub)
+            }
+            if !finished {
+                AppLogWarn("[PhiDataCore] the account's data deletion did not end within "
+                           + "\(Int(dataCoreDeletionTimeout)) seconds; continuing the finalize")
+            }
+        }
+        // The data core's mounts end before their directories move aside
+        // (docs/phi-data-core.md). A close that takes longer goes on in the
+        // background; what it still writes lands in the moved-aside
+        // directory, which the cleaner deletes after the app exits.
+        if await !AccountDataCore.closeAll(within: .seconds(5)) {
+            AppLogWarn("[PhiDataCore] a mount did not close within 5 seconds before the data removal")
+        }
         UserDataRemoval.beginRemoval(of: targets)
         await removeWebsiteData()
         // Intentionally not called: the Safe Storage key is shared across Phi
@@ -93,6 +117,10 @@ enum AccountDeletionLocalDataRemoval {
         removeSharedSyncDeviceItem(auth0Sub: auth0Sub)
         UserDefaults.standard.removePersistentDomain(forName: targets.preferencesDomain)
     }
+
+    /// How long the finalize waits for the data core's part of the deletion
+    /// (a seal, two Keychain steps and one record; no request to a service).
+    static let dataCoreDeletionTimeout: TimeInterval = 10
 
     /// How long the finalize waits for the WKWebsiteDataStore sweep. The
     /// sweep runs in WebKit's storage daemons and offers no cancellation,
@@ -164,6 +192,9 @@ enum AccountDeletionLocalDataRemoval {
         } catch {
             AppLogWarn("🗑️ [AccountDeletion] Failed to remove the sync device key")
         }
+        // The candidate and replaced keys that an interrupted rotation of the
+        // data core left (step A7b) go too, by the same store type.
+        removeRotationKeys(DataCoreKeychainDeviceKeys(accountID: auth0Sub))
     }
 
     /// Deletes the account's shared device item (docs/sync.md, "Shared device item"), the mirror of
@@ -173,7 +204,18 @@ enum AccountDeletionLocalDataRemoval {
     /// which point at a throwaway service, never reach the shared group.
     private static func removeSharedSyncDeviceItem(auth0Sub: String?) {
         guard let auth0Sub, !auth0Sub.isEmpty else { return }
-        SharedDeviceItemStore(accountId: auth0Sub, failureLog: .app).delete()
+        AccountDataCore.removeSharedDeviceItem(accountID: auth0Sub)
+    }
+
+    /// Deletes the rotation items of `store`'s account; a failure is logged
+    /// and does not stop the deletion's finalize, as for the device key.
+    static func removeRotationKeys(_ store: DataCoreDeviceKeyStore) {
+        do {
+            let removed = try store.removeRotationItems()
+            AppLogInfo("🗑️ [AccountDeletion] Rotation keys removed: \(removed)")
+        } catch {
+            AppLogWarn("🗑️ [AccountDeletion] Failed to remove the rotation keys")
+        }
     }
 
     /// Deletes the "Phi Safe Storage" keychain item (Chromium's profile

@@ -17,9 +17,9 @@ methods_start = source.index('    func performBackgroundWrite(')
 methods_end = source.index('    /// Drains all submitted writes', methods_start)
 scope_source = (root / 'Sources/LocalStorage/LocalStore+PinnedTabScope.swift').read_text()
 scope_start = scope_source.index('    func pinnedTabScope(in context:')
-scope_end = scope_source.index('    func pinnedTabs(', scope_start)
+scope_end = scope_source.index('    private func browserDataSettings(', scope_start)
 settings_start = scope_source.index('    private func browserDataSettings(')
-settings_end = scope_source.index('    private func migratePinnedTabs(', settings_start)
+settings_end = scope_source.index('\n}', settings_start) + 1
 fixture = (root / 'Tests/OmniboxLocalStore/main.swift').read_text()
 for marker, code in [
     ('/* PRODUCTION_ACTOR */', actor),
@@ -36,6 +36,8 @@ xcrun swiftc -Onone -swift-version 5 -parse-as-library -Xfrontend -disable-sandb
     -module-cache-path "$test_dir/module-cache" \
     "$repo_root/Sources/LocalStorage/TabDataModel/TabDataModelSchemaV14.swift" \
     "$repo_root/Sources/ChromiumBridge/OmniboxNativeSearchAuthority.swift" \
+    "$repo_root/Sources/LocalStorage/BookmarkStore.swift" \
+    "$repo_root/Sources/LocalStorage/TabDataModel/SplitBookmarkExtraPane.swift" \
     "$repo_root/Sources/LocalStorage/OmniboxNativeSearchSnapshot.swift" \
     "$repo_root/Sources/LocalStorage/LocalStore+Omnibox.swift" \
     "$test_dir/main.swift" -o "$test_dir/store-tests"

@@ -5,6 +5,7 @@
 
 import SwiftUI
 import AppKit
+import Combine
 
 /// Settings pane content for managing Chromium profiles, laid out master-detail:
 /// the profile list on the left (with a +/−/✎ toolbar) and the selected
@@ -25,6 +26,9 @@ struct ProfilesSettingsView: View {
     @State private var showsAgentProfiles = false
     @State private var conversionFailed = false
     @State private var conversionFailureMessage = ""
+    /// The mounted store's Profile rows, so that a card redraws when its row
+    /// changes (`inAccount` after a registration or a conversion).
+    @StateObject private var coreRows = DataCoreProfileRowsWatch()
     /// The profile whose name is being edited in place, and the field's text.
     @State private var renamingProfileId: String?
     @State private var renameDraft = ""
@@ -45,6 +49,7 @@ struct ProfilesSettingsView: View {
         .padding(.vertical, 36)
         .padding(.horizontal, 36)
         .onAppear {
+            coreRows.follow(AccountController.shared.localDataAccount?.dataCore)
             profileManager.refresh()
             if selectedProfileId == nil { selectInitialProfile() }
         }
@@ -227,7 +232,9 @@ struct ProfilesSettingsView: View {
             SettingsDefaultBadge()
         }
         Spacer(minLength: 4)
-        Text(Self.spaceUsageLabel(count))
+        Text(ProfileDeletionFlow.isBeingDeleted(profile.profileId)
+             ? ProfileDeletionFlow.beingDeletedLabel
+             : Self.spaceUsageLabel(count))
             .font(.system(size: 11))
             .themedForeground(.textSecondary)
     }
@@ -339,12 +346,18 @@ struct ProfilesSettingsView: View {
     }
 
     private func convert(_ profile: PhiBrowserProfile, toAgentOnly agentOnly: Bool) {
-        var error = profileManager.setProfileAgentOnly(profile.profileId, agentOnly: agentOnly)
-        if error == "profile_synced" {
-            guard Self.confirmRemovalFromAccount(profile) else { return }
-            error = profileManager.setProfileAgentOnly(profile.profileId, agentOnly: agentOnly,
-                                                       removingFromAccount: true)
+        Task { @MainActor in
+            var error = await profileManager.setProfileAgentOnly(profile.profileId, agentOnly: agentOnly)
+            if error == "profile_synced" {
+                guard Self.confirmRemovalFromAccount(profile) else { return }
+                error = await profileManager.setProfileAgentOnly(profile.profileId, agentOnly: agentOnly,
+                                                                 removingFromAccount: true)
+            }
+            showConversionResult(error, toAgentOnly: agentOnly)
         }
+    }
+
+    private func showConversionResult(_ error: String?, toAgentOnly agentOnly: Bool) {
         guard let error else {
             if agentOnly { showsAgentProfiles = true }
             return
@@ -387,9 +400,12 @@ struct ProfilesSettingsView: View {
         return NSApp.runPhiAlert(configuration) == .alertFirstButtonReturn
     }
 
-    /// Whether sync has given the profile an account identity.
+    /// Whether the profile is in the account: the mounted store maps it to
+    /// an account Profile (core ABI 1.71, `ProfileRow.in_account`), as the
+    /// observed rows say. The guest's store and a store that is not mounted
+    /// say no; the core's answer to the conversion decides in any case.
     private func isSyncedProfile(_ profile: PhiBrowserProfile) -> Bool {
-        PhiChromiumCoordinator.shared.syncKeyController?.mappedGlobalUuid(profileId: profile.profileId) != nil
+        coreRows.rows[profile.profileId]?.inAccount == true
     }
 
     // MARK: - Selection
@@ -413,12 +429,11 @@ struct ProfilesSettingsView: View {
     }
 
     private var canDeleteSelected: Bool {
+        // Step R5 (docs/phi-data-core.md): the core deletes the Profile's
+        // Spaces with it and names every refusal in the preview, so a Profile
+        // in use by a Space is deletable; only the default Profile is not.
         guard let profile = selectedProfile,
               profile.profileId != LocalStore.defaultProfileId else { return false }
-        // Local references AND account references: once Spaces sync, a Profile
-        // referenced only by a Space that lives on another Mac would look
-        // deletable (§9.4).
-        guard !spaceManager.isProfileInUse(profile.profileId) else { return false }
         // An agent profile can also back an open shadow window, which is not a
         // Space.
         if isAgentProfile(profile),
@@ -427,7 +442,7 @@ struct ProfilesSettingsView: View {
            }) {
             return false
         }
-        return !PhiSpaceSyncState.shared.blocksProfileDeletion(localProfileId: profile.profileId)
+        return true
     }
 
     private func selectInitialProfile() {
@@ -492,11 +507,20 @@ struct ProfilesSettingsView: View {
 
     private func newProfile(agentOnly: Bool) {
         guard let name = ProfileNameFieldValidator.presentCreate(agentOnly: agentOnly) else { return }
-        profileManager.createProfile(displayName: name, agentOnly: agentOnly) { newId in
+        let created: (String?) -> Void = { newId in
             guard let newId else { return }
             // An agent profile is listed only while its section is revealed.
             if agentOnly { showsAgentProfiles = true }
             select(newId)
+        }
+        // A user's profile is made through the data core (`addProfile`); an
+        // agent profile on the device, marked before it is published, so the
+        // store keeps it device-only (docs/phi-data-core.md, "Device-only
+        // Profiles").
+        if agentOnly {
+            profileManager.createProfile(displayName: name, agentOnly: true, completion: created)
+        } else {
+            profileManager.addProfile(displayName: name, completion: created)
         }
     }
 
@@ -538,7 +562,7 @@ struct ProfilesSettingsView: View {
                                                 includingAgentProfiles: isAgentProfile(profile)) else { return false }
         endRename(profile.profileId)
         guard trimmed != profile.displayName else { return true }
-        profileManager.renameProfile(profile.profileId, to: trimmed) { success, error in
+        profileManager.renameLocalProfile(profile.profileId, to: trimmed) { success, error in
             if !success {
                 let configuration = PhiAlertAppKitConfiguration(
                     title: NSLocalizedString("settings.profiles.renameFailure.title", value: "Couldn't rename profile", comment: "Title of the profile-rename error"),
@@ -615,5 +639,32 @@ enum ProfileNameFieldValidator {
             return .invalid(message: duplicateNameMessage)
         }
         return .valid
+    }
+}
+
+/// The Profile rows of an account's mounted store for the Profiles pane
+/// (`DataCoreProfileRows`): published on the main thread whenever the store's
+/// Profiles change, empty without a mounted store.
+final class DataCoreProfileRowsWatch: ObservableObject {
+    @Published private(set) var rows: [String: DataCoreProfileValue] = [:]
+    private weak var followed: AccountDataCore?
+    private var subscription: AnyCancellable?
+
+    /// Follows the read models of `core`, the bound account's; again only
+    /// when the account changed.
+    func follow(_ core: AccountDataCore?) {
+        guard core !== followed || (core != nil) != (subscription != nil) else { return }
+        followed = core
+        guard let core else {
+            subscription = nil
+            rows = [:]
+            return
+        }
+        // `readModels` and the models publish on the main thread, so the
+        // current rows are here before the pane draws.
+        subscription = DataCoreProfileRows.updates(models: core.readModels.eraseToAnyPublisher())
+            .sink { [weak self] list in
+                self?.rows = Dictionary((list?.profiles ?? []).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            }
     }
 }

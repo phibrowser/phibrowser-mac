@@ -5,7 +5,6 @@
 
 import AppKit
 import ObjectiveC
-import SwiftData
 import XCTest
 @testable import Phi
 
@@ -99,11 +98,14 @@ private final class ProfileChangeBridgeStub: NSObject {
 /// Changing the Profile of a Space that has a live window and a parked one
 /// keeps the tabs of both (PHI-2674). Windows are plain NSWindows standing in
 /// for Chromium's: what Chromium records when one closes is not covered here.
+/// The Spaces live in the data core (`CoreBackedStore`), which gives each its
+/// ID. Dev's cases of a remote rebind are not here: the core hands a Profile
+/// change of another device to the app as a snapshot, not as a rebind.
 @MainActor
 final class ProfileChangeDisplacedTabsTests: XCTestCase {
-    private var account: Account!
-    private var otherAccount: Account?
-    private var directories: [URL] = []
+    private var core: CoreBackedStore!
+    private var otherCore: CoreBackedStore?
+    private var account: Account { core.account }
     private var manager: SpaceManager!
     private var bridge: ProfileChangeBridgeStub!
     private var originalBridge: PhiChromiumBridgeProtocol?
@@ -112,8 +114,9 @@ final class ProfileChangeDisplacedTabsTests: XCTestCase {
     private var chromiumWindows: [Int: NSWindow] = [:]
     private var nextWindowId = 123459000
 
-    private let space = "second"
-    private let agentSpace = "agent"
+    /// The IDs that the core gave the test's Spaces.
+    private var space = ""
+    private var agentSpace = ""
     private let target = "Profile 2"
     private static let frontWindowId = 101
     private static let parkedWindowId = 102
@@ -128,7 +131,10 @@ final class ProfileChangeDisplacedTabsTests: XCTestCase {
         previousLayout = UserDefaults.standard.object(forKey: PhiPreferences.GeneralSettings.layoutModeKey)
         previousBoundAccount = UserDefaults.standard.object(forKey: SpaceManager.lastBoundAccountUserIDKey)
         PhiPreferences.GeneralSettings.saveLayoutMode(.performance)
-        account = try makeAccount()
+        core = try await makeCore()
+        space = try await core.addSpace(name: "second", colorHex: "#123456", iconName: "circle")
+        agentSpace = try await core.addSpace(name: "R1", colorHex: AgentSpaceManager.spaceColorHex,
+                                             iconName: AgentSpaceManager.spaceIconName)
 
         bridge = ProfileChangeBridgeStub()
         bridge.forwardingBridge = originalBridge
@@ -139,7 +145,6 @@ final class ProfileChangeDisplacedTabsTests: XCTestCase {
     }
 
     override func tearDown() async throws {
-        ImportTargetLock.shared.end(into: space)
         ChromiumLauncher.sharedInstance().bridge = originalBridge
         ProfileManager.shared.refresh()
         manager?.discardSpacePrewarm()
@@ -148,14 +153,12 @@ final class ProfileChangeDisplacedTabsTests: XCTestCase {
         chromiumWindows.removeAll()
         await drain()
         manager = nil
-        for account in [account, otherAccount].compactMap({ $0 }) {
-            try await account.localStorage.closeForAccountDirectoryRemoval()
-            try? FileManager.default.removeItem(at: account.userDataStorage)
+        for store in [core, otherCore].compactMap({ $0 }) {
+            await store.close()
+            try? FileManager.default.removeItem(at: store.account.userDataStorage)
         }
-        directories.forEach { try? FileManager.default.removeItem(at: $0) }
-        directories.removeAll()
-        account = nil
-        otherAccount = nil
+        core = nil
+        otherCore = nil
         UserDefaults.standard.set(previousLayout, forKey: PhiPreferences.GeneralSettings.layoutModeKey)
         UserDefaults.standard.set(previousBoundAccount, forKey: SpaceManager.lastBoundAccountUserIDKey)
     }
@@ -171,35 +174,6 @@ final class ProfileChangeDisplacedTabsTests: XCTestCase {
         try await assertReplayed(live + parked)
         XCTAssertEqual(storedProfileId, target)
         XCTAssertTrue(bridge.reopened.isEmpty)
-    }
-
-    func testRemoteRebindReopensTheLiveWindowsTabsInTheMaterializedWindow() async throws {
-        let slot = try await restore(parking: [Self.parkedWindowId: parked])
-        arriveLive(in: slot, urls: live)
-
-        try await manager.applyRemoteRebind(spaceId: space, toProfileId: target)
-
-        await waitUntil("displaced tabs reopened") { self.bridge.reopened.count == 2 }
-        let materialized = try XCTUnwrap(slot.windowController(for: space))
-        XCTAssertEqual(bridge.reopened, [
-            .init(url: live[0], windowId: materialized.windowId, focused: true),
-            .init(url: live[1], windowId: materialized.windowId, focused: false),
-        ])
-        XCTAssertEqual(storedProfileId, "Default")
-    }
-
-    func testTheNextRemoteRoundCarriesBothWindowsTabsOnce() async throws {
-        let slot = try await restore(parking: [Self.parkedWindowId: parked])
-        arriveLive(in: slot, urls: live)
-        try await manager.applyRemoteRebind(spaceId: space, toProfileId: target)
-        await waitUntil("displaced tabs reopened") { self.bridge.reopened.count == 2 }
-
-        try await manager.applyRemoteRebind(spaceId: space, toProfileId: target)
-
-        // Reopened tabs are appended, so the materialized window's own lead.
-        try await assertReplayed(parked + live)
-        XCTAssertEqual(storedProfileId, target)
-        XCTAssertEqual(bridge.reopened.count, 2)
     }
 
     /// The refusal is a target Profile that went away during the load:
@@ -220,6 +194,25 @@ final class ProfileChangeDisplacedTabsTests: XCTestCase {
         XCTAssertEqual(bridge.reopened.map(\.url), live)
         XCTAssertEqual(Set(bridge.reopened.map(\.windowId)), [materialized.windowId])
         XCTAssertEqual(storedProfileId, "Default")
+    }
+
+    /// The core does not take the rebind: its mount ended during the load.
+    func testARebindTheCoreDoesNotTakeReopensTheLiveWindowsTabs() async throws {
+        let slot = try await restore(parking: [Self.parkedWindowId: parked])
+        arriveLive(in: slot, urls: live)
+        bridge.holdsProfileLoads = true
+        manager.changeProfile(spaceId: space, toProfileId: target)
+        await waitUntil("profile load requested") { self.bridge.heldLoadCount == 1 }
+
+        await account.dataCore.close().value
+        bridge.releaseProfileLoads()
+
+        await waitUntil("displaced tabs reopened") { self.bridge.reopened.count == 2 }
+        let materialized = try XCTUnwrap(slot.windowController(for: space))
+        XCTAssertEqual(bridge.reopened.map(\.url), live)
+        XCTAssertEqual(Set(bridge.reopened.map(\.windowId)), [materialized.windowId])
+        XCTAssertEqual(publishedProfileId, "Default")
+        XCTAssertTrue(bridge.replayed.isEmpty)
     }
 
     func testATabOpenedWhileTheProfileLoadsIsKept() async throws {
@@ -344,16 +337,14 @@ final class ProfileChangeDisplacedTabsTests: XCTestCase {
         try await assertReplayed(parked)
     }
 
-    /// Import and agent refusals go through the sync entry point: it
-    /// shares the guards and raises no alert.
+    /// An import refuses through the same guards but raises a modal alert, so
+    /// it is not here.
     func testRefusedChangesMaterializeNothing() async throws {
         let slot = try await restore(parking: [Self.parkedWindowId: parked])
         let window = arriveLive(in: slot, urls: live)
 
-        try await manager.applyRemoteRebind(spaceId: LocalStore.defaultSpaceId, toProfileId: target)
-        try await manager.applyRemoteRebind(spaceId: agentSpace, toProfileId: target)
-        ImportTargetLock.shared.begin(into: space)
-        try await manager.applyRemoteRebind(spaceId: space, toProfileId: target)
+        manager.changeProfile(spaceId: LocalStore.defaultSpaceId, toProfileId: target)
+        manager.changeProfile(spaceId: agentSpace, toProfileId: target)
         await drain()
         await drain()
 
@@ -382,15 +373,15 @@ final class ProfileChangeDisplacedTabsTests: XCTestCase {
         manager.changeProfile(spaceId: space, toProfileId: target)
         await waitUntil("profile load requested") { self.bridge.heldLoadCount == 1 }
 
-        let next = try makeAccount()
-        otherAccount = next
-        manager.bind(to: next)
+        let next = try await makeCore()
+        otherCore = next
+        manager.bind(to: next.account)
         bridge.releaseProfileLoads()
         await drain()
         await drain()
 
         XCTAssertTrue(bridge.replayed.isEmpty && bridge.reopened.isEmpty)
-        XCTAssertEqual(next.localStorage.getAllSpaces().first { $0.spaceId == space }?.profileId, "Default")
+        XCTAssertEqual(next.space(LocalStore.defaultSpaceId)?.profileId, "Default")
     }
 
     /// Reading the displaced window's tabs must not keep the window alive.
@@ -411,30 +402,16 @@ final class ProfileChangeDisplacedTabsTests: XCTestCase {
     private let frame = NSRect(x: 0, y: 0, width: 1000, height: 700)
 
     private var storedProfileId: String? {
-        account.localStorage.getAllSpaces().first { $0.spaceId == space }?.profileId
+        core.space(space)?.profileId
     }
 
     private var publishedProfileId: String? {
         manager.spaces.first { $0.spaceId == space }?.profileId
     }
 
-    private func makeAccount() throws -> Account {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        directories.append(directory)
-        let account = Account(userID: "profile-change-tabs-test-\(UUID().uuidString)")
-        account.localStorage = LocalStore(account: account, storeDirectoryURL: directory,
-                                          presentsCompatibilityAlerts: false)
-        let context = try XCTUnwrap(account.localStorage.getMainContext())
-        for (index, id) in [LocalStore.defaultSpaceId, space].enumerated() {
-            context.insert(SpaceModel(spaceId: id, profileId: "Default", name: id,
-                                      colorHex: "#123456", iconName: "circle", sortOrder: index))
-        }
-        context.insert(SpaceModel(spaceId: agentSpace, profileId: "Default", name: "R1",
-                                  colorHex: AgentSpaceManager.spaceColorHex,
-                                  iconName: AgentSpaceManager.spaceIconName, sortOrder: 2))
-        try context.save()
-        return account
+    /// A new account whose core store knows both Profiles.
+    private func makeCore() async throws -> CoreBackedStore {
+        try await CoreBackedStore.make(profiles: [("Default", "Default"), (target, target)])
     }
 
     /// A relaunch that replayed the default Space's window and parked `ghosts`
@@ -453,6 +430,7 @@ final class ProfileChangeDisplacedTabsTests: XCTestCase {
         XCTAssertTrue(account.userDefaults.set(entries, forKey: .slotsRestoreSnapshot))
         manager = SpaceManager(observeAccountChanges: false)
         manager.bind(to: account)
+        try await CoreBackedStore.waitUntilShown([space, agentSpace], by: manager)
         await drain()
         let slot = try XCTUnwrap(manager.claimRestoredWindow(
             forRestoredFromWindowId: Self.frontWindowId, profileId: "Default", arrivingWindowId: 201)).slot

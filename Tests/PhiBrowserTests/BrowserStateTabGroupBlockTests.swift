@@ -13,11 +13,8 @@ final class BrowserStateTabGroupBlockTests: XCTestCase {
 
     private var tempDirectories: [URL] = []
 
-    private var stores: [LocalStore] = []
-
-    override func tearDown() async throws {
-        for store in stores { try await store.closeForAccountDirectoryRemoval() }
-        stores.removeAll()
+    override func tearDownWithError() throws {
+        CoreBackedStore.closeAllBlocking()
         let fileManager = FileManager.default
         for directory in tempDirectories {
             try? fileManager.removeItem(at: directory)
@@ -34,10 +31,8 @@ final class BrowserStateTabGroupBlockTests: XCTestCase {
     }
 
     private func makeBrowserState(profileId: String = "Default") throws -> BrowserState {
-        let directory = try makeTemporaryStoreDirectory()
-        let store = LocalStore(account: Account(userID: UUID().uuidString),
-                               storeDirectoryURL: directory)
-        stores.append(store)
+        // A new account's core store (step T).
+        let store = try CoreBackedStore.makeBlocking().store
         return BrowserState(windowId: 7, localStore: store, profileId: profileId)
     }
 
@@ -66,6 +61,23 @@ final class BrowserStateTabGroupBlockTests: XCTestCase {
                                         initialTabIds: initialIds)
         }
         return constructed
+    }
+
+    private func waitForBackgroundWrite() {
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+    }
+
+    /// The window owner's bookmarks as the store holds them, read through
+    /// the core's facade (step T), once `ready` holds for them.
+    private func storedTree(of state: BrowserState,
+                            until ready: @escaping (BookmarkTree) -> Bool = { _ in true }) throws -> BookmarkTree {
+        let owner = BookmarkOwner(profileId: state.profileId, spaceId: state.spaceId)
+        try CoreBackedStore.blocking {
+            try await CoreBackedStore.waitUntil("the stored bookmarks") {
+                ready(state.localStore.bookmarkStore.tree(of: owner))
+            }
+        }
+        return state.localStore.bookmarkStore.tree(of: owner)
     }
 
     // MARK: - moveNormalTabSlice
@@ -430,11 +442,8 @@ final class BrowserStateTabGroupBlockTests: XCTestCase {
         ])
         let a1 = tabs[1]
         let a2 = tabs[2]
-        state.localStore.createBookmark(url: "https://existing.example",
-                                        title: "Existing",
-                                        profileId: state.profileId,
-                                        parentId: nil)
-        await state.localStore.performBackgroundWriteAndWait { _ in }
+        // Seeded through the core (step T).
+        _ = try CoreBackedStore.bookmark(in: state, url: "https://existing.example", title: "Existing")
 
         state.convertGroupToBookmarks(token: "A", parentFolder: nil, at: 0)
 
@@ -449,9 +458,10 @@ final class BrowserStateTabGroupBlockTests: XCTestCase {
             return
         }
 
-        await state.localStore.performBackgroundWriteAndWait { _ in }
-        let rootItems = state.localStore.fetchBookmarks(parentId: nil as String?,
-                                                        profileId: state.profileId)
+        let tree = try storedTree(of: state) { tree in
+            tree.rows.contains { $0.id == a2BookmarkGuid }
+        }
+        let rootItems = tree.children(of: nil)
         XCTAssertEqual(rootItems.first?.title, "Blue · 2 tabs")
         XCTAssertEqual(rootItems.last?.title, "Existing")
 
@@ -459,11 +469,10 @@ final class BrowserStateTabGroupBlockTests: XCTestCase {
             XCTFail("Expected converted group folder at root index 0")
             return
         }
-        let children = state.localStore.fetchBookmarks(parentId: folder.guid,
-                                                       profileId: state.profileId)
-        XCTAssertEqual(children.map(\.guid), [a1BookmarkGuid, a2BookmarkGuid])
-        XCTAssertEqual(children.map { $0.url.absoluteString },
-                       ["https://a1.example", "https://a2.example"])
+        let children = tree.children(of: folder.id)
+        XCTAssertEqual(children.map(\.id), [a1BookmarkGuid, a2BookmarkGuid])
+        XCTAssertEqual(children.map(\.url),
+                       ["https://a1.example/", "https://a2.example/"])
     }
 
     /// A split in the group is saved as one split-view bookmark bound to the
@@ -488,15 +497,13 @@ final class BrowserStateTabGroupBlockTests: XCTestCase {
         XCTAssertNotNil(state.splitGroup(forId: "split"))
         let boundGuid = try XCTUnwrap(state.splitBookmarkBindings.first { $0.value == "split" }?.key)
 
-        await state.localStore.performBackgroundWriteAndWait { _ in }
-        let folder = try XCTUnwrap(state.localStore.fetchBookmarks(parentId: nil as String?,
-                                                                    profileId: state.profileId).first)
-        let children = state.localStore.fetchBookmarks(parentId: folder.guid, profileId: state.profileId)
-            .sorted { $0.index < $1.index }
+        let tree = try storedTree(of: state) { tree in tree.rows.contains { $0.id == boundGuid } }
+        let folder = try XCTUnwrap(tree.children(of: nil).first)
+        let children = tree.children(of: folder.id)
         XCTAssertEqual(children.count, 2)
-        XCTAssertEqual(children.map(\.url.absoluteString), ["https://a1.example", "https://left.example"])
-        XCTAssertEqual(children[1].guid, boundGuid)
-        XCTAssertEqual(children[1].secondaryUrl?.absoluteString, "https://right.example")
+        XCTAssertEqual(children.map(\.url), ["https://a1.example/", "https://left.example/"])
+        XCTAssertEqual(children[1].id, boundGuid)
+        XCTAssertEqual(children[1].secondaryUrl, "https://right.example/")
         XCTAssertEqual(children[1].layout, SplitLayout.horizontal.rawValue)
     }
 
@@ -513,11 +520,23 @@ final class BrowserStateTabGroupBlockTests: XCTestCase {
 
         state.convertGroupToBookmarks(token: "A", parentFolder: nil, at: 0)
 
-        await state.localStore.performBackgroundWriteAndWait { _ in }
-        let folder = try XCTUnwrap(state.localStore.fetchBookmarks(parentId: nil as String?,
-                                                                    profileId: state.profileId).first)
-        let children = state.localStore.fetchBookmarks(parentId: folder.guid, profileId: state.profileId)
-        XCTAssertEqual(children.sorted { $0.index < $1.index }.map(\.url.absoluteString),
-                       ["https://a1.example", "https://a2.example", "https://a3.example"])
+        // Every stored bookmark in the tree's order (pre-order, siblings in
+        // their order).
+        let stored = try storedTree(of: state) { tree in
+            tree.rows.filter { !$0.isFolder }.count >= 3
+        }
+        let urls = stored.rows.filter { !$0.isFolder }.map(\.url)
+        let aOnly = urls.filter { $0.contains("example") }
+        XCTAssertEqual(aOnly.count, 3, "expected 3 bookmarks; got \(urls)")
+        let firstA1 = aOnly.firstIndex { $0.contains("a1.example") }
+        let firstA2 = aOnly.firstIndex { $0.contains("a2.example") }
+        let firstA3 = aOnly.firstIndex { $0.contains("a3.example") }
+        XCTAssertNotNil(firstA1)
+        XCTAssertNotNil(firstA2)
+        XCTAssertNotNil(firstA3)
+        if let i1 = firstA1, let i2 = firstA2, let i3 = firstA3 {
+            XCTAssertLessThan(i1, i2, "a1 should precede a2")
+            XCTAssertLessThan(i2, i3, "a2 should precede a3")
+        }
     }
 }

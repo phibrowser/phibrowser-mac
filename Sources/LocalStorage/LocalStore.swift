@@ -12,6 +12,38 @@ import Combine
 @ModelActor
 actor LocalStoreActor {
     private var omniboxMutationEpoch: UInt64 = 0
+    /// Says whether the rows of this store are no longer the app's to change
+    /// (`refuseWrites`); nil for a store that nothing retired.
+    private var isRetired: (@Sendable () -> Bool)?
+    /// The rows that a retired store still saves (`refuseWrites`).
+    private var keeps: (@Sendable (any PersistentModel) -> Bool)?
+
+    /// From now on a writer job that changed rows is refused while `isRetired`
+    /// says so, unless every changed row is one that `keeps` names: the rows
+    /// of an account whose store is the data core's are the M6 import source,
+    /// and nothing reads a row that is written there (docs/phi-data-core.md,
+    /// "The legacy store's writers"). The account's legacy-format shell keeps
+    /// the rows of the tab archive (`DataCoreDataGuards.shellKeepsWrites`).
+    func refuseWrites(while isRetired: @escaping @Sendable () -> Bool,
+                      keeping keeps: (@Sendable (any PersistentModel) -> Bool)? = nil) {
+        self.isRetired = isRetired
+        self.keeps = keeps
+    }
+
+    /// Saves what a writer job changed, or throws `legacyStoreRetired` for a
+    /// retired store; the callers roll back. A job that changed nothing, as
+    /// the jobs that only order the core's commands, passes, and so does a
+    /// job that changed only rows that the store keeps.
+    private func save() throws {
+        if modelContext.hasChanges, isRetired?() == true {
+            let changed = modelContext.insertedModelsArray + modelContext.changedModelsArray
+                + modelContext.deletedModelsArray
+            guard let keeps, !changed.isEmpty, changed.allSatisfy(keeps) else {
+                throw LocalStoreWriteError.legacyStoreRetired
+            }
+        }
+        try modelContext.save()
+    }
 
     func beginOmniboxWriteJob() {
         // Saturation disables future reads; never reuse an earlier authority.
@@ -30,7 +62,7 @@ actor LocalStoreActor {
     func perform(_ block: (ModelContext) -> Void) {
         block(modelContext)
         do {
-            try modelContext.save()
+            try save()
         } catch {
             AppLogError("[LocalStore] save error: \(error)")
             // Roll back as performThrowing does. All background writes share this ModelActor's modelContext;
@@ -45,7 +77,7 @@ actor LocalStoreActor {
     ) throws -> Result {
         do {
             let result = try block(modelContext)
-            try modelContext.save()
+            try save()
             return result
         } catch {
             modelContext.rollback()
@@ -71,6 +103,14 @@ class LocalStore {
     let account: Account
     /// Unique per open store, including a reopened account after rollback.
     let identifier = UUID()
+    /// The account's bookmarks as the core delivered them (step B2), which the
+    /// omnibox's snapshot reads instead of the legacy bookmark rows
+    /// (`LocalStore+Omnibox.swift`). Set once when the account creates the
+    /// store, in every build; nil only in the harnesses.
+    var omniboxBookmarks: OmniboxBookmarkSource?
+    /// The same for the Pins (step P2): the omnibox reads the core's Pins and
+    /// their scope here, and with both sources set it reads no legacy row.
+    var omniboxPins: OmniboxPinSource?
     private let userStorageURL: URL
     private var cancellable: AnyCancellable?
     private var writeActor: LocalStoreActor?
@@ -94,8 +134,6 @@ class LocalStore {
     private var writeJobContinuation: AsyncStream<() async -> Void>.Continuation?
     private let omniboxReadAdmission = OmniboxReadAdmission()
     private(set) var compatibilityStatus: LocalStoreCompatibilityStatus = .notChecked
-    /// In-memory count of pin scope migrations that changed the row scope; see `pinScopeGeneration`.
-    let pinScopeGenerationCounter = PinScopeGenerationCounter()
 
     @MainActor var mainContext: ModelContext? {
         container?.mainContext
@@ -195,10 +233,28 @@ class LocalStore {
             } catch {
                 AppLogError("[LocalStore] Failed to record opened local store format: \(error)")
             }
-            // Queue one-time duplicate-pin repair first: GUID-indexed readers can trap on existing duplicate
-            // rows. Since repair is fire-and-forget, readers must also tolerate duplicate keys; both
-            // protections are necessary (see healDuplicatePinnedTabRows).
-            healDuplicatePinnedTabRows()
+            // The Pins are the data core's in every build: no legacy Pin repair runs at the open
+            // (decision H of open point 51; `healDuplicatePinnedTabRowsBody` stays for the tests).
+            // The account's own store refuses a writer job that changes its rows once the data
+            // core has claimed the account. The first job of the queue, so it is in force before
+            // any write; a store at another place (a test's, a migration's) is not the account's.
+            // The account's legacy-format shell (`Account.localStorage` since M6-6) refuses the
+            // same way, so a legacy write path fails loudly instead of writing where nobody reads,
+            // except for the rows of the tab archive, whose device-local store the shell is.
+            let isShell = storeDirectoryURL?.standardizedFileURL
+                == DataCoreAdmission.legacyShellDirectory(in: userDir).standardizedFileURL
+            if storeDirectoryURL == nil || isShell {
+                let isRetired: @Sendable () -> Bool = { DataCoreDataGuards.coreOwns(accountDirectory: userDir) }
+                let keeps: (@Sendable (any PersistentModel) -> Bool)?
+                if isShell {
+                    keeps = { model in DataCoreDataGuards.shellKeepsWrites(of: model) }
+                } else {
+                    keeps = nil
+                }
+                continuation.yield {
+                    await actor.refuseWrites(while: isRetired, keeping: keeps)
+                }
+            }
         case .failure(let error):
             compatibilityStatus = .failed(error.localizedDescription)
             container = nil
@@ -341,398 +397,9 @@ extension LocalStore {
     }
 }
 
-// MARK: - Database Utilities
 extension LocalStore {
-    func backupDatabase() -> URL? {
-        let dbURL = userStorageURL.appendingPathComponent("LocalStore.sqlite")
-        let backupURL = userStorageURL.appendingPathComponent("LocalStore_backup_\(Date().timeIntervalSince1970).sqlite")
-        
-        do {
-            try FileManager.default.copyItem(at: dbURL, to: backupURL)
-            AppLogInfo("[LocalStore] Database backed up to: \(backupURL.path)")
-            return backupURL
-        } catch {
-            AppLogError("[LocalStore] Failed to backup database: \(error)")
-            return nil
-        }
-    }
-}
-
-extension LocalStore {
-    @MainActor
-    func getAllPinnedTabs(
-        for profileId: String,
-        spaceId: String = LocalStore.defaultSpaceId
-    ) -> [TabDataModel] {
-        guard let context = mainContext else { return [] }
-        do {
-            return try pinnedTabs(
-                profileId: profileId,
-                spaceId: spaceId,
-                scope: pinnedTabScope(in: context),
-                in: context
-            )
-        } catch {
-            AppLogError("Failed to fetch pinned tabs for profile \(profileId), Space \(spaceId): \(error)")
-            return []
-        }
-    }
 
     // Read operations use the main context.
-    @MainActor
-    func getAllTabs() -> [TabDataModel] {
-        guard let context = mainContext else { return [] }
-        do {
-            let sortBy: [SortDescriptor<TabDataModel>] = [SortDescriptor(\.index)]
-            let descriptor = FetchDescriptor<TabDataModel>(sortBy: sortBy)
-            return try context.fetch(descriptor)
-        } catch {
-            AppLogError("Failed to fetch tabs: \(error)")
-            return []
-        }
-    }
-    
-    @MainActor
-    func getTab(by guid: String) -> TabDataModel? {
-        guard let context = mainContext else { return nil }
-        do {
-            let predicate = #Predicate<TabDataModel> { $0.guid == guid }
-            let descriptor = FetchDescriptor<TabDataModel>(predicate: predicate)
-            return try context.fetch(descriptor).first
-        } catch {
-            AppLogError("Failed to fetch tab with guid \(guid): \(error)")
-            return nil
-        }
-    }
-    
-    @MainActor
-    func getTabs(by url: URL) -> [TabDataModel] {
-        guard let context = mainContext else { return [] }
-        do {
-            let predicate = #Predicate<TabDataModel> { $0.url == url }
-            let sortBy: [SortDescriptor<TabDataModel>] = [SortDescriptor(\.index)]
-            let descriptor = FetchDescriptor<TabDataModel>(predicate: predicate, sortBy: sortBy)
-            return try context.fetch(descriptor)
-        } catch {
-            AppLogError("Failed to fetch tabs with url \(url): \(error)")
-            return []
-        }
-    }
-    
-    @MainActor
-    func getOpenTabs() -> [TabDataModel] {
-        guard let context = mainContext else { return [] }
-        do {
-            let predicate = #Predicate<TabDataModel> { $0.isOpenned == true }
-            let sortBy: [SortDescriptor<TabDataModel>] = [SortDescriptor(\.index)]
-            let descriptor = FetchDescriptor<TabDataModel>(predicate: predicate, sortBy: sortBy)
-            return try context.fetch(descriptor)
-        } catch {
-            AppLogError("Failed to fetch open tabs: \(error)")
-            return []
-        }
-    }
-
-    func updateTabURL(_ guid: String, url: URL) {
-        performBackgroundWrite { context in
-            do {
-                let predicate = #Predicate<TabDataModel> { $0.guid == guid }
-                let descriptor = FetchDescriptor<TabDataModel>(predicate: predicate)
-                if let tab = try context.fetch(descriptor).first {
-                    tab.url = url
-                    tab.needUpdateMetaData = true
-                    tab.updatedDate = Date()
-                }
-            } catch {
-                AppLogError("[LocalStore] Failed to update tab URL: \(error)")
-            }
-        }
-    }
-
-    /// Update tab URL by guid using a URL string.
-    /// - Parameters:
-    ///   - guid: The guid of the tab in local database.
-    ///   - urlString: New URL string to set for the tab.
-    func updateTabURL(_ guid: String, urlString: String) {
-        let trimmed = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let url = URL(string: trimmed) else {
-            return
-        }
-        updateTabURL(guid, url: url)
-    }
-    
-    func updateTabTitle(_ guid: String, title: String) {
-        performBackgroundWrite { context in
-            do {
-                let predicate = #Predicate<TabDataModel> { $0.guid == guid }
-                let descriptor = FetchDescriptor<TabDataModel>(predicate: predicate)
-                if let tab = try context.fetch(descriptor).first {
-                    tab.title = title
-                    tab.updatedDate = Date()
-                }
-            } catch {
-                AppLogError("[LocalStore] Failed to update tab title: \(error)")
-            }
-        }
-    }
-
-    /// Sets the persisted split-partner guid on a pinned tab record. Pass nil
-    /// to clear it (called when a split is unpinned or one half is destroyed).
-    /// Writes happen on the background actor, same as the other tab updates.
-    func updateTabSplitPartner(_ guid: String, partnerGuid: String?) {
-        performBackgroundWrite { context in
-            do {
-                try self.updateTabSplitPartnerBody(guid, partnerGuid: partnerGuid, in: context)
-            } catch {
-                AppLogError("[LocalStore] Failed to update split partner: \(error)")
-            }
-        }
-    }
-
-    /// Persists a pinned split's members and layout in one store transaction
-    /// so subscribers never observe a linked row without the orientation that
-    /// belongs to it. A pair is the reciprocal `splitPartnerGuid` link, which
-    /// sync carries; a wider split is `splitPaneGuids` on every member, which
-    /// sync carries as member lineages (`split_pane_uuids`).
-    func updatePinnedSplit(guids: [String], layout: String) {
-        guard guids.count >= 2 else { return }
-        performBackgroundWrite { context in
-            do {
-                let rows = try guids.compactMap { guid -> TabDataModel? in
-                    let predicate = #Predicate<TabDataModel> { $0.guid == guid }
-                    return try context.fetch(FetchDescriptor<TabDataModel>(predicate: predicate)).first
-                }
-                guard rows.count == guids.count,
-                      rows.allSatisfy({ $0.dataType == .pinnedTab }) else {
-                    AppLogWarn("[LocalStore] Pinned split rows not found for update")
-                    return
-                }
-                let now = Date()
-                for (index, row) in rows.enumerated() {
-                    if guids.count == 2 {
-                        row.splitPartnerGuid = guids[1 - index]
-                        row.splitPaneGuids = nil
-                    } else {
-                        row.splitPartnerGuid = nil
-                        row.decodedSplitPaneGuids = guids
-                    }
-                    row.layout = layout
-                    row.updatedDate = now
-                }
-            } catch {
-                AppLogError("[LocalStore] Failed to update pinned split: \(error)")
-            }
-        }
-    }
-
-    /// Drops the split link and layout from pinned rows, whichever form the
-    /// link takes.
-    func clearPinnedSplit(guids: [String]) {
-        performBackgroundWrite { context in
-            do {
-                for guid in guids {
-                    let predicate = #Predicate<TabDataModel> { $0.guid == guid }
-                    guard let row = try context.fetch(FetchDescriptor<TabDataModel>(predicate: predicate)).first,
-                          row.dataType == .pinnedTab else { continue }
-                    guard row.splitPartnerGuid != nil || row.splitPaneGuids != nil || row.layout != nil else {
-                        continue
-                    }
-                    row.splitPartnerGuid = nil
-                    row.splitPaneGuids = nil
-                    row.layout = nil
-                    row.updatedDate = Date()
-                }
-            } catch {
-                AppLogError("[LocalStore] Failed to clear pinned split: \(error)")
-            }
-        }
-    }
-
-    /// Updates the layout of an existing pinned split without changing its
-    /// persisted members.
-    func updatePinnedSplitLayout(guids: [String], layout: String) {
-        performBackgroundWrite { context in
-            do {
-                let rows = try guids.compactMap { guid -> TabDataModel? in
-                    let predicate = #Predicate<TabDataModel> { $0.guid == guid }
-                    return try context.fetch(FetchDescriptor<TabDataModel>(predicate: predicate)).first
-                }
-                guard rows.count == guids.count,
-                      rows.allSatisfy({ $0.dataType == .pinnedTab }) else {
-                    AppLogWarn("[LocalStore] Pinned split rows not found for layout update")
-                    return
-                }
-                guard rows.contains(where: { $0.layout != layout }) else { return }
-                let now = Date()
-                for row in rows {
-                    row.layout = layout
-                    row.updatedDate = now
-                }
-            } catch {
-                AppLogError("[LocalStore] Failed to update pinned split layout: \(error)")
-            }
-        }
-    }
-
-    func updateLastSeen(_ guid: String, seenAt: Date = Date()) {
-        performBackgroundWrite { context in
-            do {
-                let predicate = #Predicate<TabDataModel> { $0.guid == guid }
-                let descriptor = FetchDescriptor<TabDataModel>(predicate: predicate)
-                guard let tab = try context.fetch(descriptor).first else {
-                    return
-                }
-                switch tab.dataType {
-                case .pinnedTab, .bookmark:
-                    tab.lastSeen = seenAt
-                    tab.updatedDate = seenAt
-                case .tab, .bookmarkFolder:
-                    return
-                }
-            } catch {
-                AppLogError("[LocalStore] Failed to update last seen date: \(error)")
-            }
-        }
-    }
-
-    /// `sourceURLString` names the page the bytes were fetched for: a row
-    /// whose URL is no longer that page is left alone. `onlyIfMissing`
-    /// leaves a row that already holds bytes alone. The favicon backfill
-    /// writes with both: a fetched icon must never replace one a visit put
-    /// on the row first, nor land on a row the user re-pointed while the
-    /// fetch was out, and deciding that on the serial writer is what keeps
-    /// a live-path write queued ahead of it from being overwritten.
-    func updateTabFavicon(_ guid: String,
-                          favicon: Data,
-                          sourceURLString: String? = nil,
-                          onlyIfMissing: Bool = false) {
-        updateTabFavicon(
-            guid,
-            favicon: favicon,
-            sourceURLString: sourceURLString,
-            pinnedOnly: false,
-            onlyIfMissing: onlyIfMissing
-        )
-    }
-
-    func updatePinnedTabFavicon(_ guid: String,
-                                favicon: Data,
-                                sourceURLString: String) {
-        updateTabFavicon(
-            guid,
-            favicon: favicon,
-            sourceURLString: sourceURLString,
-            pinnedOnly: true,
-            onlyIfMissing: false
-        )
-    }
-
-    private func updateTabFavicon(_ guid: String,
-                                  favicon: Data,
-                                  sourceURLString: String?,
-                                  pinnedOnly: Bool,
-                                  onlyIfMissing: Bool) {
-        performBackgroundWrite { context in
-            do {
-                let predicate = #Predicate<TabDataModel> { $0.guid == guid }
-                let descriptor = FetchDescriptor<TabDataModel>(predicate: predicate)
-                if let tab = try context.fetch(descriptor).first {
-                    if pinnedOnly, tab.dataType != .pinnedTab {
-                        return
-                    }
-                    if let sourceURLString {
-                        guard let persistedURLString = canonicalFaviconURLString(tab.url.absoluteString),
-                              canonicalFaviconURLString(sourceURLString) == persistedURLString else {
-                            return
-                        }
-                    }
-                    if onlyIfMissing, tab.favicon != nil {
-                        return
-                    }
-                    if tab.favicon == favicon {
-                        return
-                    }
-                    tab.favicon = favicon
-                    tab.updatedDate = Date()
-                }
-            } catch {
-                AppLogError("[LocalStore] Failed to update tab favicon: \(error)")
-            }
-        }
-    }
-
-    func updateTabIcon(_ guid: String, icon: String) {
-        performBackgroundWrite { context in
-            do {
-                let predicate = #Predicate<TabDataModel> { $0.guid == guid }
-                let descriptor = FetchDescriptor<TabDataModel>(predicate: predicate)
-                if let tab = try context.fetch(descriptor).first {
-                    guard tab.icon != icon else { return }
-                    tab.icon = icon
-                    tab.updatedDate = Date()
-                }
-            } catch {
-                AppLogError("[LocalStore] Failed to update tab icon: \(error)")
-            }
-        }
-    }
-    
-    /// Coalesce one favicon-backfill round into one throwing background transaction (Phi sync M3-3 §8.2 / Task
-    /// 10). Unlike updateTabFavicon, this avoids N transactions and reports success/failure to the queue. Skip
-    /// identical bytes, including updatedDate, so repeated backfill does not falsely mark rows newly updated.
-    func updateTabFaviconsThrowing(_ writes: [(guid: String, favicon: Data)]) async throws {
-        guard !writes.isEmpty else { return }
-        try await performBackgroundWriteAndWaitThrowing { context in
-            for write in writes {
-                let guid = write.guid
-                let predicate = #Predicate<TabDataModel> { $0.guid == guid }
-                let descriptor = FetchDescriptor<TabDataModel>(predicate: predicate)
-                guard let tab = try context.fetch(descriptor).first else { continue }
-                if tab.favicon == write.favicon { continue }
-                tab.favicon = write.favicon
-                tab.updatedDate = Date()
-            }
-        }
-    }
-
-    func deleteTab(_ tab: TabDataModel) {
-        let guid = tab.guid
-        performBackgroundWrite { context in
-            do {
-                let predicate = #Predicate<TabDataModel> { $0.guid == guid }
-                let descriptor = FetchDescriptor<TabDataModel>(predicate: predicate)
-                if let tabToDelete = try context.fetch(descriptor).first {
-                    context.delete(tabToDelete)
-                }
-            } catch {
-                AppLogError("[LocalStore] Failed to delete tab: \(error)")
-            }
-        }
-    }
-    
-    func deleteTab(by guid: String) {
-        performBackgroundWrite { context in
-            do {
-                let predicate = #Predicate<TabDataModel> { $0.guid == guid }
-                let descriptor = FetchDescriptor<TabDataModel>(predicate: predicate)
-                if let tab = try context.fetch(descriptor).first {
-                    context.delete(tab)
-                }
-            } catch {
-                AppLogError("[LocalStore] Failed to delete tab with guid \(guid): \(error)")
-            }
-        }
-    }
-    
-    @MainActor
-    private func saveMainContext() {
-        guard let context = mainContext else { return }
-        do {
-            try context.save()
-        } catch {
-            AppLogError("[LocalStore] Failed to save main context: \(error)")
-        }
-    }
     
     func performBackgroundWrite(_ block: @escaping (ModelContext) -> Void) {
         guard let writeActor, let writeJobContinuation else { return }
@@ -743,17 +410,24 @@ extension LocalStore {
         }
     }
 
-    /// `performBackgroundWrite(_:)` that rolls back everything the block wrote when it throws.
-    func performBackgroundWriteRollingBack(_ block: @escaping (ModelContext) throws -> Void,
-                                           onError: @escaping (Error) -> Void) {
-        guard let writeActor, let writeJobContinuation else { return }
+    /// Enqueues `block` on the FIFO writer at once, as `performBackgroundWrite` does, and hands its
+    /// result to `completion` on the writer once it ran. A throw rolls the transaction back, as
+    /// `performBackgroundWriteAndWaitThrowing` does. The bookmark and Pin facades submit through it,
+    /// so the order of submission is the order of the writes. Like every writer job it tells the
+    /// omnibox snapshot that the store is about to change and advances its epoch.
+    func enqueueBackgroundWrite<Result: Sendable>(_ block: @escaping (ModelContext) throws -> Result,
+                                                  completion: @escaping (Swift.Result<Result, Error>) -> Void) {
+        guard let writeActor, let writeJobContinuation else {
+            completion(.failure(LocalStoreWriteError.storeUnavailable))
+            return
+        }
         postOmniboxNativeDataWillChange()
         writeJobContinuation.yield {
             await writeActor.beginOmniboxWriteJob()
             do {
-                try await writeActor.performThrowing(block)
+                completion(.success(try await writeActor.performThrowing(block)))
             } catch {
-                onError(error)
+                completion(.failure(error))
             }
         }
     }
@@ -956,811 +630,4 @@ extension LocalStore {
         return mainContext
     }
     
-    /// Checks whether a `NSManagedObjectContextDidSave` notification contains
-    /// any inserted/updated/deleted object satisfying `predicate`.
-    static func notificationContainsChanges(
-        _ notification: Notification,
-        matching predicate: (NSManagedObject) -> Bool
-    ) -> Bool {
-        guard let userInfo = notification.userInfo else { return false }
-        for key in [NSInsertedObjectsKey, NSUpdatedObjectsKey, NSDeletedObjectsKey] {
-            if let objects = userInfo[key] as? Set<NSManagedObject>,
-               objects.contains(where: predicate) {
-                return true
-            }
-        }
-        return false
-    }
-
-    static func tabType(from object: NSManagedObject) -> Int? {
-        guard object.entity.attributesByName["type"] != nil else {
-            return nil
-        }
-        return object.value(forKey: "type") as? Int
-    }
-
-    /// Consumers that keep their pinned tabs in place can opt into stored-favicon
-    /// deliveries on the main queue. Other consumers keep receiving snapshots.
-    @MainActor
-    func pinnedTabsPublisher(
-        for profileID: String,
-        spaceId: String = LocalStore.defaultSpaceId,
-        onFaviconChange: (([TabDataModel]) -> Void)? = nil
-    ) -> AnyPublisher<[TabDataModel], Never> {
-        guard mainContext != nil else {
-            return Just([]).eraseToAnyPublisher()
-        }
-
-        let subject = CurrentValueSubject<[TabDataModel], Never>([])
-
-        let fetchPinnedTabs = {
-            self.getAllPinnedTabs(for: profileID, spaceId: spaceId)
-        }
-
-        // Dedup must compare value snapshots, not the fetched objects: a
-        // refetch returns the same registered instances refreshed in place by
-        // the saving context, so an object-based `removeDuplicates` compared
-        // every object against itself and swallowed field edits — pinned
-        // URL/title edits never reached the per-space subscribers.
-        let initialTabs = fetchPinnedTabs()
-        var lastSnapshot = initialTabs.map(PinnedTabSnapshot.init)
-        subject.send(initialTabs)
-
-        let saveEvidence = PinnedTabSaveEvidence()
-        let notificationCenter = NotificationCenter.default
-        let cancellable = notificationCenter
-            .publisher(for: .NSManagedObjectContextDidSave)
-            // Read Core Data objects only on the saving queue; deliver value evidence to main.
-            .compactMap { saveEvidence.consume($0) }
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] change in
-                if case .favicon(let guids) = change, let onFaviconChange {
-                    let affected = lastSnapshot.map(\.guid).filter(guids.contains)
-                    guard !affected.isEmpty else { return }
-                    if let context = self?.mainContext {
-                        do {
-                            let pinnedRaw = TabDataType.pinnedTab.rawValue
-                            // Read from this subscription's store, never from the notifying context:
-                            // another account's store can contain the same GUID.
-                            // Leave lastSnapshot alone: a fetched row can already carry a later
-                            // non-favicon save, which must still reach the full path below.
-                            let rows = try context.fetch(FetchDescriptor<TabDataModel>(predicate: #Predicate {
-                                affected.contains($0.guid) && $0.type == pinnedRaw
-                            }))
-                            if !rows.isEmpty { onFaviconChange(rows) }
-                            return
-                        } catch {
-                            AppLogError("Failed to fetch pinned tab favicons: \(error)")
-                            // A failed fast path must not hide an update from the ordinary path.
-                        }
-                    }
-                }
-                let updatedTabs = fetchPinnedTabs()
-                let snapshot = updatedTabs.map(PinnedTabSnapshot.init)
-                guard snapshot != lastSnapshot else { return }
-                lastSnapshot = snapshot
-                subject.send(updatedTabs)
-            }
-
-        return subject
-            .handleEvents(receiveCancel: {
-                cancellable.cancel()
-            })
-            .eraseToAnyPublisher()
-    }
-
-    // MARK: - Account-wide change signals (M3-3 §5.7)
-    //
-    // These are separate from per-window pinnedTabsPublisher/bookmarksPublisher(profileId:spaceId:). UI
-    // publishers carry current model arrays per profile/Space and emit initially. These account-wide signals
-    // carry Void for engine snapshot reads and emit only changes; initial emission would enqueue a needless
-    // push. Preserve existing UI publisher behavior.
-    //
-    // Deduplicate value snapshot arrays, never model objects: SwiftData refreshes the same instances in place,
-    // so object comparisons can swallow real field edits. spacesPublisher and PinnedTabSnapshot document the
-    // same trap.
-    //
-    // Snapshots intentionally form a superset of sync's domain: no canonical-root filter for bookmarks, no
-    // scope filter for pins. Extra signals yield empty pushes, while narrower or divergent predicates miss
-    // real edits (§4.8). Sort by GUID to avoid false changes from unstable fetch order.
-    //
-    // Order stages as save-field evidence → 2 s debounce → one projection → deduplication (§5.7 item 1). Debouncing
-    // after projection reduces emissions but still performs a main-actor full fetch/map/sort for every save
-    // during imports or multi-row drags. Keep deduplication too: favicon backfill may start the timer but
-    // leave an equal snapshot after the quiet period. Only sync-visible successful saves invalidate status
-    // immediately; a later equal projection must still drain that invalidation after an edit-and-revert.
-
-    /// Default debounce window, equal to PhiChromiumCoordinator.phiSyncPushDebounce but intentionally stored
-    /// here to avoid a LocalStorage-to-coordinator dependency. The coordinator must not debounce these signals
-    /// again, which would double latency to 4 s.
-    ///
-    /// Both publishers accept debounceWindow for tests: use the default when measuring the window itself;
-    /// shorten it for unrelated filtering/deduplication/scope assertions. Production always uses the default.
-    static let changeSignalDebounce: TimeInterval = 2
-
-    /// Account-wide bookmark/folder change signal (§5.7), with no initial emission. Debounce here before any
-    /// projection, not in the coordinator.
-    ///
-    /// Subscribe on the main thread (enforced in Deferred), since the initial baseline reads mainContext.
-    /// Off-main concurrent reads may silently return partial data; coordinator and tests subscribe on the main
-    /// actor.
-    ///
-    /// Exclude favicon, lastSeen and updatedDate: their writes can start the timer but yield identical
-    /// snapshots and no signal, preventing Task 10 backfill from triggering redundant pushes.
-    ///
-    /// Deferred gives each subscription its own baseline captured at subscription time. Shared baselines would
-    /// starve later subscribers, including coordinator resubscription after stopPhiSync().
-    @MainActor
-    func bookmarkChangesPublisher(
-        debounceWindow: TimeInterval = LocalStore.changeSignalDebounce,
-        onChangeDetected: @escaping () -> Void = {}
-    ) -> AnyPublisher<Void, Never> {
-        guard mainContext != nil else {
-            return Empty(completeImmediately: true).eraseToAnyPublisher()
-        }
-
-        return Deferred { [weak self] () -> AnyPublisher<Void, Never> in
-            dispatchPrecondition(condition: .onQueue(.main))
-            guard let self else {
-                return Empty(completeImmediately: true).eraseToAnyPublisher()
-            }
-            // Capture the baseline at subscription without emitting: it is the previous state, not a change.
-            var lastSnapshot = self.bookmarkChangeSnapshot()
-            var pendingInvalidation = false
-            let saveEvidence = SyncSaveEvidence { object in
-                guard object.entity.name == TabDataModel.entityName,
-                      let type = LocalStore.tabType(from: object),
-                      type == TabDataType.bookmark.rawValue || type == TabDataType.bookmarkFolder.rawValue else { return nil }
-                return SyncSaveEvidence.bookmarkFields
-            }
-
-            return NotificationCenter.default
-                .publisher(for: .NSManagedObjectContextDidSave)
-                // Read save evidence on the saving context's queue, then deliver immutable flags.
-                .compactMap { saveEvidence.consume($0) }
-                .receive(on: DispatchQueue.main)
-                .handleEvents(receiveOutput: { syncVisible in
-                    guard syncVisible else { return }
-                    pendingInvalidation = true
-                    onChangeDetected()
-                })
-                .debounce(for: .seconds(debounceWindow), scheduler: DispatchQueue.main)
-                .compactMap { [weak self] _ -> Void? in
-                    // On read failure emit no signal, never interpret it as empty: downstream diff would
-                    // tombstone every cursor (§4.7).
-                    guard let self else { return nil }
-                    guard let snapshot = self.bookmarkChangeSnapshot() else { return nil }
-                    // A real edit followed by a revert still needs a round to settle its early
-                    // invalidation (and reconcile any round that saw the intermediate value).
-                    guard snapshot != lastSnapshot || pendingInvalidation else { return nil }
-                    pendingInvalidation = false
-                    lastSnapshot = snapshot
-                    return ()
-                }
-                .eraseToAnyPublisher()
-        }
-        .eraseToAnyPublisher()
-    }
-
-    /// Account-wide pin change signal (§5.7). No initial emission; each subscription has its own baseline and
-    /// must start on the main thread, as above. Include BrowserDataSettingsModel in the filter, matching
-    /// pinnedTabsPublisher: scope changes alter claimed rows without touching TabDataModel. Include scope in
-    /// the snapshot too, since a pure scope change leaves physical rows unchanged.
-    @MainActor
-    func pinnedTabChangesPublisher(
-        debounceWindow: TimeInterval = LocalStore.changeSignalDebounce,
-        onChangeDetected: @escaping () -> Void = {}
-    ) -> AnyPublisher<Void, Never> {
-        guard mainContext != nil else {
-            return Empty(completeImmediately: true).eraseToAnyPublisher()
-        }
-
-        return Deferred { [weak self] () -> AnyPublisher<Void, Never> in
-            dispatchPrecondition(condition: .onQueue(.main))
-            guard let self else {
-                return Empty(completeImmediately: true).eraseToAnyPublisher()
-            }
-            var lastSnapshot = self.pinnedTabChangeSnapshot()
-            var pendingInvalidation = false
-            let saveEvidence = SyncSaveEvidence { object in
-                if object.entity.name == BrowserDataSettingsModel.entityName {
-                    return ["id", "pinnedTabScopeRawValue"]
-                }
-                guard object.entity.name == TabDataModel.entityName,
-                      LocalStore.tabType(from: object) == TabDataType.pinnedTab.rawValue else { return nil }
-                return SyncSaveEvidence.pinFields
-            }
-
-            return NotificationCenter.default
-                .publisher(for: .NSManagedObjectContextDidSave)
-                // Read save evidence on the saving context's queue, then deliver immutable flags.
-                .compactMap { saveEvidence.consume($0) }
-                .receive(on: DispatchQueue.main)
-                .handleEvents(receiveOutput: { syncVisible in
-                    guard syncVisible else { return }
-                    pendingInvalidation = true
-                    onChangeDetected()
-                })
-                .debounce(for: .seconds(debounceWindow), scheduler: DispatchQueue.main)
-                .compactMap { [weak self] _ -> Void? in
-                    guard let self else { return nil }
-                    guard let snapshot = self.pinnedTabChangeSnapshot() else { return nil }
-                    // A real edit followed by a revert still needs a round to settle its early
-                    // invalidation (and reconcile any round that saw the intermediate value).
-                    guard snapshot != lastSnapshot || pendingInvalidation else { return nil }
-                    pendingInvalidation = false
-                    lastSnapshot = snapshot
-                    return ()
-                }
-                .eraseToAnyPublisher()
-        }
-        .eraseToAnyPublisher()
-    }
-
-    /// Account-wide URL Rule change signal (§6.5). No initial emission; Deferred supplies a per-subscription
-    /// baseline, and subscription must start on the main thread, as for bookmarks.
-    ///
-    /// Do not derive from UI urlRulesPublisher(), which passes mutable SwiftData models and deduplicates by
-    /// IDs; SpaceManager already consumes it. Snapshot the domain including soft-deleted rows (R-M3-4a-51),
-    /// matching diff: soft deletion carries local deletion intent and must emit.
-    ///
-    /// Keep debounce here. §6.5 describes the overall throttle/snapshot-deduplication/2 s debounce pipeline;
-    /// adding another coordinator debounce doubles latency to 4 s.
-    @MainActor
-    func urlRuleChangesPublisher(
-        debounceWindow: TimeInterval = LocalStore.changeSignalDebounce,
-        onChangeDetected: @escaping () -> Void = {}
-    ) -> AnyPublisher<Void, Never> {
-        guard mainContext != nil else {
-            return Empty(completeImmediately: true).eraseToAnyPublisher()
-        }
-
-        return Deferred { [weak self] () -> AnyPublisher<Void, Never> in
-            dispatchPrecondition(condition: .onQueue(.main))
-            guard let self else {
-                return Empty(completeImmediately: true).eraseToAnyPublisher()
-            }
-            // Capture the baseline at subscription without emitting: it is the previous state, not a change.
-            var lastSnapshot = self.urlRuleChangeSnapshot()
-            var pendingInvalidation = false
-            let saveEvidence = SyncSaveEvidence { object in
-                guard object.entity.name == SpaceURLRule.entityName else { return nil }
-                return SyncSaveEvidence.ruleFields
-            }
-
-            return NotificationCenter.default
-                .publisher(for: .NSManagedObjectContextDidSave)
-                // Read save evidence on the saving context's queue, then deliver immutable flags.
-                .compactMap { saveEvidence.consume($0) }
-                .receive(on: DispatchQueue.main)
-                .handleEvents(receiveOutput: { syncVisible in
-                    guard syncVisible else { return }
-                    pendingInvalidation = true
-                    onChangeDetected()
-                })
-                .debounce(for: .seconds(debounceWindow), scheduler: DispatchQueue.main)
-                .compactMap { [weak self] _ -> Void? in
-                    // On read failure emit no signal; never interpret it as all rows deleted.
-                    guard let self else { return nil }
-                    guard let snapshot = self.urlRuleChangeSnapshot() else { return nil }
-                    // A real edit followed by a revert still needs a round to settle its early
-                    // invalidation (and reconcile any round that saw the intermediate value).
-                    guard snapshot != lastSnapshot || pendingInvalidation else { return nil }
-                    pendingInvalidation = false
-                    lastSnapshot = snapshot
-                    return ()
-                }
-                .eraseToAnyPublisher()
-        }
-        .eraseToAnyPublisher()
-    }
-
-    /// nil means unreadable now. Include soft-deleted rows (R-M3-4a-51): soft deletion is a change.
-    @MainActor
-    private func urlRuleChangeSnapshot() -> [URLRuleChangeSnapshot]? {
-        guard let context = mainContext else { return nil }
-        do {
-            return try allURLRuleModelsIncludingDeleted(in: context)
-                .map(URLRuleChangeSnapshot.init)
-                .sorted { $0.id < $1.id }
-        } catch {
-            // R12: log only type and domain/code, never row content.
-            AppLogError("[phi-sync] url rule change snapshot failed: \(PhiSyncLog.describe(error))")
-            return nil
-        }
-    }
-
-    /// nil means unreadable now: unknown, not an empty collection.
-    @MainActor
-    private func bookmarkChangeSnapshot() -> [BookmarkChangeSnapshot]? {
-        guard let context = mainContext else { return nil }
-        do {
-            let models = try allBookmarkModels(in: context)
-            let parents = BookmarkParentResolver(models)
-            return models
-                .map { BookmarkChangeSnapshot($0, parentGuid: parents.parentGuid(of: $0)) }
-                .sorted { $0.guid < $1.guid }
-        } catch {
-            // R12: log only type and domain/code, never row content.
-            AppLogError("[phi-sync] bookmark change snapshot failed: \(PhiSyncLog.describe(error))")
-            return nil
-        }
-    }
-
-    /// Likewise, failed scope reads mean unknown; defaulting to profile would fabricate a scope change on a
-    /// Space-scoped device. Avoid pinSyncFetch(in:), which rereads scope and sorts active rows by
-    /// owner/index/GUID with repeated owner derivation. This snapshot needs the unfiltered domain only: read
-    /// scope once and use shared nonDormantPinModels(in:) so both predicates stay identical.
-    @MainActor
-    private func pinnedTabChangeSnapshot() -> PinnedTabChangeSnapshot? {
-        guard let context = mainContext else { return nil }
-        do {
-            let scope = try pinnedTabScope(in: context)
-            let rows = try nonDormantPinModels(in: context)
-                .map(PinnedTabRowChangeSnapshot.init)
-                .sorted { $0.guid < $1.guid }
-            return PinnedTabChangeSnapshot(scope: scope, rows: rows)
-        } catch {
-            AppLogError("[phi-sync] pin change snapshot failed: \(PhiSyncLog.describe(error))")
-            return nil
-        }
-    }
-}
-
-/// Sync-visible bookmark/folder value snapshot (§5.7), matching PhiLocalBookmark fields: would the engine's
-/// next outbound bytes change? Deliberately exclude favicon/lastSeen (not content edits) and updatedDate (also
-/// advanced by those non-edit writes).
-private struct BookmarkChangeSnapshot: Equatable {
-    let syncId: String?
-    let guid: String
-    let spaceId: String?
-    let profileId: String?
-    let parentGuid: String?
-    let index: Int
-    let type: Int
-    let title: String
-    let url: URL
-    let secondaryUrl: URL?
-    let secondaryTitle: String?
-    let source: Int
-    let createdDate: Date
-    let contentUpdatedDate: Date?
-    let locationUpdatedDate: Date?
-
-    init(_ model: TabDataModel, parentGuid: String?) {
-        syncId = model.syncId
-        guid = model.guid
-        spaceId = model.spaceId
-        profileId = model.profileId ?? model.profile?.profileId
-        self.parentGuid = parentGuid
-        index = model.index
-        type = model.type
-        title = model.title
-        url = model.url
-        secondaryUrl = model.secondaryUrl
-        secondaryTitle = model.secondaryTitle
-        source = model.source
-        createdDate = model.createdDate
-        contentUpdatedDate = model.contentUpdatedDate
-        locationUpdatedDate = model.locationUpdatedDate
-    }
-}
-
-/// Pin value snapshot matching PhiLocalPin. Keep splitPartnerGuid rather than resolving partner lineage
-/// through another index: the partner row is also in this array, so its lineage change already changes the
-/// snapshot. This superset misses no changes.
-private struct PinnedTabRowChangeSnapshot: Equatable {
-    let lineageId: String?
-    let guid: String
-    let spaceId: String?
-    let profileId: String?
-    let index: Int
-    let title: String
-    let url: URL
-    let splitPartnerGuid: String?
-    let source: Int
-    let createdDate: Date
-    let contentUpdatedDate: Date?
-    let isDormant: Bool
-
-    init(_ model: TabDataModel) {
-        lineageId = model.pinLineageId
-        guid = model.guid
-        spaceId = model.spaceId
-        profileId = model.profileId ?? model.profile?.profileId
-        index = model.index
-        title = model.title
-        url = model.url
-        splitPartnerGuid = model.splitPartnerGuid
-        source = model.source
-        createdDate = model.createdDate
-        contentUpdatedDate = model.contentUpdatedDate
-        isDormant = model.isPinnedTabDormant
-    }
-}
-
-/// Pin snapshots compare scope plus rows. A scope change can alter every claimed row without changing any
-/// physical row, so scope belongs in the snapshot.
-private struct PinnedTabChangeSnapshot: Equatable {
-    let scope: PinnedTabScope
-    let rows: [PinnedTabRowChangeSnapshot]
-}
-
-/// Ten-column sync-visible rule snapshot (§6.5). Exclude local-only pendingLocalEdit and mergePartnerSyncId,
-/// which never affect entity bytes (R-M3-4a-71). Include deletedDate: soft deletion carries local deletion
-/// intent for next round's tombstone diff.
-private struct URLRuleChangeSnapshot: Equatable {
-    let id: String
-    let syncId: String?
-    let spaceId: String
-    let host: String
-    let pathPrefix: String?
-    let askBeforeRouting: Bool
-    let sortOrder: Int
-    let contentUpdatedDate: Date?
-    let targetUpdatedDate: Date?
-    let deletedDate: Date?
-
-    init(_ model: SpaceURLRule) {
-        id = model.id
-        syncId = model.syncId
-        spaceId = model.spaceId
-        host = model.host
-        pathPrefix = model.pathPrefix
-        askBeforeRouting = model.askBeforeRouting
-        sortOrder = model.sortOrder
-        contentUpdatedDate = model.contentUpdatedDate
-        targetUpdatedDate = model.targetUpdatedDate
-        deletedDate = model.deletedDate
-    }
-}
-
-/// Value snapshot of a pinned-tab row used by `pinnedTabsPublisher` for
-/// change detection across saves.
-private struct PinnedTabSnapshot: Equatable {
-    let guid: String
-    let icon: String
-    let title: String
-    let url: URL
-    let index: Int
-    let lastSeen: Date?
-    let updatedDate: Date
-    let splitPartnerGuid: String?
-    let layout: String?
-    let lineageId: String?
-    let profileId: String?
-    let spaceId: String?
-
-    init(_ model: TabDataModel) {
-        guid = model.guid
-        icon = model.icon
-        title = model.title
-        url = model.url
-        index = model.index
-        lastSeen = model.lastSeen
-        updatedDate = model.updatedDate
-        splitPartnerGuid = model.splitPartnerGuid
-        layout = model.layout
-        lineageId = model.pinLineageId
-        profileId = model.profileId
-        spaceId = model.spaceId
-    }
-}
-
-/// Capture changed keys before Core Data clears them at didSave, so stored-favicon
-/// writes on pinned rows skip the full refetch in every Space. Any other pinned-row
-/// or scope change reloads. Never passes managed objects across queues.
-private final class PinnedTabSaveEvidence {
-    enum Change {
-        case reload
-        case favicon(Set<String>)
-    }
-
-    private struct Row {
-        let previousType: Int?
-        let keys: Set<String>
-    }
-    private final class Capture {
-        var rows: [NSManagedObjectID: Row] = [:]
-    }
-    private static let faviconKeys: Set<String> = ["favicon", "updatedDate"]
-    private let lock = NSLock()
-    private let captures = NSMapTable<NSManagedObjectContext, Capture>(
-        keyOptions: .weakMemory, valueOptions: .strongMemory)
-    private var observer: NSObjectProtocol?
-
-    init() {
-        observer = NotificationCenter.default.addObserver(
-            forName: .NSManagedObjectContextWillSave, object: nil, queue: nil
-        ) { [weak self] notification in
-            guard let self, let context = notification.object as? NSManagedObjectContext else { return }
-            let capture = Capture()
-            for object in context.updatedObjects.union(context.deletedObjects) where object.entity.name == TabDataModel.entityName {
-                capture.rows[object.objectID] = Row(
-                    previousType: object.committedValues(forKeys: ["type"])["type"] as? Int,
-                    keys: Set(object.changedValues().keys))
-            }
-            self.lock.lock()
-            self.captures.setObject(capture, forKey: context)
-            self.lock.unlock()
-        }
-    }
-
-    func consume(_ notification: Notification) -> Change? {
-        guard let context = notification.object as? NSManagedObjectContext else { return .reload }
-        lock.lock()
-        let capture = captures.object(forKey: context)
-        captures.removeObject(forKey: context)
-        lock.unlock()
-        let pinnedRaw = TabDataType.pinnedTab.rawValue
-        var faviconRows = Set<String>()
-        for key in [NSInsertedObjectsKey, NSDeletedObjectsKey, NSUpdatedObjectsKey] {
-            for object in notification.userInfo?[key] as? Set<NSManagedObject> ?? [] {
-                if object.entity.name == BrowserDataSettingsModel.entityName { return .reload }
-                guard object.entity.name == TabDataModel.entityName else { continue }
-                let row = capture?.rows[object.objectID]
-                guard LocalStore.tabType(from: object) == pinnedRaw || row?.previousType == pinnedRaw else { continue }
-                guard key == NSUpdatedObjectsKey, let row, row.keys.contains("favicon"),
-                      row.keys.isSubset(of: Self.faviconKeys),
-                      let guid = object.value(forKey: "guid") as? String else { return .reload }
-                faviconRows.insert(guid)
-            }
-        }
-        return faviconRows.isEmpty ? nil : .favicon(faviconRows)
-    }
-
-    deinit {
-        if let observer { NotificationCenter.default.removeObserver(observer) }
-    }
-}
-
-extension LocalStore {
-    /// Removes what a deleted Chromium Profile leaves in this store, in one save: the remotely
-    /// soft-deleted Spaces still bound to it (`hiddenSpaceIds`, already deleted on the account,
-    /// with their content, as a retention purge would), its Profile-scoped pinned rows
-    /// (`profileId` set, `spaceId` nil) and its `ProfileModel` row. Idempotent. Used by Profile
-    /// deletion (docs/sync.md, "Profile deletion and rename").
-    func deleteProfileRowCascadeThrowing(profileId: String, hiddenSpaceIds: [String]) async throws {
-        try await performBackgroundWriteAndWaitThrowing { context in
-            try Self.deleteTabArchiveData(profileId: profileId, in: context)
-            for spaceId in hiddenSpaceIds {
-                try self.deleteSpaceCascadeBody(spaceId: spaceId, origin: .retentionPurge, in: context)
-            }
-            let owner: String? = profileId
-            for row in try context.fetch(FetchDescriptor<TabDataModel>(
-                predicate: #Predicate { $0.profileId == owner && $0.spaceId == nil }
-            )) {
-                context.delete(row)
-            }
-            for profile in try context.fetch(FetchDescriptor<ProfileModel>(
-                predicate: #Predicate { $0.profileId == profileId }
-            )) {
-                context.delete(profile)
-            }
-        }
-    }
-
-    @MainActor
-    func profile(with profileId: String, createIfNeeded: Bool = true) throws -> ProfileModel? {
-        guard let context = mainContext else { return nil }
-        return try profile(with: profileId, in: context, createIfNeeded: createIfNeeded)
-    }
-
-    @MainActor
-    func upsertProfileDisplayNames(_ displayNamesByProfileId: [String: String]) {
-        guard let context = mainContext, !displayNamesByProfileId.isEmpty else { return }
-
-        do {
-            var didChange = false
-            for (profileId, rawDisplayName) in displayNamesByProfileId {
-                let displayName = rawDisplayName.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !profileId.isEmpty, !displayName.isEmpty,
-                      let profile = try profile(with: profileId, in: context, createIfNeeded: true) else {
-                    continue
-                }
-                if profile.displayName != displayName {
-                    profile.displayName = displayName
-                    didChange = true
-                }
-            }
-            if didChange {
-                try context.save()
-            }
-        } catch {
-            AppLogError("[LocalStore] Failed to upsert profile display names: \(error)")
-        }
-    }
-
-    func removePinnedTab(
-        _ tab: Tab,
-        profileId: String,
-        spaceId: String = LocalStore.defaultSpaceId
-    ) {
-        guard let guid = tab.guidInLocalDB else { return }
-        performBackgroundWrite { context in
-            do {
-                guard let activeTab = try self.activePinnedTab(
-                    resolving: guid,
-                    profileId: profileId,
-                    spaceId: spaceId,
-                    in: context
-                ) else {
-                    AppLogWarn("[LocalStore] Active pinned tab not found for removal: \(guid)")
-                    return
-                }
-                context.delete(activeTab)
-            } catch {
-                AppLogError("[LocalStore] Failed to remove pinned tab: \(error)")
-            }
-        }
-    }
-    
-    func deleteTab(_ localGuid: String) {
-        performBackgroundWrite { context in
-            do {
-                let predicate = #Predicate<TabDataModel> { $0.guid == localGuid }
-                let descriptor = FetchDescriptor<TabDataModel>(predicate: predicate)
-                let results = try context.fetch(descriptor)
-                results.forEach { model in
-                    context.delete(model)
-                }
-            } catch {
-                AppLogError("[LocalStore] failed to delete tab: \(error.localizedDescription)")
-            }
-        }
-    }
-    
-    /// Creates a pinned-tab record directly from a URL — the headless
-    /// counterpart of `moveOrCreatePinnedTab`, which needs a live `Tab`.
-    /// The record lands at `index` (clamped; appended when nil) in the active
-    /// pinned-tab scope and reaches every covered window through
-    /// `pinnedTabsPublisher`, where it shows as a closed pinned tab.
-    ///
-    /// A caller that writes one source entry once per owner passes the same
-    /// `lineageId` for every copy, so widening the scope later collapses them
-    /// back into one entry; the row's own guid is its lineage when it is nil.
-    ///
-    /// Returns false when the URL cannot be parsed, in which case no row was
-    /// created. True means the write was accepted onto the store's queue; it
-    /// runs asynchronously from there and logs its own failures.
-    @discardableResult
-    func createPinnedTab(guid: String,
-                         url: String,
-                         title: String,
-                         profileId: String,
-                         spaceId: String = LocalStore.defaultSpaceId,
-                         index: Int? = nil,
-                         lineageId: String? = nil) -> Bool {
-        guard let parsedURL = URL(string: url.trimmingCharacters(in: .whitespacesAndNewlines)) else {
-            AppLogWarn("[LocalStore] createPinnedTab: invalid URL \(url)")
-            return false
-        }
-        performBackgroundWrite { context in
-            do {
-                try self.createPinnedTabBody(guid: guid,
-                                             url: parsedURL,
-                                             title: title,
-                                             profileId: profileId,
-                                             spaceId: spaceId,
-                                             index: index,
-                                             lineageId: lineageId,
-                                             createdDate: nil,
-                                             // Preserve existing behavior: TabDataModel.source defaults to 0
-                                             // and this path never sets it.
-                                             source: 0,
-                                             in: context)
-            } catch {
-                AppLogError("[LocalStore] Failed to create pinned tab: \(error)")
-            }
-        }
-        return true
-    }
-
-    func moveOrCreatePinnedTab(_ tab: Tab,
-                               after afterGuid: String?,
-                               profileId: String,
-                               spaceId: String = LocalStore.defaultSpaceId,
-                               newGuid: String? = nil) {
-        let tabGuid = tab.guidInLocalDB ?? UUID().uuidString
-        let tabLineageId = tab.pinnedLineageId
-        let tabTitle = tab.title
-        let tabIcon = tab.customIcon
-        // Keep URL validation on the shared body's create branch: moving an existing row must still succeed
-        // with an invalid URL. This conversion has no side effects.
-        let tabURL = tab.url.flatMap { URL(string: $0) }
-        performBackgroundWrite { context in
-            do {
-                try self.moveOrCreatePinnedTabBody(guid: tabGuid,
-                                                   lineageId: tabLineageId,
-                                                   title: tabTitle,
-                                                   url: tabURL,
-                                                   after: afterGuid,
-                                                   profileId: profileId,
-                                                   spaceId: spaceId,
-                                                   newGuid: newGuid,
-                                                   icon: tabIcon,
-                                                   in: context)
-            } catch {
-                AppLogError("[LocalStore] Failed to move tab: \(error)")
-            }
-        }
-    }
-
-    func profile(with profileId: String, in context: ModelContext, createIfNeeded: Bool) throws -> ProfileModel? {
-        let descriptor = FetchDescriptor<ProfileModel>(
-            predicate: #Predicate<ProfileModel> { $0.profileId == profileId }
-        )
-        let profiles: [ProfileModel] = try context.fetch(descriptor)
-        if let existingProfile = profiles.first {
-            return existingProfile
-        }
-        guard createIfNeeded else {
-            return nil
-        }
-        let profile = ProfileModel(profileId: profileId)
-        // The Profile entity's `created_at_ms` (docs/sync.md, "Profile entity"). Rows created
-        // before this was recorded keep nil, which publishes 0, "unknown".
-        profile.createdDate = Date()
-        context.insert(profile)
-        return profile
-    }
-}
-
-/// Core Data clears changedValues before didSave. Capture only field-name evidence on
-/// the saving context's queue during willSave, and consume it after a successful save.
-/// No model crosses queues and no table projection runs before the publisher debounce.
-private final class SyncSaveEvidence {
-    // Keep these aligned with the value snapshots above, including relationship-derived owners.
-    static let bookmarkFields: Set<String> = [
-        "syncId", "guid", "spaceId", "profileId", "profile", "parent", "index", "type", "title", "url",
-        "secondaryUrl", "secondaryTitle", "source", "createdDate", "contentUpdatedDate", "locationUpdatedDate"
-    ]
-    static let pinFields: Set<String> = [
-        "pinLineageId", "guid", "spaceId", "profileId", "profile", "index", "type", "title", "url",
-        "splitPartnerGuid", "source", "createdDate", "contentUpdatedDate", "isPinnedTabDormant"
-    ]
-    static let ruleFields: Set<String> = [
-        "id", "syncId", "spaceId", "host", "pathPrefix", "askBeforeRouting", "sortOrder",
-        "contentUpdatedDate", "targetUpdatedDate", "deletedDate"
-    ]
-
-    private let fields: (NSManagedObject) -> Set<String>?
-    private let lock = NSLock()
-    private let evidence = NSMapTable<NSManagedObjectContext, NSNumber>(keyOptions: .weakMemory,
-                                                                      valueOptions: .strongMemory)
-    private var observer: NSObjectProtocol?
-
-    init(fields: @escaping (NSManagedObject) -> Set<String>?) {
-        self.fields = fields
-        observer = NotificationCenter.default.addObserver(
-            forName: .NSManagedObjectContextWillSave, object: nil, queue: nil
-        ) { [weak self] notification in
-            guard let self, let context = notification.object as? NSManagedObjectContext else { return }
-            let changed = context.insertedObjects.contains { fields($0) != nil }
-                || context.deletedObjects.contains { fields($0) != nil }
-                || context.updatedObjects.contains { object in
-                    guard let relevant = fields(object) else { return false }
-                    return !relevant.isDisjoint(with: object.changedValues().keys)
-                }
-            self.lock.lock()
-            self.evidence.setObject(NSNumber(value: changed), forKey: context)
-            self.lock.unlock()
-        }
-    }
-
-    /// nil means no row in this publisher's domain changed; false is a local-only save.
-    func consume(_ notification: Notification) -> Bool? {
-        guard let context = notification.object as? NSManagedObjectContext else { return nil }
-        lock.lock()
-        let captured = evidence.object(forKey: context)?.boolValue
-        evidence.removeObject(forKey: context)
-        lock.unlock()
-        guard LocalStore.notificationContainsChanges(notification, matching: { fields($0) != nil }) else { return nil }
-        // Missing willSave evidence must fail toward scheduling, never hide a real edit.
-        return captured ?? true
-    }
-
-    deinit {
-        if let observer { NotificationCenter.default.removeObserver(observer) }
-    }
 }

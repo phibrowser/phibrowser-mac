@@ -23,6 +23,14 @@ as value snapshots. The archive table stores the reason in its own string column
 (`ZTABARCHIVEMODEL.ZREASON` in SQLite). Automatic archives use the default
 `autoArchived`; explicit archive requests can record `manuallyArchived`.
 
+On `integration/phi-data-core` the Spaces come from the core's read model, and the
+three models live in the account's legacy-format shell, the host's device-local store
+for them. The shell refuses every other write once the core holds the account but
+keeps these rows' writes, and after an import of a legacy store the host carries that
+store's archives, settings and last-use times into it, once, without overwriting what
+the user did since ([Phi data core integration](../phi-data-core.md), "The tab archives
+after an import").
+
 Automatic archiving defaults to Off for each Profile. Supported production idle
 thresholds are 12 hours, 1 day, 3 days, 7 days and 30 days. Debug and Nightly builds
 also expose a developer-only 1-minute option in the same Profile setting.

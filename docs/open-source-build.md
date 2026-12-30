@@ -1,11 +1,29 @@
 # Open-source build
 
-Last updated: 2026-08-10
+Last updated: 2026-12-27
 
 The `PhiBrowser-OpenSource` scheme builds the existing `PhiBrowser` target with
 the `OpenSource` build configuration. It is not a separate application target.
 This keeps target membership shared while applying the open-source capability
 boundary at compile time and validating the final app bundle after linking.
+
+## What a builder needs
+
+The open-source build uses the Phi data core like every other build (`docs/phi-data-core.md`, "The open-source
+build"). A builder needs, besides this repository:
+
+- The core at the sibling path `../phi-data-core`: `sh scripts/download_phi_data_core.sh`
+  clones the tag of the public repository `https://github.com/phibrowser/phi-data-core`
+  that `PackageCollection/PhiDataCore.pin.json` names, fetches the release's prebuilt
+  `PhiCore.xcframework`, verifies it against the pinned SHA-256 and runs the pin check
+  (`docs/phi-data-core.md`, "Dependency"). No Rust toolchain is needed.
+- The pin check, `python3 scripts/check_phi_data_core.py`, which the app target also runs
+  as its first build phase. It fails when the binary is missing, was built from a tree
+  with uncommitted changes, or differs from the pin.
+
+The core is public since 2026-12-07 under the Apache License 2.0. While the pin is a source
+pin (`source_only: true`) of a commit that has no release yet, the script cannot install it
+(`docs/phi-data-core.md`, "Dependency").
 
 ## `PHI_OSS_BUILD`
 
@@ -51,7 +69,7 @@ The flag currently changes these parts of the application:
 | Chromium telemetry | Metrics reporting is set to off by default after Chromium initializes. |
 | Native crash reporting | `SentryService.setup()` is compiled out, and the Sentry framework is removed from the final app bundle. |
 | Product analytics | PostHog setup and its launch-time snapshot are compiled out, and the PostHog resource bundle is removed from the final app bundle. |
-| Data core import check | `OpenSource.xcconfig` pins `PHI_DATA_CORE_IMPORT_CHECK_ENABLED = NO`: the check's sources are excluded and the pin phase does nothing, so the build needs no `phi-data-core` checkout ([Data core import check](data-core-import-check.md)). |
+| Phi data | The same data core as every build, always the guest's store, which never syncs: the build mounts no account's store (`DataCoreAdmission.admits`), its endpoint has no host and no token, and nothing starts the core's sync. The legacy store's paths that this build used before 2026-11-20 are gone. |
 
 The flag defines startup and capability behavior; it does not promise that
 every source reference to an unavailable SDK is absent. Artifact requirements

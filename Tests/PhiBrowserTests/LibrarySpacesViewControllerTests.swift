@@ -8,21 +8,25 @@ import Combine
 import XCTest
 @testable import Phi
 
+/// Dev's tests of the Library's Spaces row, on the core-backed fixture of the
+/// data core's integration branch: the Spaces and bookmarks are seeded through
+/// the core, the tests name a Space by its key ("s0", "s1", ...), and `sid`
+/// gives the ID that the core gave it (docs/phi-data-core.md, "The merge of
+/// the Mac dev line at `ea473d12`").
 @MainActor
 final class LibrarySpacesViewControllerTests: XCTestCase {
-    private var directory: URL!
+    private var core: CoreBackedStore!
     private var store: LocalStore!
+    /// The seeded Spaces' keys and the IDs that the core gave them.
+    private var spaceIdsByKey: [String: String] = [:]
     private var window: NSWindow!
     private var manager: SpaceManager!
     private var previousBoundAccount: Any?
     private let spaces = CurrentValueSubject<[Space], Never>([])
 
     override func setUp() async throws {
-        directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let account = Account(userID: "library-spaces-test-\(UUID().uuidString)")
-        store = LocalStore(account: account, storeDirectoryURL: directory, presentsCompatibilityAlerts: false)
-        account.localStorage = store
+        core = try await CoreBackedStore.make(profiles: [("p", "P"), ("q", "Q")])
+        store = core.store
         previousBoundAccount = UserDefaults.standard.object(forKey: SpaceManager.lastBoundAccountUserIDKey)
     }
 
@@ -32,9 +36,8 @@ final class LibrarySpacesViewControllerTests: XCTestCase {
         manager?.discardSpacePrewarm()
         manager = nil
         let accountDirectory = store.account.userDataStorage
-        try await store.closeForAccountDirectoryRemoval()
+        await core?.close()
         store = nil
-        try FileManager.default.removeItem(at: directory)
         try? FileManager.default.removeItem(at: accountDirectory)
         UserDefaults.standard.set(previousBoundAccount, forKey: SpaceManager.lastBoundAccountUserIDKey)
     }
@@ -130,7 +133,7 @@ final class LibrarySpacesViewControllerTests: XCTestCase {
         card.handle.mouseUp(with: try mouse(.leftMouseUp, x: 270))
         try await waitUntil { savedOrder() == ["s1", "s0", "s2"] }
         try await settle()
-        XCTAssertEqual(manager.spaces.map(\.spaceId), ["s1", "s0", "s2"])
+        XCTAssertEqual(manager.spaces.map { key(of: $0.spaceId) }, ["s1", "s0", "s2"])
         XCTAssertEqual(ids(controller), ["s1", "s0", "s2"])
         XCTAssertEqual(card.view.frame.minX, start + 262, accuracy: 0.5)
         XCTAssertTrue(self.card("s0", in: controller) === card)
@@ -153,7 +156,7 @@ final class LibrarySpacesViewControllerTests: XCTestCase {
             editor.doCommand(by: command)
             XCTAssertFalse(name.isHidden)
             XCTAssertNil(field.currentEditor())
-            try await waitUntil { store.getAllSpaces().map(\.name) == [expected] && name.title == expected }
+            try await waitUntil { manager.spaces.map(\.name) == [expected] && name.title == expected }
         }
     }
 
@@ -161,9 +164,9 @@ final class LibrarySpacesViewControllerTests: XCTestCase {
         let controller = try await show(count: 1)
         try await waitUntil { card("s0", in: controller)?.lists != nil }
         let lists = try XCTUnwrap(card("s0", in: controller)?.lists)
-        manager.setThemePalette(ThemePalette(color: .systemPink, appearance: .light), forSpaceId: "s0")
+        manager.setThemePalette(ThemePalette(color: .systemPink, appearance: .light), forSpaceId: sid("s0"))
         try await settle()
-        let own = manager.resolvedTheme(forSpaceId: "s0").colorPair(for: .themeColor)
+        let own = manager.resolvedTheme(forSpaceId: sid("s0")).colorPair(for: .themeColor)
         XCTAssertEqual(lists.themeSource.currentTheme.colorPair(for: .themeColor), own)
 
         ThemeManager.shared.themePublisher.send(ThemeManager.shared.currentTheme)
@@ -176,7 +179,7 @@ final class LibrarySpacesViewControllerTests: XCTestCase {
         let card = try XCTUnwrap(card("s0", in: controller))
         let layer = try XCTUnwrap(card.view.layer)
         try await waitUntil { card.lists != nil }
-        let theme = manager.resolvedTheme(forSpaceId: "s0")
+        let theme = manager.resolvedTheme(forSpaceId: sid("s0"))
         for (appearance, name, alpha) in [(Appearance.dark, NSAppearance.Name.darkAqua, 0.28), (.light, .aqua, 0.14)] {
             card.update(theme: theme, appearance: appearance)
             window.appearance = NSAppearance(named: name)
@@ -236,27 +239,30 @@ final class LibrarySpacesViewControllerTests: XCTestCase {
     }
 
     private func show(count: Int, width: CGFloat = 900, followsStore: Bool = false) async throws -> LibrarySpacesViewController {
-        let context = try XCTUnwrap(store.getMainContext())
-        for id in ["p", "q"] { context.insert(ProfileModel(profileId: id)) }
+        // The default Space is the first one, as the core keeps it; the others
+        // are created after it, all of the Profile "p".
         for index in 0..<count {
-            context.insert(SpaceModel(spaceId: "s\(index)", profileId: "p", name: "s\(index)", colorHex: "#000000",
-                                      iconName: "star", sortOrder: index))
-        }
-        try context.save()
-        for index in 0..<count {
+            let key = "s\(index)"
+            if index == 0 {
+                try await core.editSpace(LocalStore.defaultSpaceId, name: key, colorHex: "#000000", iconName: "star")
+                spaceIdsByKey[key] = LocalStore.defaultSpaceId
+            } else {
+                spaceIdsByKey[key] = try await core.addSpace(name: key, profileId: "p", colorHex: "#000000",
+                                                             iconName: "star")
+            }
             for bookmark in 0..<3 {
-                store.createBookmark(url: "https://b\(bookmark).example", title: "Bookmark", profileId: "p", parentId: nil,
-                                     guid: "s\(index)b\(bookmark)", spaceId: "s\(index)")
+                try await core.addBookmark(url: "https://b\(bookmark).example", title: "Bookmark", profileId: "p",
+                                           spaceId: sid(key))
             }
         }
-        await store.performBackgroundWriteAndWait { _ in }
         try await settle()
         spaces.send((0..<count).map { makeSpace($0) })
         manager = SpaceManager(observeAccountChanges: false)
         manager.bind(to: store.account)
         try await settle()
+        try await CoreBackedStore.waitUntilShown(spaceIdsByKey.values, by: manager)
         XCTAssertEqual(manager.spaces.map(\.spaceId), spaces.value.map(\.spaceId))
-        let state = BrowserState(windowId: -401, localStore: store, profileId: "p", spaceId: "s0")
+        let state = BrowserState(windowId: -401, localStore: store, profileId: "p", spaceId: sid("s0"))
         let live = LibrarySpacesViewController.Source.live(manager)
         let controller = LibrarySpacesViewController(
             browserState: state, manager: manager,
@@ -273,11 +279,21 @@ final class LibrarySpacesViewControllerTests: XCTestCase {
     }
 
     private func makeSpace(_ index: Int, name: String = "Space", profileID: String = "p") -> Space {
-        Space(spaceId: "s\(index)", profileId: profileID, name: name, colorHex: "#123456", iconName: "star",
+        Space(spaceId: sid("s\(index)"), profileId: profileID, name: name, colorHex: "#123456", iconName: "star",
               sortOrder: index, storeIdentifier: store.identifier)
     }
 
-    private func savedOrder() -> [String] { store.getAllSpaces().map(\.spaceId) }
+    /// The ID that the core gave the Space of `key`; a key that was not
+    /// seeded stands for itself (a Space that only the test's list names).
+    private func sid(_ key: String) -> String { spaceIdsByKey[key] ?? key }
+
+    /// The key of a Space's ID; an ID that no key names stands for itself.
+    private func key(of spaceId: String) -> String {
+        spaceIdsByKey.first { $0.value == spaceId }?.key ?? spaceId
+    }
+
+    /// The store's order of the Spaces, by key: the core's strip.
+    private func savedOrder() -> [String] { core.spaceIds.map(key(of:)) }
 
     private func mouse(_ type: NSEvent.EventType, x: CGFloat) throws -> NSEvent {
         try XCTUnwrap(NSEvent.mouseEvent(with: type, location: NSPoint(x: x, y: 0), modifierFlags: [], timestamp: 0,
@@ -295,10 +311,12 @@ final class LibrarySpacesViewControllerTests: XCTestCase {
         view.subviews.flatMap { [$0 as? T].compactMap { $0 } + descendants(of: $0, type) }
     }
 
-    private func ids(_ controller: LibrarySpacesViewController) -> [String] { controller.rows.compactMap(\.spaceID) }
+    private func ids(_ controller: LibrarySpacesViewController) -> [String] {
+        controller.rows.compactMap(\.spaceID).map(key(of:))
+    }
 
-    private func card(_ id: String, in controller: LibrarySpacesViewController) -> LibrarySpaceCard? {
-        controller.cards.first { $0.key.spaceID == id }?.value
+    private func card(_ key: String, in controller: LibrarySpacesViewController) -> LibrarySpaceCard? {
+        controller.cards.first { $0.key.spaceID == sid(key) }?.value
     }
 
     private func outline(of card: LibrarySpaceCard) throws -> NSOutlineView {

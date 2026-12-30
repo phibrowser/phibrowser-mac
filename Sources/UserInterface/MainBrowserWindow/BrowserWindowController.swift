@@ -665,7 +665,7 @@ extension BrowserWindowController {
             secondaryUrlString: initialSecondaryUrl,
             secondaryTitleString: initialSecondaryTitle,
             extraPanes: bookmark.splitExtraPanes,
-            modelContainer: state.localStore.container,
+            folderSource: state.bookmarkManager.editorFolderSource(),
             profileId: state.profileId,
             spaceId: state.spaceId,
             initialFolderGuid: originalParentGuid,
@@ -674,12 +674,9 @@ extension BrowserWindowController {
                 state.bookmarkManager.removeBookmark(bookmark)
             },
             onCreateFolder: { folderName in
-                let guid = UUID().uuidString
-                state.localStore.createDirectory(
-                    title: folderName, profileId: state.profileId,
-                    parentId: nil, guid: guid, spaceId: state.spaceId
-                )
-                return guid
+                // The store answers the new folder's ID before the folder exists;
+                // the move below waits for the folder's answer.
+                state.bookmarkManager.addFolder(title: folderName)?.ids.first
             },
             onSave: { result in
                 // Use double-optional for the split fields: `.none` leaves them
@@ -701,10 +698,7 @@ extension BrowserWindowController {
                         if let targetFolder = state.bookmarkManager.bookmark(withGuid: newParentGuid) {
                             state.bookmarkManager.moveBookmark(bookmark, to: targetFolder)
                         } else {
-                            state.localStore.moveBookmark(
-                                bookmarkGuid, profileId: state.profileId,
-                                to: newParentGuid, newIndex: Int.max
-                            )
+                            state.bookmarkManager.moveBookmark(guid: bookmarkGuid, toFolderGuid: newParentGuid)
                         }
                     }
                 }

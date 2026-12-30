@@ -180,20 +180,23 @@ final class BookmarkSpaceMoveUndoCommand: SpaceUndoCommand {
         let current = places.map { place in
             Place(guid: ids.resolve(place.guid), parentGuid: place.parentGuid.map(ids.resolve), index: place.index)
         }
-        let movable = current.filter { store.getTab(by: $0.guid)?.spaceId == toSpaceId }
+        let bookmarks = store.bookmarkStore
+        let movable = current.filter { bookmarks.record(id: $0.guid)?.owner.spaceId == toSpaceId }
         guard !movable.isEmpty else { return .invalid }
         // Lowest index first, so every bookmark lands back in its own slot.
+        var last: BookmarkWriteTicket?
         for place in movable.sorted(by: { ($0.index ?? .max) < ($1.index ?? .max) }) {
             let parentGuid = place.parentGuid.flatMap { guid in
-                store.getTab(by: guid)?.spaceId == fromSpaceId ? guid : nil
+                bookmarks.record(id: guid)?.owner.spaceId == fromSpaceId ? guid : nil
             }
-            store.moveBookmarks([place.guid], sourceProfileId: profileId, toSpaceId: fromSpaceId,
-                                targetProfileId: profileId, sourceSpaceId: toSpaceId,
-                                targetParentId: parentGuid,
-                                destinationIndex: parentGuid == place.parentGuid ? place.index : nil)
+            last = bookmarks.submit(.moveToSpace(
+                ids: [place.guid], from: owner(toSpaceId),
+                to: BookmarkDestination(owner: owner(fromSpaceId),
+                                        parent: BookmarkParent.resolve(parentGuid, storeRootId: nil)),
+                index: parentGuid == place.parentGuid ? place.index : nil))
         }
         // The next undo or redo reads where the bookmarks are from the store.
-        await store.performBackgroundWriteAndWait { _ in }
+        _ = await last?.answer()
         if switchesWindow { await show(fromSpaceId, in: context) }
         return .applied
     }
@@ -203,15 +206,23 @@ final class BookmarkSpaceMoveUndoCommand: SpaceUndoCommand {
         guard context.window?.spaceExists(toSpaceId) == true else { return .invalid }
         let ids = SpaceUndoCenter.shared.ids
         let current = places.map { ids.resolve($0.guid) }
-        let guids = current.filter { store.getTab(by: $0)?.spaceId == fromSpaceId }
+        let bookmarks = store.bookmarkStore
+        let guids = current.filter { bookmarks.record(id: $0)?.owner.spaceId == fromSpaceId }
         guard !guids.isEmpty else { return .invalid }
-        let parentId = targetParentId.map(ids.resolve).flatMap { store.getTab(by: $0)?.spaceId == toSpaceId ? $0 : nil }
-        store.moveBookmarks(guids, sourceProfileId: profileId, toSpaceId: toSpaceId,
-                            targetProfileId: profileId, sourceSpaceId: fromSpaceId,
-                            targetParentId: parentId, destinationIndex: parentId == targetParentId ? destinationIndex : nil)
-        await store.performBackgroundWriteAndWait { _ in }
+        let parentId = targetParentId.map(ids.resolve).flatMap {
+            bookmarks.record(id: $0)?.owner.spaceId == toSpaceId ? $0 : nil
+        }
+        _ = await bookmarks.perform(.moveToSpace(
+            ids: guids, from: owner(fromSpaceId),
+            to: BookmarkDestination(owner: owner(toSpaceId),
+                                    parent: BookmarkParent.resolve(parentId, storeRootId: nil)),
+            index: parentId == targetParentId ? destinationIndex : nil))
         if switchesWindow { await show(toSpaceId, in: context) }
         return .applied
+    }
+
+    private func owner(_ spaceId: String) -> BookmarkOwner {
+        BookmarkOwner(profileId: profileId, spaceId: spaceId)
     }
 
     func landingSpaceId(redo: Bool) -> String? {

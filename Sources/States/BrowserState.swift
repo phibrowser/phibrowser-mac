@@ -977,20 +977,12 @@ class BrowserState {
         return true
     }
 
-    private func makePinnedTab(from model: TabDataModel) -> Tab {
-        let tab = Tab(with: model)
+    private func makePinnedTab(from record: PinRecord) -> Tab {
+        let tab = Tab(pin: record)
         // App-scoped rows intentionally have no persisted profile owner, but
         // a runtime tab still opens inside this window's Chromium profile.
         tab.profileId = profileId
-        if let guid = tab.guidInLocalDB {
-            tab.setFaviconSnapshotUpdater { [weak self] data, sourceURLString in
-                self?.localStore.updatePinnedTabFavicon(
-                    guid,
-                    favicon: data,
-                    sourceURLString: sourceURLString
-                )
-            }
-        }
+        installPinImageWriter(on: tab, id: record.id)
         return tab
     }
     
@@ -1062,8 +1054,8 @@ class BrowserState {
 
     @MainActor
     func pinnedTabEditingURL(for guid: String, fallbackURL: String?) -> String {
-        if let localTab = localStore.getTab(by: guid) {
-            return localTab.url.absoluteString
+        if let record = pinStore.record(id: guid) {
+            return record.url
         }
         guard let pinnedTab = pinnedTabs.first(where: { $0.guidInLocalDB == guid }) else {
             return fallbackURL ?? ""
@@ -1084,12 +1076,9 @@ class BrowserState {
             }
             .store(in: &cancellables)
 
-        localStore.pinnedTabsPublisher(for: profileId, spaceId: spaceId, onFaviconChange: { [weak self] rows in
-            self?.applyStoredPinnedFavicons(rows)
-        })
-            .sink { [weak self] (localTabs: [TabDataModel]) in
-                guard let self else { return }
-                self.handlePinnedTabsChanged(localTabs.map { self.makePinnedTab(from: $0) })
+        pinStore.pinUpdates(at: pinPlace)
+            .sink { [weak self] delivery in
+                self?.handlePinnedTabsChanged(delivery)
             }
             .store(in: &cancellables)
     }
@@ -1099,8 +1088,8 @@ class BrowserState {
             pinnedTabs = []
             return
         }
-        let localTabs: [TabDataModel] = localStore.getAllPinnedTabs(for: profileId, spaceId: spaceId)
-        pinnedTabs = dedupedPinnedRuntimeTabs(localTabs.map { makePinnedTab(from: $0) })
+        let records = pinStore.pins(at: pinPlace).rows
+        pinnedTabs = dedupedPinnedRuntimeTabs(records.map { makePinnedTab(from: $0) })
 
         for pinnedTab in pinnedTabs {
             guard let localGuid = pinnedTab.guidInLocalDB else { continue }
@@ -1116,17 +1105,18 @@ class BrowserState {
         updateNormalTabs()
     }
 
-    private func applyStoredPinnedFavicons(_ rows: [TabDataModel]) {
-        for row in rows {
-            pinnedTabs.first { $0.guidInLocalDB == row.guid }?.hydrateCachedFaviconData(row.favicon)
-        }
-    }
-
-    private func handlePinnedTabsChanged(_ localTabs: [Tab]) {
+    private func handlePinnedTabsChanged(_ delivery: PinDelivery) {
         guard !isIncognito else {
             pinnedTabs = []
             return
         }
+        // A scope application replaced rows: the records and live tabs take the
+        // new IDs from its answer before they are matched, so the live web
+        // contents stay attached.
+        if !delivery.remap.isEmpty {
+            rebindPinIdentifiers(delivery.remap)
+        }
+        let localTabs = delivery.list.rows.map { makePinnedTab(from: $0) }
         let existingTabs = pinnedTabs
         let scopeSyncMatches = pinnedTabScopeSyncMatches(
             localTabs: localTabs,
@@ -1138,7 +1128,6 @@ class BrowserState {
         // repeated identifier as a hard error.
         pinnedTabs = dedupedPinnedRuntimeTabs(localTabs.enumerated().map { index, localTab in
             if let existing = scopeSyncMatches[index] {
-                rebindPinnedTabAfterScopeMigrationIfNeeded(existing, to: localTab)
                 syncPinnedTabMetadata(existing, from: localTab)
                 return existing
             }
@@ -1500,14 +1489,14 @@ class BrowserState {
         // main thread, so `assumeIsolated` is safe here and avoids forcing
         // every caller of `openOrFocusPinnedTab` to become `@MainActor`.
         if let dbGuids = pinnedSplitDBGuids(forPinnedTab: realTab) {
-            dbGuids.forEach { localStore.updateLastSeen($0) }
+            dbGuids.forEach { pinStore.submit(.markSeen(id: $0, at: Date())) }
             MainActor.assumeIsolated {
                 openPinnedSplit(dbGuids: dbGuids, focusGuid: guid)
             }
             return
         }
 
-        localStore.updateLastSeen(guid)
+        pinStore.submit(.markSeen(id: guid, at: Date()))
         if realTab.isOpenned, let wrapper = realTab.webContentWrapper {
             if let url {
                 wrapper.navigateInPlace(toURL: url)
@@ -2538,11 +2527,12 @@ class BrowserState {
             detachBookmarkTabsForComfortableLayout(bookmarkGuids: plan.detachedBookmarkGuids)
         }
         if !plan.bookmarkGuids.isEmpty {
-            localStore.moveBookmarks(plan.bookmarkGuids,
-                                     sourceProfileId: profileId,
-                                     toSpaceId: targetSpace.spaceId,
-                                     targetProfileId: targetSpace.profileId, sourceSpaceId: spaceId,
-                                     targetParentId: targetParentId, destinationIndex: destinationIndex)
+            let target = BookmarkOwner(profileId: targetSpace.profileId, spaceId: targetSpace.spaceId)
+            localStore.bookmarkStore.submit(.moveToSpace(
+                ids: plan.bookmarkGuids, from: bookmarkOwner,
+                to: BookmarkDestination(owner: target,
+                                        parent: BookmarkParent.resolve(targetParentId, storeRootId: nil)),
+                index: destinationIndex))
         }
     }
 
@@ -2550,10 +2540,34 @@ class BrowserState {
     private func commitBookmarkSpaceClone(_ plan: MultiSelectionSpaceTransferPlan,
                                           to targetSpace: Space) {
         guard !plan.bookmarkGuids.isEmpty else { return }
-        localStore.cloneBookmarks(plan.bookmarkGuids,
-                                  sourceProfileId: profileId,
-                                  toSpaceId: targetSpace.spaceId,
-                                  targetProfileId: targetSpace.profileId)
+        let ticket = localStore.bookmarkStore.submit(.clone(
+            ids: plan.bookmarkGuids, from: bookmarkOwner,
+            to: BookmarkOwner(profileId: targetSpace.profileId, spaceId: targetSpace.spaceId)))
+        // Decision D (docs/phi-data-core.md, "The Bookmarks family"): one copy
+        // takes at most 1,000 rows; a larger one is refused with an alert.
+        Task { @MainActor [weak self] in
+            guard case .refused(.tooManyRows(let limit)) = await ticket.answer().outcome else { return }
+            self?.reportBookmarkCopyTooLarge(limit: limit)
+        }
+    }
+
+    @MainActor
+    private func reportBookmarkCopyTooLarge(limit: Int) {
+        let alert = NSAlert()
+        alert.messageText = NSLocalizedString(
+            "bookmarkSpaceCopy.tooManyAlert.title",
+            value: "Couldn’t Copy Bookmarks",
+            comment: "Copy bookmarks to another Space - Alert title when the selection holds too many bookmarks and folders to copy at once")
+        alert.informativeText = String(format: NSLocalizedString(
+            "bookmarkSpaceCopy.tooManyAlert.message",
+            value: "A copy can hold at most %d bookmarks and folders. Select fewer and try again.",
+            comment: "Copy bookmarks to another Space - Alert message when the selection is too large; %d is the largest number of bookmarks and folders that one copy takes"),
+            limit)
+        if let window = windowController?.window, window.isVisible {
+            alert.beginSheetModal(for: window)
+        } else {
+            alert.runModal()
+        }
     }
 
     @MainActor
@@ -2864,7 +2878,6 @@ class BrowserState {
     private struct BookmarkCreationDraft {
         let title: String?
         let url: String
-        let guid: String
         let secondaryUrl: String?
         let secondaryTitle: String?
         var splitExtraPanes: [SplitBookmarkExtraPane] = []
@@ -2955,10 +2968,9 @@ class BrowserState {
         let guids = bookmarks.map(\.guid)
         guard !guids.isEmpty else { return false }
         if recordingUndo { bookmarkManager.recordMove(of: bookmarks) }
-        localStore.moveSelectedBookmarks(guids,
-                                         profileId: profileId,
-                                         to: folder?.guid,
-                                         newIndex: index)
+        localStore.bookmarkStore.submit(.moveSelection(ids: guids, owner: bookmarkOwner,
+                                                       to: bookmarkManager.parent(forGuid: folder?.guid),
+                                                       index: index))
         return true
     }
 
@@ -2980,18 +2992,19 @@ class BrowserState {
         let bookmarks = orderedMultiSelectedBookmarkRoots
         guard !bookmarks.isEmpty else { return false }
 
-        var didDelete = false
         clearMultiSelection()
+        var deletedGuids: [String] = []
         bookmarkManager.recordRemoval(of: bookmarks.compactMap { bookmarkManager.bookmark(withGuid: $0.guid) })
         for bookmark in bookmarks {
             guard let liveBookmark = bookmarkManager.bookmark(withGuid: bookmark.guid) else {
                 continue
             }
             closeOpenTabsForRemovedBookmark(liveBookmark)
-            localStore.deleteBookmark(liveBookmark.guid, profileId: profileId)
-            didDelete = true
+            deletedGuids.append(liveBookmark.guid)
         }
-        return didDelete
+        guard !deletedGuids.isEmpty else { return false }
+        localStore.bookmarkStore.submit(.delete(ids: deletedGuids, owner: bookmarkOwner))
+        return true
     }
 
     /// Bookmarks a pre-captured tab snapshot into a newly created folder.
@@ -3013,30 +3026,23 @@ class BrowserState {
         let bookmarkMoveGuids = uniqueBookmarks(for: bookmarkGuids).map(\.guid)
         clearMultiSelection()
         guard !drafts.isEmpty || !bookmarkMoveGuids.isEmpty else { return }
-        let folderGuid = UUID().uuidString
-        localStore.createDirectoryWithBookmarks(
-            folderTitle: name,
-            folderGuid: folderGuid,
-            profileId: profileId,
-            parentId: nil,
+        let store = localStore.bookmarkStore
+        let owner = bookmarkOwner
+        let ticket = store.submit(.createFolderWithBookmarks(
+            title: name,
+            at: BookmarkDestination(owner: owner, parent: .root),
             index: nil,
-            spaceId: spaceId,
             bookmarks: drafts.map {
-                (title: $0.title,
-                 url: $0.url,
-                 guid: $0.guid,
-                 secondaryUrl: $0.secondaryUrl,
-                 secondaryTitle: $0.secondaryTitle,
-                 splitExtraPanes: $0.splitExtraPanes,
-                 layout: $0.layout?.rawValue,
-                 favicon: $0.favicon)
+                BookmarkContent(url: $0.url, title: $0.title, secondaryUrl: $0.secondaryUrl,
+                                secondaryTitle: $0.secondaryTitle, extraPanes: $0.splitExtraPanes,
+                                layout: $0.layout?.rawValue, favicon: $0.favicon)
             }
-        )
-        if !bookmarkMoveGuids.isEmpty {
-            localStore.moveSelectedBookmarks(bookmarkMoveGuids,
-                                             profileId: profileId,
-                                             to: folderGuid,
-                                             newIndex: Int.max)
+        ))
+        // The selected bookmarks move into the new folder once its creation was taken.
+        guard !bookmarkMoveGuids.isEmpty, let folderGuid = ticket.ids.first else { return }
+        Task { @MainActor in
+            guard await ticket.answer().isTaken else { return }
+            store.submit(.moveSelection(ids: bookmarkMoveGuids, owner: owner, to: .folder(folderGuid), index: nil))
         }
     }
 
@@ -3058,7 +3064,6 @@ class BrowserState {
                 guard let tabURL = tab.url, !tabURL.isEmpty else { return nil }
                 return BookmarkCreationDraft(title: tab.title,
                                              url: URLProcessor.processUserInput(tabURL),
-                                             guid: UUID().uuidString,
                                              secondaryUrl: nil,
                                              secondaryTitle: nil,
                                              favicon: tab.liveFaviconData ?? tab.cachedFaviconData,
@@ -3081,7 +3086,6 @@ class BrowserState {
         }
         return BookmarkCreationDraft(title: fields.title,
                                      url: fields.url,
-                                     guid: UUID().uuidString,
                                      secondaryUrl: fields.secondaryUrl,
                                      secondaryTitle: fields.secondaryTitle,
                                      splitExtraPanes: fields.extraPanes,
@@ -5482,7 +5486,7 @@ class BrowserState {
               let pinnedTab = pinnedTabs.first(where: { $0.guidInLocalDB == localGuid }) else {
             return
         }
-        localStore.updateLastSeen(localGuid)
+        pinStore.submit(.markSeen(id: localGuid, at: Date()))
         pinnedTab.isOpenned = true
         pinnedTab.setWebContentsWrapper(wrapper: tab.webContentWrapper)
         pinnedTab.guid = tab.guid
@@ -6829,8 +6833,12 @@ class BrowserState {
                 if let record {
                     opennedTab.adoptNameAndIcon(ofPinnedRecord: record)
                 }
-                clearPinnedSplitPartnerReference(forPinnedGuid: opennedTab.guidInLocalDB)
-                localStore.removePinnedTab(opennedTab, profileId: profileId, spaceId: spaceId)
+                // One row: the pane alone, the rest of a split stays split
+                // (this path has no split; the split path returned above).
+                if let pinnedGuid = opennedTab.guidInLocalDB {
+                    clearPinnedSplitPartnerReference(forPinnedGuid: pinnedGuid)
+                    pinStore.submit(.deletePanes(ids: [pinnedGuid], at: pinPlace))
+                }
                 setBinding(nil, for: opennedTab)
                 opennedTab.isPinned = false
                 placeAtNewTabPosition(opennedTab)
@@ -6853,17 +6861,19 @@ class BrowserState {
                 return
             }
             MainActor.assumeIsolated { expectClosedPinUnpin(pinnedTab, normalIndex: normalTabOrder.count) }
-            clearPinnedSplitPartnerReference(forPinnedGuid: pinnedTab.guidInLocalDB)
-            localStore.removePinnedTab(pinnedTab, profileId: profileId, spaceId: spaceId)
+            if let pinnedGuid = pinnedTab.guidInLocalDB {
+                clearPinnedSplitPartnerReference(forPinnedGuid: pinnedGuid)
+                pinStore.submit(.deletePanes(ids: [pinnedGuid], at: pinPlace))
+            }
             createTabAtNewTabPosition(pinnedTab.url ?? "", focusAfterCreate: false)
         }
     }
 
     /// When a pinned tab is about to be removed, clear the split link it
-    /// shares so a dangling reference doesn't survive in the DB. The other
-    /// records' in-memory copies are also updated so the sidebar drops the
+    /// shares in the records' in-memory copies so the sidebar drops the
     /// merged-cell rendering immediately. Removing a pane of a wider split
-    /// keeps the rest split.
+    /// keeps the rest split. The store's half is the pane deletion
+    /// (`PinWrite.deletePanes`), which relinks the rest of the unit.
     private func clearPinnedSplitPartnerReference(forPinnedGuid pinnedGuid: String?) {
         guard let pinnedGuid,
               let owner = pinnedTabs.first(where: { $0.guidInLocalDB == pinnedGuid }),
@@ -6873,10 +6883,10 @@ class BrowserState {
         let remaining = dbGuids.filter { $0 != pinnedGuid }
         if remaining.count >= 2 {
             let layout = pinnedSplitLayout(dbGuids: dbGuids)
-            clearPinnedSplit(dbGuids: [pinnedGuid])
-            persistPinnedSplit(dbGuids: remaining, layout: layout)
+            clearPinnedSplitInMemory(dbGuids: [pinnedGuid])
+            patchPinnedSplitInMemory(dbGuids: remaining, layout: layout)
         } else {
-            clearPinnedSplit(dbGuids: dbGuids)
+            clearPinnedSplitInMemory(dbGuids: dbGuids)
         }
     }
 
@@ -8657,7 +8667,8 @@ class BrowserState {
             after = tab.guidInLocalDB
         }
 
-        localStore.moveOrCreatePinnedTab(tab, after: after, profileId: profileId, spaceId: spaceId)
+        guard let guid = tab.guidInLocalDB else { return }
+        pinStore.submit(.move(ids: [guid], at: pinPlace, position: .after(after)))
 //        if !tab.isOpenned {
 //            openOrFocusPinnedTab(tab)
 //        }
@@ -8684,13 +8695,11 @@ class BrowserState {
            let from = pinnedTabs.firstIndex(where: { $0.guidInLocalDB == first }), from != restIndex {
             MainActor.assumeIsolated { recordPinnedMove(pinnedGuid: first, from: from) }
         }
-        var anchor: String? = restIndex > 0
+        let anchor: String? = restIndex > 0
             ? rest[restIndex - 1].guidInLocalDB
             : nil
-        for pane in panes {
-            localStore.moveOrCreatePinnedTab(pane, after: anchor, profileId: profileId, spaceId: spaceId)
-            anchor = pane.guidInLocalDB
-        }
+        // One move of the unit, its panes in this order after the anchor.
+        pinStore.submit(.move(ids: panes.compactMap(\.guidInLocalDB), at: pinPlace, position: .after(anchor)))
     }
     
     private func normalTabTransferUnits(tabIds: [Int]) -> [Tab] {
@@ -8865,33 +8874,34 @@ class BrowserState {
                                after afterGuid: String?,
                                selectAfterMove: Bool = false,
                                record: PinnedRecordFields? = nil) -> String? {
+        // The store answers the new Pin's ID at once; the tab binds it in the
+        // same turn. A re-pin of an Undo keeps the Pin's saved address and
+        // title (`record`).
+        let content = PinContent(url: record?.url ?? tab.url ?? "", title: record?.title ?? tab.title)
+        let ticket = pinStore.submit(.create(PinUnitContent([content]), at: pinPlace, position: .after(afterGuid)))
+        guard let newGuid = ticket.ids.first else { return nil }
+        carryPinIcons([tab.customIcon], to: ticket)
+        MainActor.assumeIsolated { recordPin(of: tab, as: newGuid, after: afterGuid) }
+        bindNewPinIdentifier(newGuid, to: tab)
+        return newGuid
+    }
+
+    /// Binds a live normal tab to the Pin just created for it: opener repair,
+    /// the AI chat's identifier, the record's ID and the Chromium custom value.
+    func bindNewPinIdentifier(_ newGuid: String, to tab: Tab) {
         let tabId = tab.guid
         let affectedChildren = nativeRelationGraph.directChildren(of: tabId)
         nativeRelationGraph.fixOpenersAfterMovingTab(tabId)
         for childId in affectedChildren {
             nativeRelationGraph.locallyFixedOpenerTabIds.insert(childId)
         }
-
-        let newGuid = UUID().uuidString
-        MainActor.assumeIsolated { recordPin(of: tab, as: newGuid, after: afterGuid) }
-
         // A tab unpinned earlier in this session still carries its old pin's
-        // lineage. Pinning a normal tab is always a new pin (an owner change is
-        // a tombstone plus a new create), so drop the residue: the new record
-        // has its own lineage.
+        // lineage. Pinning a normal tab is always a new pin (the facade's
+        // `create` makes a new row from the tab's content, never from its
+        // binding), so drop the residue: the new record has its own lineage.
         tab.pinnedLineageId = nil
         tab.pinnedCreatedDate = nil
-        // The store takes the tab's binding and lineage as the record to
-        // move. It rejects a lineage that has no active row, and resolves the
-        // guid of a record from before a pinned tab scope change to the
-        // current record of its lineage, which it would then move instead of
-        // creating one. Hand it a stand-in that carries neither.
-        let unbound = Tab(guid: -1, url: record?.url ?? tab.url, isActive: false, index: 0,
-                          title: record?.title ?? tab.title, customGuid: nil)
-        unbound.customIcon = tab.customIcon
-        localStore.moveOrCreatePinnedTab(unbound, after: afterGuid, profileId: profileId, spaceId: spaceId, newGuid: newGuid)
         setBinding(newGuid, for: tab)
-        return newGuid
     }
 
     /// Applies identifiers that were already committed by the target owner's
@@ -9003,7 +9013,8 @@ class BrowserState {
             }
         }
 
-        localStore.removePinnedTab(pinnedTab, profileId: profileId, spaceId: spaceId)
+        // One row: this pin has no split (the split path returned above).
+        pinStore.submit(.deletePanes(ids: [pinnedGuid], at: pinPlace))
     }
 
     /// Unpins both panes of a live pinned split into the normal tab list,
@@ -9068,8 +9079,9 @@ class BrowserState {
         for pane in ordered {
             pane.pinned.splitPartnerGuid = nil
             pane.pinned.splitPaneGuids = []
-            localStore.removePinnedTab(pane.pinned, profileId: profileId, spaceId: spaceId)
         }
+        // The whole unit, in one write.
+        pinStore.submit(.delete(ids: dbGuids, at: pinPlace))
 
         if let group = existingGroup {
             moveSplit(group.id, toIndex: insertIndex)
@@ -9149,7 +9161,11 @@ class BrowserState {
               let url = tab.url, !url.isEmpty else {
             return false
         }
-        let newBookmarkGuid = UUID().uuidString
+        // The tab binds the ID the store answers, in the same turn as the submission.
+        let ticket = localStore.bookmarkStore.submit(.createBookmark(
+            BookmarkContent(url: url, title: tab.title, favicon: tab.liveFaviconData ?? tab.cachedFaviconData),
+            at: bookmarkDestination(forParentGuid: parentGuid), index: index))
+        guard let newBookmarkGuid = ticket.ids.first else { return false }
         undoGesture(TabMoveActionName.moveToBookmarks) {
             bookmarkManager.recordAddition(guid: newBookmarkGuid, parentGuid: parentGuid, index: index, isFolder: false)
             MainActor.assumeIsolated {
@@ -9158,15 +9174,6 @@ class BrowserState {
             }
         }
         prepareNormalTabForBookmark(tab, bookmarkGuid: newBookmarkGuid)
-
-        localStore.createBookmark(url: url,
-                                  title: tab.title,
-                                  profileId: profileId,
-                                  parentId: parentGuid,
-                                  index: index,
-                                  guid: newBookmarkGuid,
-                                  spaceId: spaceId,
-                                  favicon: tab.liveFaviconData ?? tab.cachedFaviconData)
 
         updateNormalTabs()
         return true
@@ -9246,17 +9253,16 @@ class BrowserState {
                 comment: "Tab Groups - Fallback bookmark folder title when converting a tab group")
         let memberGuids = members.map { $0.guid }
         let startIndex = index ?? 0
-        let folderGuid = UUID().uuidString
         AppLogDebug(
             "[TAB_GROUPS] convertGroupToBookmarks token=\(token) " +
             "members=\(memberGuids) parent=\(parentFolder?.guid ?? "<root>") " +
-            "startIndex=\(startIndex) folderGuid=\(folderGuid)"
+            "startIndex=\(startIndex)"
         )
 
         // A split in the group is saved as one split-view bookmark, bound to
         // the live split as dragging a split onto bookmarks does; any other
         // member is saved as a bookmark of its own.
-        var bookmarkDrafts: [(tab: Tab, title: String?, url: String, guid: String,
+        var bookmarkDrafts: [(tab: Tab, title: String?, url: String,
                               split: (group: SplitGroup, panes: [Tab], fields: SplitBookmarkFields)?)] = []
         for unit in normalTabTransferUnits(tabIds: memberGuids) {
             if let group = splitGroup(forTabId: unit.guid), !group.isPinned {
@@ -9270,7 +9276,7 @@ class BrowserState {
                     return
                 }
                 bookmarkDrafts.append((tab: panes[0], title: fields.title, url: fields.url,
-                                       guid: UUID().uuidString, split: (group, panes, fields)))
+                                       split: (group, panes, fields)))
                 continue
             }
             guard let url = unit.url, !url.isEmpty else {
@@ -9280,9 +9286,31 @@ class BrowserState {
                 )
                 return
             }
-            bookmarkDrafts.append((tab: unit, title: unit.title, url: url,
-                                   guid: UUID().uuidString, split: nil))
+            bookmarkDrafts.append((tab: unit, title: unit.title, url: url, split: nil))
         }
+
+        // The members bind the IDs the store answers, in the same turn as the
+        // submission and before any delivery of the new rows.
+        let ticket = localStore.bookmarkStore.submit(.createFolderWithBookmarks(
+            title: folderTitle,
+            at: bookmarkDestination(forParentGuid: parentFolder?.guid),
+            index: startIndex,
+            bookmarks: bookmarkDrafts.map {
+                BookmarkContent(url: $0.url, title: $0.title,
+                                secondaryUrl: $0.split?.fields.secondaryUrl,
+                                secondaryTitle: $0.split?.fields.secondaryTitle,
+                                extraPanes: $0.split?.fields.extraPanes ?? [],
+                                layout: $0.split?.group.layout.rawValue,
+                                favicon: $0.tab.liveFaviconData ?? $0.tab.cachedFaviconData)
+            }
+        ))
+        guard ticket.ids.count == bookmarkDrafts.count + 1 else {
+            AppLogError("[TAB_GROUPS] convertGroupToBookmarks: the bookmark store answered no IDs; skipping conversion")
+            return
+        }
+        let folderGuid = ticket.ids[0]
+        let bookmarkGuids = Array(ticket.ids.dropFirst())
+        AppLogDebug("[TAB_GROUPS] convertGroupToBookmarks token=\(token) folderGuid=\(folderGuid)")
 
         // A split binds to its bookmark through the live split, which Undo
         // does not take back, so a group holding one is not recorded.
@@ -9292,42 +9320,23 @@ class BrowserState {
                 bookmarkManager.recordAddition(guid: folderGuid, parentGuid: parentFolder?.guid, index: startIndex,
                                                isFolder: true, childCount: bookmarkDrafts.count)
             }
-            for draft in bookmarkDrafts {
+            for (draft, bookmarkGuid) in zip(bookmarkDrafts, bookmarkGuids) {
                 if let split = draft.split {
                     detachSplitFromGroupForBookmark(split.panes)
                 } else {
                     if recordsUndo {
                         recordTabBinding(draft.tab, from: .tabList(index: tabListIndexForUndo(of: draft.tab.guid)),
-                                         to: .bookmark(guid: draft.guid))
+                                         to: .bookmark(guid: bookmarkGuid))
                     }
-                    prepareNormalTabForBookmark(draft.tab, bookmarkGuid: draft.guid)
+                    prepareNormalTabForBookmark(draft.tab, bookmarkGuid: bookmarkGuid)
                 }
             }
         }
-
-        localStore.createDirectoryWithBookmarks(
-            folderTitle: folderTitle,
-            folderGuid: folderGuid,
-            profileId: profileId,
-            parentId: parentFolder?.guid,
-            index: startIndex,
-            spaceId: spaceId,
-            bookmarks: bookmarkDrafts.map {
-                (title: $0.title,
-                 url: $0.url,
-                 guid: $0.guid,
-                 secondaryUrl: $0.split?.fields.secondaryUrl,
-                 secondaryTitle: $0.split?.fields.secondaryTitle,
-                 splitExtraPanes: $0.split?.fields.extraPanes ?? [],
-                 layout: $0.split?.group.layout.rawValue,
-                 favicon: $0.tab.liveFaviconData ?? $0.tab.cachedFaviconData)
-            }
-        )
         // The live split becomes the bookmark's opened state, so its panes
         // hide behind the bookmark cell instead of listing as separate tabs.
-        for draft in bookmarkDrafts {
+        for (draft, bookmarkGuid) in zip(bookmarkDrafts, bookmarkGuids) {
             if let split = draft.split {
-                splitBookmarkBindings[draft.guid] = split.group.id
+                splitBookmarkBindings[bookmarkGuid] = split.group.id
             }
         }
         updateNormalTabs()
@@ -9372,8 +9381,18 @@ class BrowserState {
             }
         }
 
-        let newBookmarkGuid = UUID().uuidString
         let liveTab = pinnedTab.isOpenned ? tabs.first(where: { $0.guidInLocalDB == pinnedGuid }) : nil
+        // Prefer the persisted title over the KVO-driven display title.
+        let titleForBookmark = pinnedTab.storedTitle ?? pinnedTab.title
+
+        // One conversion that names both families: the bookmark, then the
+        // Pin's removal (this pin has no split; the split path returned above).
+        let ticket = pinStore.submit(.saveAsBookmark(
+            pinIds: [pinnedGuid], at: pinPlace,
+            BookmarkContent(url: url, title: titleForBookmark,
+                            favicon: pinnedTab.liveFaviconData ?? pinnedTab.cachedFaviconData),
+            to: bookmarkDestination(forParentGuid: parentGuid), index: index))
+        guard let newBookmarkGuid = ticket.ids.first else { return }
         undoGesture(TabMoveActionName.moveToBookmarks) {
             bookmarkManager.recordAddition(guid: newBookmarkGuid, parentGuid: parentGuid, index: index, isFolder: false)
             MainActor.assumeIsolated {
@@ -9384,25 +9403,10 @@ class BrowserState {
             }
         }
 
-        // Prefer the persisted title over the KVO-driven display title.
-        let titleForBookmark = pinnedTab.storedTitle ?? pinnedTab.title
-
-        localStore.createBookmark(url: url,
-                                  title: titleForBookmark,
-                                  profileId: profileId,
-                                  parentId: parentGuid,
-                                  index: index,
-                                  guid: newBookmarkGuid,
-                                  spaceId: spaceId,
-                                  favicon: pinnedTab.liveFaviconData ?? pinnedTab.cachedFaviconData)
-
         if let chromiumTab = liveTab {
             setBinding(newBookmarkGuid, for: chromiumTab)
             chromiumTab.isPinned = false
         }
-
-        // Remove the persisted pinned entry after the Chromium tab is converted back.
-        localStore.removePinnedTab(pinnedTab, profileId: profileId, spaceId: spaceId)
 
         // Rebuild normal tabs after the move completes.
         updateNormalTabs()
@@ -9449,23 +9453,17 @@ class BrowserState {
             return
         }
 
-        let newBookmarkGuid = UUID().uuidString
-        // Use `localStore.createBookmark` directly so we control the guid
-        // and can bind the live split to the bookmark in the same tick.
-        localStore.createBookmark(
-            url: fields.url,
-            title: fields.title,
-            profileId: profileId,
-            parentId: parentGuid,
-            index: index,
-            guid: newBookmarkGuid,
-            spaceId: spaceId,
-            secondaryUrl: fields.secondaryUrl,
-            secondaryTitle: fields.secondaryTitle,
-            splitExtraPanes: fields.extraPanes,
-            layout: splitLayout.rawValue,
-            favicon: ordered[0].liveFaviconData ?? ordered[0].cachedFaviconData
-        )
+        // The store answers the bookmark's ID at once, so the live split binds
+        // to it in the same tick. One conversion that names both families: the
+        // bookmark, then every pane's Pin.
+        let ticket = pinStore.submit(.saveAsBookmark(
+            pinIds: records.compactMap(\.guidInLocalDB), at: pinPlace,
+            BookmarkContent(url: fields.url, title: fields.title, secondaryUrl: fields.secondaryUrl,
+                            secondaryTitle: fields.secondaryTitle, extraPanes: fields.extraPanes,
+                            layout: splitLayout.rawValue,
+                            favicon: ordered[0].liveFaviconData ?? ordered[0].cachedFaviconData),
+            to: bookmarkDestination(forParentGuid: parentGuid), index: index))
+        guard let newBookmarkGuid = ticket.ids.first else { return }
 
         // If every pane is live, unpin them and register the bookmark→split
         // binding so the live split becomes the bookmark's opened state.
@@ -9496,10 +9494,6 @@ class BrowserState {
             if let resolvedSplitId {
                 splitBookmarkBindings[newBookmarkGuid] = resolvedSplitId
             }
-        }
-
-        for record in records {
-            localStore.removePinnedTab(record, profileId: profileId, spaceId: spaceId)
         }
 
         updateNormalTabs()
@@ -9542,39 +9536,42 @@ class BrowserState {
                                                afterPinnedGuid: afterGuid)
         }
         
-        return undoGesture(TabMoveActionName.moveToPinnedTabs) {
-            // Generate a new local identifier for the pinned-tab record.
-            let newPinnedGuid = UUID().uuidString
-            MainActor.assumeIsolated { recordPinnedAddition(guid: newPinnedGuid, after: afterGuid) }
-
-            let openTab = realBookmark.isOpened ? tabs.first(where: { $0.guidInLocalDB == bookmark.guid }) : nil
-
-            // Use a temporary tab model to drive the local-store move helper.
-            let tempTab = Tab(guid: -1, url: url, isActive: false, index: 0, title: bookmark.title, customGuid: nil)
-            // Bookmarks keep no icon of their own; the pin takes the one its open tab shows.
-            tempTab.customIcon = openTab?.customIcon
-
-            // Create the new pinned-tab entry in local storage.
-            localStore.moveOrCreatePinnedTab(tempTab, after: afterGuid, profileId: profileId, spaceId: spaceId, newGuid: newPinnedGuid)
-
-            // If the bookmark is already open, retarget the live Chromium tab as well.
-            if let chromiumTab = openTab {
-                MainActor.assumeIsolated {
-                    recordTabBinding(chromiumTab, from: .bookmark(guid: bookmark.guid), to: .pinned(guid: newPinnedGuid))
+        // One conversion that names both families: the new Pin, then the
+        // bookmark's removal. The store answers the Pin's ID at once.
+        let ticket = pinStore.submit(.pinBookmark(
+            id: realBookmark.guid, owner: bookmarkOwner,
+            PinUnitContent([PinContent(url: url, title: bookmark.title)]),
+            at: pinPlace, position: .after(afterGuid)))
+        guard let newPinnedGuid = ticket.ids.first else { return nil }
+        let liveTab = realBookmark.isOpened ? tabs.first(where: { $0.guidInLocalDB == bookmark.guid }) : nil
+        // Bookmarks keep no icon of their own; the pin takes the one its open tab shows.
+        carryPinIcons([liveTab?.customIcon], to: ticket)
+        undoGesture(TabMoveActionName.moveToPinnedTabs) {
+            MainActor.assumeIsolated {
+                recordPinnedAddition(guid: newPinnedGuid, after: afterGuid)
+                if let liveTab {
+                    recordTabBinding(liveTab, from: .bookmark(guid: bookmark.guid), to: .pinned(guid: newPinnedGuid))
                 }
-                // Point the live tab at the new pinned-tab identifier.
-                setBinding(newPinnedGuid, for: chromiumTab)
-                chromiumTab.isPinned = true
-                chromiumTab.title = tempTab.title
             }
-
-            // Remove the old bookmark entry once the pinned version exists.
-            bookmarkManager.removeBookmark(realBookmark)
-
-            // Rebuild normal tabs after the move completes.
-            updateNormalTabs()
-            return newPinnedGuid
+            // The conversion removes the bookmark's row; Undo brings it back.
+            bookmarkManager.recordRemoval(of: [realBookmark])
         }
+        
+        // If the bookmark is already open, retarget the live Chromium tab as well.
+        if let chromiumTab = liveTab {
+            // Point the live tab at the new pinned-tab identifier.
+            setBinding(newPinnedGuid, for: chromiumTab)
+            chromiumTab.isPinned = true
+            chromiumTab.title = bookmark.title
+        }
+        
+        // The bookmark's row goes with the conversion; its tabs close as
+        // `BookmarkManager.removeBookmark` closed them.
+        closeOpenTabsForRemovedBookmark(realBookmark)
+
+        // Rebuild normal tabs after the move completes.
+        updateNormalTabs()
+        return newPinnedGuid
     }
     
     /// Moves a bookmark into the normal tab strip.
@@ -9820,10 +9817,8 @@ class BrowserState {
             }
             let layout = pinnedSplitLayout(dbGuids: dbGuids)
             live.forEach { closeTab($0.guid) }
-            clearPinnedSplit(dbGuids: dbGuids)
-            for record in records {
-                localStore.removePinnedTab(record, profileId: profileId, spaceId: spaceId)
-            }
+            clearPinnedSplitInMemory(dbGuids: dbGuids)
+            pinStore.submit(.delete(ids: dbGuids, at: pinPlace))
             openURLsAsSplit(urls,
                             groupToken: tokenHex,
                             insertionIndex: normalTabsIndex,
@@ -9841,7 +9836,7 @@ class BrowserState {
             insertIntoNormalTabOrder(tabGuid: normalTab.guid,
                                      at: normalTabsIndex,
                                      syncChromiumOrder: true)
-            localStore.removePinnedTab(pinnedTab, profileId: profileId, spaceId: spaceId)
+            pinStore.submit(.deletePanes(ids: [pinnedGuid], at: pinPlace))
 
             let tabIds = [NSNumber(value: Int64(normalTab.guid))]
             bridge.addTabsToGroup(withWindowId: windowId.int64Value,
@@ -9859,7 +9854,7 @@ class BrowserState {
                                     url: url,
                                     groupIndex: groupIndex,
                                     focusAfterCreate: focusAfterCreate)
-            localStore.removePinnedTab(pinnedTab, profileId: profileId, spaceId: spaceId)
+            pinStore.submit(.deletePanes(ids: [pinnedGuid], at: pinPlace))
         }
 
         return true
@@ -9940,23 +9935,20 @@ class BrowserState {
             ?? bookmark.layout
             ?? .vertical
 
+        // One conversion that names both families: the split unit with its
+        // layout, then the bookmark's removal. The store answers every pane's
+        // ID at once.
+        let ticket = pinStore.submit(.pinBookmark(
+            id: bookmarkGuid, owner: bookmarkOwner,
+            PinUnitContent(paneFields.map { PinContent(url: $0.url, title: $0.title) }, layout: layout.rawValue),
+            at: pinPlace, position: .after(afterGuid)))
+        let dbGuids = ticket.ids
+        patchPinnedSplitInMemory(dbGuids: dbGuids, layout: layout)
         // Bookmarks keep no icon of their own; each pin takes the one its open pane shows.
         let livePaneIds = splitBookmarkBindings[bookmarkGuid]
             .flatMap { splitId in splits.first(where: { $0.id == splitId })?.tabIds } ?? []
-        var dbGuids: [String] = []
-        var anchor = afterGuid
-        for (index, pane) in paneFields.enumerated() {
-            let newGuid = UUID().uuidString
-            let tempTab = Tab(guid: -1, url: pane.url, isActive: false, index: 0, title: pane.title, customGuid: nil)
-            if index < livePaneIds.count {
-                tempTab.customIcon = tabs.first(where: { $0.guid == livePaneIds[index] })?.customIcon
-            }
-            localStore.moveOrCreatePinnedTab(tempTab, after: anchor, profileId: profileId, spaceId: spaceId, newGuid: newGuid)
-            dbGuids.append(newGuid)
-            anchor = newGuid
-        }
-
-        persistPinnedSplit(dbGuids: dbGuids, layout: layout)
+        carryPinIcons(livePaneIds.map { paneId in tabs.first(where: { $0.guid == paneId })?.customIcon },
+                      to: ticket)
 
         // If the bookmark is open as a live split, rebind the live panes to
         // the new pinned guids so the running split carries over as a pinned
@@ -9975,7 +9967,9 @@ class BrowserState {
             splitBookmarkBindings.removeValue(forKey: bookmarkGuid)
         }
 
-        bookmarkManager.removeBookmark(bookmark, recordingUndo: false)
+        // The bookmark's row goes with the conversion; its tabs close as
+        // `BookmarkManager.removeBookmark` closed them.
+        closeOpenTabsForRemovedBookmark(bookmark)
         updateNormalTabs()
         return dbGuids.last
     }

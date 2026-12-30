@@ -1014,15 +1014,16 @@ extension PhiScriptingDependencies {
     ) -> [PhiScriptingPinnedTabSnapshot] {
         guard !selectedSpaces.isEmpty else { return [] }
 
-        let scope = store.pinnedTabScope()
+        let pins = store.pinStore
+        let scope = pins.displayedScope
+        func rows(_ space: Space) -> [PinRecord] {
+            pins.pins(at: PinPlace(profileId: space.profileId, spaceId: space.spaceId)).rows
+        }
         switch scope {
         case .space:
             return selectedSpaces.flatMap { space in
                 makePinnedTabSnapshots(
-                    from: store.getAllPinnedTabs(
-                        for: space.profileId,
-                        spaceId: space.spaceId
-                    ),
+                    from: rows(space),
                     scope: scope,
                     ownerSpaceId: space.spaceId,
                     spaceIds: [space.spaceId]
@@ -1038,10 +1039,7 @@ extension PhiScriptingDependencies {
                     .map(\.spaceId)
                 snapshots.append(
                     contentsOf: makePinnedTabSnapshots(
-                        from: store.getAllPinnedTabs(
-                            for: space.profileId,
-                            spaceId: space.spaceId
-                        ),
+                        from: rows(space),
                         scope: scope,
                         ownerSpaceId: nil,
                         spaceIds: profileSpaceIds
@@ -1052,10 +1050,7 @@ extension PhiScriptingDependencies {
         case .app:
             guard let representative = selectedSpaces.first else { return [] }
             return makePinnedTabSnapshots(
-                from: store.getAllPinnedTabs(
-                    for: representative.profileId,
-                    spaceId: representative.spaceId
-                ),
+                from: rows(representative),
                 scope: scope,
                 ownerSpaceId: nil,
                 spaceIds: allSpaces.map(\.spaceId)
@@ -1064,34 +1059,34 @@ extension PhiScriptingDependencies {
     }
 
     private static func makePinnedTabSnapshots(
-        from rows: [TabDataModel],
+        from rows: [PinRecord],
         scope: PinnedTabScope,
         ownerSpaceId: String?,
         spaceIds: [String]
     ) -> [PhiScriptingPinnedTabSnapshot] {
         let groupingRows = rows.map {
             PhiScriptingPinnedSplitGrouping.Row(
-                guid: $0.guid,
-                partnerGuid: $0.splitPartnerGuid,
-                paneGuids: $0.decodedSplitPaneGuids
+                guid: $0.id,
+                partnerGuid: $0.splitPartnerId,
+                paneGuids: $0.splitPaneIds
             )
         }
         return PhiScriptingPinnedSplitGrouping.items(groupingRows).map { indices in
             let row = rows[indices[0]]
             let panes = indices.dropFirst().map { index in
                 PhiScriptingSavedPaneSnapshot(
-                    id: rows[index].guid,
+                    id: rows[index].id,
                     title: rows[index].title,
-                    url: rows[index].url.absoluteString
+                    url: rows[index].url
                 )
             }
             return PhiScriptingPinnedTabSnapshot(
-                id: row.guid,
+                id: row.id,
                 scope: scope,
                 ownerSpaceId: ownerSpaceId,
                 spaceIds: spaceIds,
                 title: row.title,
-                url: row.url.absoluteString,
+                url: row.url,
                 secondary: panes.first,
                 extraPanes: Array(panes.dropFirst())
             )
@@ -1102,44 +1097,60 @@ extension PhiScriptingDependencies {
         store: LocalStore,
         spaces: [Space]
     ) -> [PhiScriptingBookmarkSnapshot] {
-        store.fetchBookmarkTabs(in: spaces).compactMap { bookmark in
-            guard let spaceId = bookmark.spaceId else { return nil }
-            let secondaryURL = bookmark.secondaryUrl?.absoluteString
-            let secondary = secondaryURL.map {
+        // The bookmarks of the Spaces through the bookmark facade, most
+        // recently opened first; a bookmark never opened comes last.
+        var trees: [BookmarkOwner: BookmarkTree] = [:]
+        let bookmarks = spaces.flatMap { space -> [BookmarkRecord] in
+            let tree = store.bookmarkStore.tree(of: BookmarkOwner(profileId: space.profileId, spaceId: space.spaceId))
+            trees[tree.owner] = tree
+            return tree.rows.filter { !$0.isFolder }
+        }
+        let ordered = bookmarks.enumerated().sorted { lhs, rhs in
+            switch (lhs.element.lastSeen, rhs.element.lastSeen) {
+            case let (left?, right?) where left != right: return left > right
+            case (.some, nil): return true
+            case (nil, .some): return false
+            default: return lhs.offset < rhs.offset
+            }
+        }.map(\.element)
+        return ordered.map { bookmark in
+            let secondary = bookmark.secondaryUrl.map {
                 PhiScriptingSavedPaneSnapshot(
-                    id: "\(bookmark.guid):secondary",
+                    id: "\(bookmark.id):secondary",
                     title: bookmark.secondaryTitle.flatMap { $0.isEmpty ? nil : $0 } ?? $0,
                     url: $0
                 )
             }
-            let extraPanes = secondary == nil ? [] : bookmark.decodedSplitExtraPanes
+            let extraPanes = secondary == nil ? [] : bookmark.extraPanes
                 .enumerated()
                 .map { offset, pane in
                     PhiScriptingSavedPaneSnapshot(
-                        id: "\(bookmark.guid):pane\(offset + 2)",
+                        id: "\(bookmark.id):pane\(offset + 2)",
                         title: pane.title.flatMap { $0.isEmpty ? nil : $0 } ?? pane.url,
                         url: pane.url
                     )
                 }
             return PhiScriptingBookmarkSnapshot(
-                id: bookmark.guid,
-                spaceId: spaceId,
+                id: bookmark.id,
+                spaceId: bookmark.owner.spaceId,
                 title: bookmark.title,
-                url: bookmark.url.absoluteString,
+                url: bookmark.url,
                 secondary: secondary,
                 extraPanes: extraPanes,
-                folderPath: bookmarkFolderPath(of: bookmark)
+                folderPath: bookmarkFolderPath(of: bookmark, in: trees[bookmark.owner] ?? .empty(bookmark.owner))
             )
         }
     }
 
-    /// The Space's bookmark root is the folder without a parent; it is left out.
-    private static func bookmarkFolderPath(of bookmark: TabDataModel) -> [String] {
+    /// The titles of the folders that hold the bookmark, outermost first. The
+    /// Space's bookmark root is not a row of the facade's tree, so it is left
+    /// out, as on the dev line.
+    private static func bookmarkFolderPath(of bookmark: BookmarkRecord, in tree: BookmarkTree) -> [String] {
         var path: [String] = []
-        var folder = bookmark.parent
-        while let current = folder, current.parent != nil {
-            path.append(current.title)
-            folder = current.parent
+        var folderId = bookmark.parentId
+        while let id = folderId, let folder = tree.record(id) {
+            path.append(folder.title)
+            folderId = folder.parentId
         }
         return path.reversed()
     }

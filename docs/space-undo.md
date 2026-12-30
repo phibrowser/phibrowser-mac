@@ -146,6 +146,19 @@ to undo, so the key never comes back. Sidecar then sends `sidecar.performUndo`
 with `{ "redo": Bool }`, and Phi runs the window's history if the new tab page
 still has the keyboard. Other inputs on that page keep their own undo.
 
+## With the data core
+
+The commands write bookmarks and Pins through the
+bookmark and Pin facades and Spaces and their themes through the core
+([Phi data core integration](phi-data-core.md), "The merge of the Mac dev line at
+`d19373f7`"). A recreated bookmark, folder or Pin gets its ID from the core; the
+history maps the old ID to it. Undo of a deleted Space waits until the core holds
+the new Space before it restores the theme, the Pins and the bookmarks. A palette of
+three analogous colours comes back as a palette of two, as the core has no such
+palette. The undo of a pinned tab's custom icon sets the Pin's icon through the Pin
+facade, where the core keeps it on this device only (`docs/phi-data-core.md`, "The
+merge of the Mac dev line at `ea473d12`").
+
 ## Known gaps
 
 - ⌘Z in any other web text input does nothing when the input has nothing to

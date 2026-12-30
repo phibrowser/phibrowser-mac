@@ -189,6 +189,19 @@ final class BrowserMigrationRunner: ObservableObject {
                 await create(unit.profile, from: source, through: importer)
             }
         }
+        // The pinned entries go last, one import for each Profile with every
+        // Space that the plan gave them, so that the copies of one entry
+        // share a lineage and a later widening of the scope merges them, as
+        // the legacy lineage did (docs/phi-data-core.md, "The Pins family").
+        for profile in plan.profiles {
+            guard let profileID = outcomes.profileIDs[profile.sourceProfileKey],
+                  let spaces = createdSpaces[profile.sourceProfileKey] else { continue }
+            let landed = await persistPinnedTabs(of: profile, profileID: profileID, spaces: spaces)
+            for space in spaces {
+                backfillFavicons(profileID: profileID, spaceID: space.spaceID,
+                                 pinnedGUIDs: landed[space.spaceID] ?? [])
+            }
+        }
         AppLogInfo("[BrowserMigration] run finished: created "
             + "\(outcomes.profileIDs.count) Profiles, \(outcomes.spaceIDs.count) Spaces")
         // Once per run, whatever it left behind: the source and what was
@@ -214,7 +227,7 @@ final class BrowserMigrationRunner: ObservableObject {
         through importer: BrowserDataImporter
     ) async {
         let profileID = await withCheckedContinuation { continuation in
-            ProfileManager.shared.createProfile(displayName: planned.displayName) {
+            ProfileManager.shared.addProfile(displayName: planned.displayName) {
                 continuation.resume(returning: $0)
             }
         }
@@ -279,7 +292,9 @@ final class BrowserMigrationRunner: ObservableObject {
         }
         // Not made active: a run started in the background must not move the
         // user's current window. The report's button is how they switch.
-        guard let spaceID = SpaceManager.shared.createSpace(
+        // Its Bookmarks and Pins are written right after, so it waits until
+        // the bookmark store can write into the new Space.
+        guard let spaceID = await SpaceManager.shared.createSpaceReadyForContent(
             name: planned.name,
             colorHex: planned.colorHex,
             iconName: planned.iconName,
@@ -294,24 +309,30 @@ final class BrowserMigrationRunner: ObservableObject {
         // theme re-derives, so pinning the theme is what makes the colour
         // stick — and what the sidebar and window actually render.
         SpaceManager.shared.setTheme(forSpaceId: spaceID, themeId: planned.themeID)
-        var pinnedGUIDs: [String] = []
         await ImportTargetLock.shared.holding(spaceID) {
-            // The Space's own content lands here: its Bookmarks and the pinned
-            // entries the plan gave it. Both write into a Space that must not
-            // be deleted or re-profiled underneath them, which is what the
-            // lock refuses for as long as it is held.
+            // The Space's Bookmarks land here, into a Space that must not be
+            // deleted or re-profiled underneath them, which is what the lock
+            // refuses for as long as it is held. Its pinned entries go after
+            // every Space of the run exists (`run`).
             await persistBookmarks(of: planned, profileID: profileID, spaceID: spaceID)
-            pinnedGUIDs = await persistPinnedTabs(
-                of: profile,
-                ownerSpaceID: planned.sourceSpaceID,
-                profileID: profileID,
-                spaceID: spaceID)
         }
-        // The rows are in and the Space is deletable again: hand what the
-        // run just wrote to the favicon backfill and move on. It is never
-        // awaited, and the run's progress, outcomes and report say nothing
-        // about icons.
-        backfillFavicons(profileID: profileID, spaceID: spaceID, pinnedGUIDs: pinnedGUIDs)
+        createdSpaces[profile.sourceProfileKey, default: []].append(
+            (ownerSpaceID: planned.sourceSpaceID, spaceID: spaceID))
+    }
+
+    /// The Spaces that the run created, by the source Profile's key, with the
+    /// source Space whose pinned entries they take.
+    private var createdSpaces: [String: [(ownerSpaceID: String, spaceID: String)]] = [:]
+
+    /// Holds the import lock of every Space in `spaceIDs` around `body`.
+    private func holdingAll(_ spaceIDs: ArraySlice<String>, _ body: () async -> Void) async {
+        guard let first = spaceIDs.first else {
+            await body()
+            return
+        }
+        await ImportTargetLock.shared.holding(first) {
+            await holdingAll(spaceIDs.dropFirst(), body)
+        }
     }
 
     /// Hands the Space's rows to the favicon backfill: the pinned entries the
@@ -322,7 +343,7 @@ final class BrowserMigrationRunner: ObservableObject {
         var guids = pinnedGUIDs
         if let store = AccountController.shared.localDataAccount?.localStorage {
             guids += FaviconBackfill.bookmarkGUIDs(
-                under: store.fetchBookmarks(parentId: nil, profileId: profileID, spaceId: spaceID))
+                in: store.bookmarkStore.tree(of: BookmarkOwner(profileId: profileID, spaceId: spaceID)))
         }
         FaviconBackfill.shared.enqueue(profileId: profileID, guids: guids)
     }
@@ -346,13 +367,19 @@ final class BrowserMigrationRunner: ObservableObject {
             AppLogWarn("[BrowserMigration] no local store for \(planned.name)'s Bookmarks")
             return
         }
-        guard let count = await store.saveArcBookmarksToLocalStore(
-            bookmarkRoot, profileId: profileID, spaceId: spaceID, landingFolder: false
-        ) else {
+        // Through the bookmark facade, in chunks: the tree at the front of the
+        // new Space's root, with no landing folder.
+        let rows = LocalStore.arcImportRows(bookmarkRoot, landingFolder: false)
+        guard !rows.isEmpty else {
+            outcomes.spaceBookmarkCounts[planned.sourceSpaceID] = 0
+            return
+        }
+        let root = BookmarkDestination(owner: BookmarkOwner(profileId: profileID, spaceId: spaceID), parent: .root)
+        guard let outcome = await store.bookmarkStore.importBookmarks(rows, at: root, index: 0) else {
             AppLogWarn("[BrowserMigration] couldn't save \(planned.name)'s Bookmarks")
             return
         }
-        outcomes.spaceBookmarkCounts[planned.sourceSpaceID] = count
+        outcomes.spaceBookmarkCounts[planned.sourceSpaceID] = outcome.bookmarksWritten
     }
 
     /// Writes the pinned entries the plan gave this Space's owner — every one
@@ -365,52 +392,89 @@ final class BrowserMigrationRunner: ObservableObject {
     /// Phi's own fan-out copies collapse. An entry the store refuses is left
     /// out of the outcomes and reported as such; the rest still land, and
     /// their identifiers come back in source order.
+    /// The pinned entries of a Profile's created Spaces: one import for all of
+    /// them when every Space holds the same entries (the plan's copies, by
+    /// lineage), else one import for each Space. The store's IDs by Space.
     private func persistPinnedTabs(
         of profile: BrowserMigrationPlannedProfile,
-        ownerSpaceID: String,
         profileID: String,
-        spaceID: String
-    ) async -> [String] {
-        let planned = profile.pinnedTabs.filter { $0.ownerSpaceID == ownerSpaceID }
-        guard !planned.isEmpty else { return [] }
+        spaces: [(ownerSpaceID: String, spaceID: String)]
+    ) async -> [String: [String]] {
+        let perSpace = spaces.map { space in
+            (spaceID: space.spaceID, rows: profile.pinnedTabs.filter { $0.ownerSpaceID == space.ownerSpaceID })
+        }.filter { !$0.rows.isEmpty }
+        guard let first = perSpace.first else { return [:] }
+        let shared = perSpace.allSatisfy { $0.rows.map(\.lineageID) == first.rows.map(\.lineageID) }
+        let groups = shared ? [perSpace] : perSpace.map { [$0] }
+        var landed: [String: [String]] = [:]
+        for group in groups {
+            await holdingAll(ArraySlice(group.map(\.spaceID))) {
+                let ids = await persistPinnedTabs(of: profile, profileID: profileID,
+                                                  copies: group.map { ($0.spaceID, $0.rows) })
+                landed.merge(ids) { $1 }
+            }
+        }
+        return landed
+    }
+
+    /// One import of the entries of `copies[0]` for every Space of `copies`,
+    /// whose rows are the same entries; each Space's pages as it counted them.
+    private func persistPinnedTabs(
+        of profile: BrowserMigrationPlannedProfile,
+        profileID: String,
+        copies: [(spaceID: String, rows: [BrowserMigrationPlannedPinnedTab])]
+    ) async -> [String: [String]] {
+        guard let planned = copies.first?.rows, !planned.isEmpty else { return [:] }
         guard let store = AccountController.shared.localDataAccount?.localStorage else {
             AppLogWarn("[BrowserMigration] no local store for \(profile.displayName)'s "
                 + "pinned tabs")
-            return []
+            return [:]
         }
-        var landed: [String] = []
-        for pin in planned {
-            // In source order, and appended at the end of the collection, so
-            // the order the user built survives the move.
-            if store.createPinnedTab(
-                guid: pin.guid,
-                url: pin.url,
-                title: pin.title,
-                profileId: profileID,
-                spaceId: spaceID,
-                lineageId: pin.lineageID
-            ) {
-                outcomes.pinnedTabGuids.insert(pin.guid)
-                landed.append(pin.guid)
-            } else {
-                AppLogWarn("[BrowserMigration] couldn't pin \(pin.url) in "
-                    + "\(profile.displayName)")
+        // The plan's rows as the import's entries: a split entry is its first
+        // row with the second row's page, linked by the store after both
+        // exist. In source order, and appended at the end of the collection,
+        // so the order the user built survives the move.
+        let byGUID = Dictionary(planned.map { ($0.guid, $0) }, uniquingKeysWith: { first, _ in first })
+        let secondaryGUIDs = Set(planned.compactMap(\.secondaryGUID))
+        let firstRows = planned.filter { !secondaryGUIDs.contains($0.guid) }
+        let entries = firstRows.map { pin -> PinImportEntry in
+            let second = pin.secondaryGUID.flatMap { byGUID[$0] }
+            return PinImportEntry(primary: PinContent(url: pin.url, title: pin.title),
+                                  secondary: second.map { PinContent(url: $0.url, title: $0.title) },
+                                  layout: pin.splitLayout ?? SplitLayout.vertical.rawValue,
+                                  lineageKey: pin.lineageID, secondaryLineageKey: second?.lineageID)
+        }
+        // One import for these owners, awaited before the locks go: the
+        // Spaces have to still be undeletable when these land.
+        let answer = await store.pinStore.perform(.importPins(entries, owners: copies.map {
+            PinPlace(profileId: profileID, spaceId: $0.spaceID)
+        }))
+        guard answer.isTaken else {
+            AppLogWarn("[BrowserMigration] couldn't pin \(profile.displayName)'s tabs: \(answer.outcome)")
+            return [:]
+        }
+        // Each Space's pages as the runner counted them row by row; the IDs
+        // come owner by owner. A skipped entry's IDs name no Pin. The report
+        // counts the plan's rows; the backfill gets the store's IDs.
+        let skippedEntries = Set(answer.skipped)
+        var landed: [String: [String]] = [:]
+        var cursor = 0
+        for copy in copies {
+            let ownGUIDs = Dictionary(copy.rows.map { ($0.guid, $0) }, uniquingKeysWith: { first, _ in first })
+            let ownSecondary = Set(copy.rows.compactMap(\.secondaryGUID))
+            for (entry, pin) in copy.rows.filter({ !ownSecondary.contains($0.guid) }).enumerated() {
+                let pages = [pin] + (pin.secondaryGUID.flatMap { ownGUIDs[$0] }.map { [$0] } ?? [])
+                for page in pages {
+                    defer { cursor += 1 }
+                    guard cursor < answer.ids.count, !skippedEntries.contains(entry) else {
+                        AppLogWarn("[BrowserMigration] couldn't pin \(page.url) in \(profile.displayName)")
+                        continue
+                    }
+                    outcomes.pinnedTabGuids.insert(page.guid)
+                    landed[copy.spaceID, default: []].append(answer.ids[cursor])
+                }
             }
         }
-        // A split pair is two rows the store links after both exist — queued
-        // behind their creation on the same serial writer. A half the store
-        // refused leaves the other a plain pinned tab, which the report's
-        // shortfall already covers.
-        for pin in planned {
-            guard let secondaryGUID = pin.secondaryGUID,
-                  outcomes.pinnedTabGuids.contains(pin.guid),
-                  outcomes.pinnedTabGuids.contains(secondaryGUID) else { continue }
-            store.updatePinnedSplit(guids: [pin.guid, secondaryGUID], layout: pin.splitLayout ?? SplitLayout.vertical.rawValue)
-        }
-        // The creation call enqueues its write rather than awaiting it, so
-        // drain the store's queue before the lock goes: the Space has to still
-        // be undeletable when these land.
-        await store.performBackgroundWriteAndWait { _ in }
         return landed
     }
 }

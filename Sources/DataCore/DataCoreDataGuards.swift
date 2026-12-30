@@ -1,0 +1,52 @@
+// Copyright 2026 Phinomenon Inc.
+//
+// Use of this source code is governed by an Apache license that can be
+// found in the LICENSE file.
+
+import Foundation
+import SwiftData
+
+/// The safety guards of the data core's integration branch over the flows that
+/// copy, replace or remove the data folder (core open point 17; the
+/// coordinator's decisions of 2026-11-22; docs/phi-data-core.md, "The data
+/// folder guards (G)"). Each guard only refuses or closes; none deletes or
+/// rewrites user data. The backup and the restore of the folder have rules of
+/// their own (docs/phi-data-core.md, "Backup and restore of the data folder").
+enum DataCoreDataGuards {
+    /// T1: whether a restore of Phi's Time Machine may run. A restore puts
+    /// back the core's control state with its data (an in-place rollback the
+    /// core cannot detect) and installs the package of the backup. Whether
+    /// that package predates the core cannot be told reliably: a backup
+    /// record carries the package's version and build, and the builds of this
+    /// branch use the same version and build scheme as the builds before it,
+    /// so no number marks the first package with the core. Every restore is
+    /// therefore refused on this branch. No backup is left to restore either:
+    /// the feature is switched off and removes its backups at launch
+    /// (`TimeMachineBootstrap`).
+    static let restoresTimeMachineBackups = false
+
+    /// Whether the core has claimed the account's directory. The legacy
+    /// store of such an account refuses every writer job that changes its
+    /// rows (`LocalStoreActor.refuseWrites`).
+    static func coreOwns(accountDirectory: URL, fileManager: FileManager = .default) -> Bool {
+        let claim = accountDirectory
+            .appendingPathComponent(DataCoreAdmission.directoryName, isDirectory: true)
+            .appendingPathComponent(DataCoreAdmission.claimFileName)
+        return fileManager.fileExists(atPath: claim.path)
+    }
+
+    /// Whether a writer job of the account's legacy-format shell may save a
+    /// change of `model` once the core has claimed the account: only the rows
+    /// of the tab archive (archived tabs, the per-Profile Auto Archive
+    /// setting, the tabs' last-use times), which are device-local, never
+    /// synced and have no place in the core. The shell is the host's
+    /// device-local store for them (docs/phi-data-core.md, "The tab archives
+    /// after an import"); every other row of it stays refused.
+    static func shellKeepsWrites(of model: any PersistentModel) -> Bool {
+        model is TabArchiveModel || model is TabArchivePreferenceModel || model is TabArchiveActivityModel
+    }
+
+    /// C1 (clear data): how long the closes of the core's mounts may take
+    /// before the data folder is moved aside, as account deletion waits.
+    static let closeBeforeClearing: Duration = .seconds(5)
+}

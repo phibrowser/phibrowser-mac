@@ -155,8 +155,9 @@ extension BrowserState {
             target.customIcon = icon
             return
         }
-        localStore.updatePinnedTabIcon(resolving: guid, profileId: profileId, spaceId: spaceId,
-                                       icon: icon ?? "default")
+        // Through the Pin facade (the integration branch's Pin family is in the
+        // data core; the icon is device-local data of the core, ABI 1.37).
+        pinStore.submit(.setIcon(id: guid, at: pinPlace, icon: icon ?? "default"))
         record.customIcon = icon
         for tab in tabs where tab.guidInLocalDB == guid {
             tab.customIcon = icon

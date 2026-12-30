@@ -13,7 +13,6 @@ import XCTest
 @MainActor
 final class BrowserStateSplitBookmarkPaneMarkTests: XCTestCase {
     private var tempDirectories: [URL] = []
-    private var stores: [LocalStore] = []
     private var originalLayoutRawValue: String?
 
     override func setUpWithError() throws {
@@ -22,7 +21,8 @@ final class BrowserStateSplitBookmarkPaneMarkTests: XCTestCase {
         PhiPreferences.GeneralSettings.saveLayoutMode(.performance)
     }
 
-    override func tearDown() async throws {
+    override func tearDownWithError() throws {
+        CoreBackedStore.closeAllBlocking()
         if let originalLayoutRawValue {
             UserDefaults.standard.set(originalLayoutRawValue,
                                       forKey: PhiPreferences.GeneralSettings.layoutModeKey)
@@ -31,15 +31,11 @@ final class BrowserStateSplitBookmarkPaneMarkTests: XCTestCase {
         }
         NotificationCenter.default.post(name: UserDefaults.didChangeNotification,
                                         object: UserDefaults.standard)
-        for store in stores {
-            try await store.closeForAccountDirectoryRemoval()
-        }
-        stores.removeAll()
         for directory in tempDirectories {
             try? FileManager.default.removeItem(at: directory)
         }
         tempDirectories.removeAll()
-        try await super.tearDown()
+        try super.tearDownWithError()
     }
 
     // MARK: - Opening
@@ -269,18 +265,12 @@ final class BrowserStateSplitBookmarkPaneMarkTests: XCTestCase {
         XCTAssertTrue(state.addressBarNavigationOpensNewTab(for: try tab(51, in: state)))
     }
 
-    func testAddressBarSubmissionInABookmarkTabOpensANewTab() async throws {
+    func testAddressBarSubmissionInABookmarkTabOpensANewTab() throws {
         let state = try makeState()
-        let guid = try await state.localStore.createBookmarkThrowing(
-            url: XCTUnwrap(URL(string: "https://saved.example")), title: "Bookmark",
-            profileId: state.profileId, parentId: nil, spaceId: state.spaceId)
-        let deadline = ContinuousClock.now + .seconds(5)
-        while state.bookmarkManager.bookmark(withGuid: guid) == nil, ContinuousClock.now < deadline {
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        let bookmark = try XCTUnwrap(state.bookmarkManager.bookmark(withGuid: guid))
+        // Seeded through the core (step T), which gives the bookmark its ID.
+        let bookmarkId = try CoreBackedStore.bookmark(in: state, url: "https://saved.example")
         let bookmarkTab = Tab(guid: 51, url: "https://saved.example", isActive: false,
-                              index: 0, customGuid: bookmark.guid)
+                              index: 0, customGuid: bookmarkId)
         state.tabs = [bookmarkTab]
 
         XCTAssertTrue(state.addressBarNavigationOpensNewTab(for: bookmarkTab))
@@ -306,10 +296,7 @@ final class BrowserStateSplitBookmarkPaneMarkTests: XCTestCase {
             .appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         tempDirectories.append(directory)
-        let store = LocalStore(account: Account(userID: UUID().uuidString),
-                               storeDirectoryURL: directory)
-        stores.append(store)
-        return store
+        return try CoreBackedStore.makeBlocking().store
     }
 
     private func makeState() throws -> BrowserState {
@@ -319,15 +306,11 @@ final class BrowserStateSplitBookmarkPaneMarkTests: XCTestCase {
     /// A window whose store has already delivered a split-view bookmark.
     private func makeStateWithSplitBookmark(guid: String) throws -> (BrowserState, Bookmark) {
         let state = try makeState()
-        state.localStore.createBookmark(url: "https://primary.example",
-                                        title: "Bookmark",
-                                        profileId: state.profileId,
-                                        parentId: nil,
-                                        guid: guid,
-                                        spaceId: state.spaceId,
-                                        secondaryUrl: "https://secondary.example")
-        XCTAssertTrue(waitUntil { state.bookmarkManager.bookmark(withGuid: guid) != nil })
-        return (state, try XCTUnwrap(state.bookmarkManager.bookmark(withGuid: guid)))
+        // Seeded through the core (step T); the core gives the bookmark its
+        // ID, so `guid` only names the case.
+        let id = try CoreBackedStore.bookmark(in: state, url: "https://primary.example",
+                                              secondaryUrl: "https://secondary.example")
+        return (state, try XCTUnwrap(state.bookmarkManager.bookmark(withGuid: id)))
     }
 
     /// Tabs 50, 51 and 52, each with a wrapper, returned in that order.

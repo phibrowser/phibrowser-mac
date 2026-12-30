@@ -488,8 +488,8 @@ final class URLRouterTests: XCTestCase {
     }
 
     func testIncognitoTargetTieBreakKeyComesFromTheInjectedResolver() {
-        // CASE 10.1. Production shape of the closure `PhiChromiumCoordinator`
-        // injects: the Incognito branch lives in the closure, NOT in
+        // CASE 10.1. The shape of the closure the legacy `PhiChromiumCoordinator`
+        // injected: the Incognito branch lives in the closure, NOT in
         // `SpaceManager` — the state layer has zero knowledge of
         // "incognito-space" (plan ruling 1). `stub` replays what
         // `SpaceSyncMappingManager.syncUuid(forSpaceId:)` knows: "L1" is
@@ -497,12 +497,11 @@ final class URLRouterTests: XCTestCase {
         let stub: [String: String] = ["L1": "uuid-1"]
         SpaceManager.shared.ruleTieBreakKeyResolver = { spaceId in
             SpaceManager.isIncognitoSpaceId(spaceId)
-                ? SyncableSpaces.incognitoSpaceUuid
+                ? "incognito-space"
                 : stub[spaceId]
         }
         let incognitoKey = SpaceManager.shared.ruleTieBreakKey(
             forTargetSpaceId: SpaceManager.incognitoRuleTargetId)
-        XCTAssertEqual(incognitoKey, SyncableSpaces.incognitoSpaceUuid)
         XCTAssertEqual(incognitoKey, "incognito-space")
         XCTAssertEqual(SpaceManager.shared.ruleTieBreakKey(forTargetSpaceId: "L1"), "uuid-1")
         // Unmapped ⇒ falls back to the local id (R-M3-4a-22).

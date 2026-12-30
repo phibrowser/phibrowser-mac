@@ -17,6 +17,16 @@ final class TabArchiveTests: XCTestCase {
         for directory in directories { try? FileManager.default.removeItem(at: directory) }
         accounts.removeAll()
         directories.removeAll()
+        await CoreBackedStore.closeAll()
+    }
+
+    /// A store whose Spaces live in the data core (step T): the archive's
+    /// Space checks read the core's read model on the data core's
+    /// integration branch. Answers the store and each key's Space ID.
+    private func coreStore(spaces keys: [String]) async throws -> (LocalStore, [String: String]) {
+        let core = try await CoreBackedStore.make()
+        let ids = try await core.seedSpaces(keys)
+        return (core.store, ids)
     }
 
     private func store() throws -> LocalStore {
@@ -100,7 +110,8 @@ final class TabArchiveTests: XCTestCase {
         try await store.setTabArchivePreference(profileId: "a", interval: .twelveHours)
         try await store.setTabArchivePreference(profileId: "b", interval: .oneDay)
         try await store.saveTabArchiveActivity(["a-key": ("a", Date()), "b-key": ("b", Date())])
-        try await store.deleteProfileRowCascadeThrowing(profileId: "a", hiddenSpaceIds: [])
+        // The archive cleanup that the app's Profile deletion runs.
+        try await store.deleteTabArchiveData(profileId: "a")
         let saved = try await store.tabArchives()
         let preferences = try await store.tabArchivePreferences()
         let activity = try await store.tabArchiveActivity(keys: ["a-key", "b-key"])
@@ -305,11 +316,10 @@ final class TabArchiveTests: XCTestCase {
     }
 
     func testIdleKioskArchivesAsKioskEntryInItsPreferredSpace() async throws {
-        let store = try store()
-        try await store.createSpaceForTesting(spaceId: "first", profileId: "Default")
-        try await store.createSpaceForTesting(spaceId: "kiosk-home", profileId: "Default")
+        let (store, spaceIds) = try await coreStore(spaces: ["first", "kiosk-home"])
+        let kioskHome = try XCTUnwrap(spaceIds["kiosk-home"])
         let kiosk = kioskState(in: store)
-        kiosk.preferredSpaceId = "kiosk-home"
+        kiosk.preferredSpaceId = kioskHome
         // The re-check after the draft is saved uses the real clock.
         let start = Date().addingTimeInterval(-7200)
         let preference = KioskArchivePreference(interval: .oneHour, enabledAt: start.addingTimeInterval(-60))
@@ -330,14 +340,13 @@ final class TabArchiveTests: XCTestCase {
         XCTAssertEqual(records.count, 1)
         XCTAssertTrue(record.fromKiosk)
         XCTAssertEqual(record.reason, .autoArchived)
-        XCTAssertEqual(record.sourceSpaceId, "kiosk-home")
+        XCTAssertEqual(record.sourceSpaceId, kioskHome)
         XCTAssertEqual(record.lastActiveAt, start)
         XCTAssertEqual(record.members.map(\.url), ["https://kiosk.example/"])
     }
 
     func testKioskStaysOpenWhenKioskArchiveIsOffOrIncognito() async throws {
-        let store = try store()
-        try await store.createSpaceForTesting(spaceId: "kiosk-home", profileId: "Default")
+        let (store, _) = try await coreStore(spaces: ["kiosk-home"])
         let start = Date().addingTimeInterval(-7200)
         let cases = [(KioskArchivePreference(), false),
                      (KioskArchivePreference(interval: .oneHour, enabledAt: start), true)]

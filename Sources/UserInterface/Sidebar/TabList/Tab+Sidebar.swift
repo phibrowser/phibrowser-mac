@@ -741,13 +741,9 @@ extension Tab: ContextMenuRepresentable {
         ) { [weak self] result in
             guard let self,
                   let folderName = result.title, !folderName.isEmpty else { return }
-            // Pre-generate the folder guid so we can place the split bookmark
-            // inside it without waiting for the bookmark publisher to refresh
-            // and surface a `Bookmark` instance.
-            let folderGuid = UUID().uuidString
-            // Use the scoped manager so the folder and split share a Space.
-            state.bookmarkManager.addFolder(title: folderName, guid: folderGuid)
-            state.addSplitBookmarkFromTab(self, toFolderGuid: folderGuid, bindLiveSplit: false)
+            // The folder and the split bookmark inside it are one write, so the
+            // bookmark never names a folder that is not there yet.
+            state.addSplitBookmarkInNewFolder(self, folderTitle: folderName)
         }
     }
 
@@ -861,13 +857,8 @@ extension Tab: ContextMenuRepresentable {
               let normalizedURL = state.localStore.normalizedURL(from: rawURL) else { return }
 
         let normalizedString = normalizedURL.absoluteString
-        state.localStore.updatePinnedTab(
-            resolving: pinnedGuid,
-            profileId: state.profileId,
-            spaceId: state.spaceId,
-            url: normalizedURL,
-            title: newTitle
-        )
+        state.pinStore.submit(.edit(id: pinnedGuid, at: state.pinPlace,
+                                    PinEdit(url: normalizedString, title: newTitle)))
 
         targetTab.pinnedUrl = normalizedString
         if targetTab.url != normalizedString {

@@ -1,14 +1,18 @@
 // Copyright 2026 Phinomenon Inc.
 // Use of this source code is governed by an Apache license in the LICENSE file.
 
-import SwiftData
 import XCTest
 @testable import Phi
 
+/// On the data core's integration branch the bookmarks live in the core
+/// (step T): the store is the core-backed fixture's, its Spaces are seeded
+/// through the core, and the core mints every ID, which the tests take from
+/// the facade's answers.
 @MainActor
 final class SpaceUndoBookmarkTests: XCTestCase {
+    private var core: CoreBackedStore!
     private var store: LocalStore!
-    private var directory: URL!
+    private var spaceIds: [String: String] = [:]
     private var state: BrowserState!
 
     private var manager: BookmarkManager { state.bookmarkManager }
@@ -16,18 +20,11 @@ final class SpaceUndoBookmarkTests: XCTestCase {
     private var titles: [String] { manager.rootFolder.children.map(\.title) }
 
     override func setUp() async throws {
-        directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        store = LocalStore(account: Account(userID: UUID().uuidString), storeDirectoryURL: directory,
-                           presentsCompatibilityAlerts: false)
-        let main = try XCTUnwrap(store.getMainContext())
-        main.insert(ProfileModel(profileId: "p"))
-        main.insert(SpaceModel(spaceId: "a", profileId: "p", name: "a",
-                               colorHex: "#000000", iconName: "star", sortOrder: 0))
-        main.insert(SpaceModel(spaceId: "b", profileId: "p", name: "b",
-                               colorHex: "#000000", iconName: "star", sortOrder: 1))
-        try main.save()
-        state = BrowserState(windowId: -301, localStore: store, profileId: "p", spaceId: "a")
+        core = try await CoreBackedStore.make()
+        store = core.store
+        spaceIds = try await core.seedSpaces(["a", "b"], iconName: "star")
+        state = BrowserState(windowId: -301, localStore: store, profileId: LocalStore.defaultProfileId,
+                             spaceId: try XCTUnwrap(spaceIds["a"]))
         undoWindow = TestUndoWindow([state])
         TestUndoWindow.install([undoWindow])
         _ = manager
@@ -39,15 +36,25 @@ final class SpaceUndoBookmarkTests: XCTestCase {
         TestUndoWindow.uninstall()
         undoWindow = nil
         state = nil
-        try await store.closeForAccountDirectoryRemoval()
         store = nil
-        try FileManager.default.removeItem(at: directory)
+        core = nil
+        await CoreBackedStore.closeAll()
     }
 
+    /// Lets the facade's writes land and the window's tree take the core's
+    /// delivery.
     private func settle() async {
         await Task.yield()
-        await store.performBackgroundWriteAndWait { _ in }
-        try? await Task.sleep(nanoseconds: 100_000_000)
+        try? await Task.sleep(nanoseconds: 300_000_000)
+    }
+
+    private func owner(_ key: String) throws -> BookmarkOwner {
+        BookmarkOwner(profileId: LocalStore.defaultProfileId, spaceId: try XCTUnwrap(spaceIds[key]))
+    }
+
+    /// Adds a folder at the root and answers the ID the store gave it.
+    private func addFolder(_ title: String, namedInline: Bool = false) throws -> String {
+        try XCTUnwrap(manager.addFolder(title: title, namedInline: namedInline)?.ids.first)
     }
 
     private func undo() async {
@@ -76,15 +83,15 @@ final class SpaceUndoBookmarkTests: XCTestCase {
 
     func testDeletedFolderComesBackWithItsChildrenIconAndPlace() async throws {
         manager.addBookmark(title: "Before", url: "https://before.example")
-        manager.addFolder(title: "Folder", guid: "folder")
+        let folderId = try addFolder("Folder")
         manager.addBookmark(title: "After", url: "https://after.example")
         await settle()
-        let folder = try XCTUnwrap(manager.bookmark(withGuid: "folder"))
+        let folder = try XCTUnwrap(manager.bookmark(withGuid: folderId))
         manager.addBookmark(title: "Nested 1", url: "https://n1.example", to: folder)
         manager.addBookmark(title: "Nested 2", url: "https://n2.example", to: folder)
-        manager.updateFolderIcon(guid: "folder", iconName: "star")
+        manager.updateFolderIcon(guid: folderId, iconName: "star")
         await settle()
-        manager.removeBookmark(try XCTUnwrap(manager.bookmark(withGuid: "folder")))
+        manager.removeBookmark(try XCTUnwrap(manager.bookmark(withGuid: folderId)))
         await settle()
         XCTAssertEqual(titles, ["Before", "After"])
         XCTAssertEqual(SpaceUndoCenter.shared.menuTitle(redo: false, in: undoWindow), "Undo Delete Bookmark")
@@ -155,7 +162,7 @@ final class SpaceUndoBookmarkTests: XCTestCase {
         let guid = try XCTUnwrap(manager.rootFolder.children.first?.guid)
         manager.updateBookmark(guid: guid, title: "New")
         await settle()
-        store.updateBookmark(guid, profileId: "p", title: "Synced", url: nil, expectedSpaceId: "a")
+        store.bookmarkStore.submit(.edit(id: guid, owner: try owner("a"), BookmarkEdit(title: "Synced")))
         await settle()
         let outcome = await SpaceUndoCenter.shared.perform(redo: false, in: undoWindow)
         XCTAssertEqual(outcome, .invalid)
@@ -164,15 +171,15 @@ final class SpaceUndoBookmarkTests: XCTestCase {
     }
 
     func testChildRenameStillUndoesAfterItsFolderIsRestored() async throws {
-        manager.addFolder(title: "Folder", guid: "parent")
+        let parentId = try addFolder("Folder")
         await settle()
-        let folder = try XCTUnwrap(manager.bookmark(withGuid: "parent"))
+        let folder = try XCTUnwrap(manager.bookmark(withGuid: parentId))
         manager.addBookmark(title: "Old", url: "https://child.example", to: folder)
         await settle()
         let child = try XCTUnwrap(folder.children.first?.guid)
         manager.updateBookmark(guid: child, title: "New")
         await settle()
-        manager.removeBookmark(try XCTUnwrap(manager.bookmark(withGuid: "parent")))
+        manager.removeBookmark(try XCTUnwrap(manager.bookmark(withGuid: parentId)))
         await settle()
 
         await undo()
@@ -181,27 +188,29 @@ final class SpaceUndoBookmarkTests: XCTestCase {
     }
 
     func testUndoingAnAddedFolderLeavesBookmarksMovedIntoIt() async throws {
-        manager.addFolder(title: "Folder", guid: "target")
+        let targetId = try addFolder("Folder")
         await settle()
         undoWindow.undoHistory.removeAll()
-        manager.addFolder(title: "New", guid: "new-folder")
+        let newFolderId = try addFolder("New")
         await settle()
-        store.createBookmark(url: "https://moved.example", title: "Moved", profileId: "p",
-                             parentId: "new-folder", spaceId: "a")
+        store.bookmarkStore.submit(.createBookmark(BookmarkContent(url: "https://moved.example", title: "Moved"),
+                                                   at: BookmarkDestination(owner: try owner("a"),
+                                                                           parent: .folder(newFolderId)),
+                                                   index: nil))
         await settle()
         let outcome = await SpaceUndoCenter.shared.perform(redo: false, in: undoWindow)
         XCTAssertEqual(outcome, .invalid)
         await settle()
-        XCTAssertEqual(manager.bookmark(withGuid: "new-folder")?.children.map(\.title), ["Moved"])
+        XCTAssertEqual(manager.bookmark(withGuid: newFolderId)?.children.map(\.title), ["Moved"])
     }
 
     func testNamingANewFolderIsPartOfItsAddition() async throws {
-        manager.addFolder(title: "Untitled", guid: "named", namedInline: true)
+        let namedId = try addFolder("Untitled", namedInline: true)
         await settle()
-        manager.updateBookmark(guid: "named", title: "Work")
+        manager.updateBookmark(guid: namedId, title: "Work")
         await settle()
         XCTAssertEqual(SpaceUndoCenter.shared.menuTitle(redo: false, in: undoWindow), "Undo Add Folder")
-        manager.updateBookmark(guid: "named", title: "Projects")
+        manager.updateBookmark(guid: namedId, title: "Projects")
         await settle()
         XCTAssertEqual(SpaceUndoCenter.shared.menuTitle(redo: false, in: undoWindow), "Undo Rename")
 
@@ -214,11 +223,11 @@ final class SpaceUndoBookmarkTests: XCTestCase {
     }
 
     func testRenameAfterKeepingTheDefaultNameIsItsOwnStep() async throws {
-        manager.addFolder(title: "Untitled", guid: "kept", namedInline: true)
+        let keptId = try addFolder("Untitled", namedInline: true)
         await settle()
-        let folder = try XCTUnwrap(manager.bookmark(withGuid: "kept"))
+        let folder = try XCTUnwrap(manager.bookmark(withGuid: keptId))
         manager.triggerRename(for: folder)
-        manager.updateBookmark(guid: "kept", title: "Work")
+        manager.updateBookmark(guid: keptId, title: "Work")
         await settle()
         XCTAssertEqual(SpaceUndoCenter.shared.menuTitle(redo: false, in: undoWindow), "Undo Rename")
     }
@@ -250,26 +259,26 @@ final class SpaceUndoBookmarkTests: XCTestCase {
 
     func testMoveIntoAFolderIsUndone() async throws {
         await addRootBookmarks(["A", "B"])
-        manager.addFolder(title: "Folder", guid: "target")
+        let targetId = try addFolder("Folder")
         await settle()
-        let folder = try XCTUnwrap(manager.bookmark(withGuid: "target"))
+        let folder = try XCTUnwrap(manager.bookmark(withGuid: targetId))
         manager.moveBookmark(try root("A"), to: folder)
         await settle()
         XCTAssertEqual(titles, ["B", "Folder"])
 
         await undo()
         XCTAssertEqual(titles, ["A", "B", "Folder"])
-        XCTAssertEqual(manager.bookmark(withGuid: "target")?.children.count, 0)
+        XCTAssertEqual(manager.bookmark(withGuid: targetId)?.children.count, 0)
         await redo()
-        XCTAssertEqual(manager.bookmark(withGuid: "target")?.children.map(\.title), ["A"])
+        XCTAssertEqual(manager.bookmark(withGuid: targetId)?.children.map(\.title), ["A"])
     }
 
     func testMovingSeveralBookmarksRestoresTheirOrder() async throws {
         await addRootBookmarks(["A", "B", "C", "D"])
-        manager.addFolder(title: "Folder", guid: "several")
+        let severalId = try addFolder("Folder")
         await settle()
         undoWindow.undoHistory.removeAll()
-        let folder = try XCTUnwrap(manager.bookmark(withGuid: "several"))
+        let folder = try XCTUnwrap(manager.bookmark(withGuid: severalId))
         XCTAssertTrue(state.moveSelectedBookmarks(bookmarkGuids: [try root("A").guid, try root("C").guid], to: folder))
         await settle()
         XCTAssertEqual(titles, ["B", "D", "Folder"])
@@ -279,18 +288,18 @@ final class SpaceUndoBookmarkTests: XCTestCase {
         XCTAssertEqual(titles, ["A", "B", "C", "D", "Folder"])
         await redo()
         XCTAssertEqual(titles, ["B", "D", "Folder"])
-        XCTAssertEqual(manager.bookmark(withGuid: "several")?.children.map(\.title), ["A", "C"])
+        XCTAssertEqual(manager.bookmark(withGuid: severalId)?.children.map(\.title), ["A", "C"])
     }
 
     func testFolderIconChangeUndoes() async throws {
-        manager.addFolder(title: "Folder", guid: "icon-folder")
+        let iconFolderId = try addFolder("Folder")
         await settle()
-        manager.updateFolderIcon(guid: "icon-folder", iconName: "star")
+        manager.updateFolderIcon(guid: iconFolderId, iconName: "star")
         await settle()
         await undo()
-        XCTAssertEqual(manager.bookmark(withGuid: "icon-folder")?.folderIconName, "default")
+        XCTAssertEqual(manager.bookmark(withGuid: iconFolderId)?.folderIconName, "default")
         await redo()
-        XCTAssertEqual(manager.bookmark(withGuid: "icon-folder")?.folderIconName, "star")
+        XCTAssertEqual(manager.bookmark(withGuid: iconFolderId)?.folderIconName, "star")
     }
 
     @discardableResult
@@ -391,18 +400,20 @@ final class SpaceUndoBookmarkTests: XCTestCase {
         manager.addBookmark(title: "C", url: "https://c.example")
         await settle()
         let moved = try XCTUnwrap(manager.rootFolder.children.dropFirst().first)
-        let command = BookmarkSpaceMoveUndoCommand(roots: [moved], in: state, to: "b", targetParentId: nil,
-                                                   destinationIndex: nil, switchesWindow: false)
-        store.moveBookmarks([moved.guid], sourceProfileId: "p", toSpaceId: "b", targetProfileId: "p",
-                            sourceSpaceId: "a", targetParentId: nil, destinationIndex: nil)
+        let command = BookmarkSpaceMoveUndoCommand(roots: [moved], in: state, to: try XCTUnwrap(spaceIds["b"]),
+                                                   targetParentId: nil, destinationIndex: nil,
+                                                   switchesWindow: false)
+        store.bookmarkStore.submit(.moveToSpace(ids: [moved.guid], from: try owner("a"),
+                                                to: BookmarkDestination(owner: try owner("b"), parent: .root),
+                                                index: nil))
         await settle()
         XCTAssertEqual(titles, ["A", "C"])
-        XCTAssertEqual(store.getTab(by: moved.guid)?.spaceId, "b")
+        XCTAssertEqual(store.bookmarkStore.record(id: moved.guid)?.owner, try owner("b"))
 
         let outcome = await command.undo(in: SpaceUndoContext(browserState: state, window: undoWindow))
         await settle()
         XCTAssertEqual(outcome, .applied)
         XCTAssertEqual(titles, ["A", "B", "C"])
-        XCTAssertEqual(store.getTab(by: moved.guid)?.spaceId, "a")
+        XCTAssertEqual(store.bookmarkStore.record(id: moved.guid)?.owner, try owner("a"))
     }
 }

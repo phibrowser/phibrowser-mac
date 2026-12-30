@@ -1,24 +1,28 @@
 // Copyright 2026 Phinomenon Inc.
 // Use of this source code is governed by an Apache license in the LICENSE file.
 
-import SwiftData
 import XCTest
 @testable import Phi
 
+/// Dev's tests of tab and Pin icons (`3ecf19f3`, `7572e282`), on the
+/// core-backed fixture of the data core's integration branch: bookmarks are
+/// seeded through the core, and a Pin's icon is read from the Pin facade,
+/// where the core keeps it on this device (docs/phi-data-core.md, "The merge
+/// of the Mac dev line at `ea473d12`").
 @MainActor
 final class SpaceUndoTabIconTests: XCTestCase {
     private let icon = IconPickerSelection.phiIcon(id: "star").storageValue
-    private var directory: URL!
+    private var core: CoreBackedStore!
     private var store: LocalStore!
     private var state: BrowserState!
     private var undoWindow: TestUndoWindow!
 
     override func setUp() async throws {
-        directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        store = LocalStore(account: Account(userID: UUID().uuidString), storeDirectoryURL: directory)
+        core = try await CoreBackedStore.make()
+        store = core.store
         // No Chromium Browser has this id; bridge requests reach no real tabs.
-        state = BrowserState(windowId: -982641, localStore: store, profileId: "Default", spaceId: "space-a")
+        state = BrowserState(windowId: -982641, localStore: store, profileId: LocalStore.defaultProfileId,
+                             spaceId: LocalStore.defaultSpaceId)
         state.tabs = (1...3).map { Tab(guid: $0, url: "https://e\($0).example", isActive: false, index: $0 - 1) }
         state.updateNormalTabs()
         undoWindow = TestUndoWindow([state])
@@ -29,9 +33,8 @@ final class SpaceUndoTabIconTests: XCTestCase {
         TestUndoWindow.uninstall()
         undoWindow = nil
         state = nil
-        try await store.closeForAccountDirectoryRemoval()
+        await core?.close()
         store = nil
-        try? FileManager.default.removeItem(at: directory)
     }
 
     private var undoTitle: String? { SpaceUndoCenter.shared.menuTitle(redo: false, in: undoWindow) }
@@ -129,12 +132,11 @@ final class SpaceUndoTabIconTests: XCTestCase {
     }
 
     func testSavedPinnedRecordKeepsItsTitleAndIconFromChromium() throws {
-        let model = TabDataModel(title: "Pin", guid: "pin", index: 0,
-                                 url: try XCTUnwrap(URL(string: "https://pin.example")),
-                                 favicon: nil, createdDate: Date(), updatedDate: Date())
-        model.dataType = .pinnedTab
-        model.icon = icon
-        let record = Tab(with: model)
+        let pin = PinRecord(id: "pin", owner: .space(profileId: state.profileId, spaceId: state.spaceId),
+                            url: "https://pin.example", title: "Pin", index: 0, splitPartnerId: nil,
+                            splitPaneIds: [], layout: nil, lastSeen: nil, icon: icon, favicon: nil,
+                            lineageId: nil, createdDate: Date(), overrideTitle: nil)
+        let record = Tab(pin: pin)
         let wrapper = PageColorTestWebContentWrapper(urlString: "https://pin.example")
 
         record.setWebContentsWrapper(wrapper: wrapper)
@@ -224,15 +226,12 @@ final class SpaceUndoTabIconTests: XCTestCase {
         XCTAssertEqual(state.splitGroup(forId: "split")?.icon, icon)
     }
 
-    func testPinningSavesTheTabIcon() throws {
+    func testPinningSavesTheTabIcon() async throws {
         try tab(2).customIcon = icon
 
         let guid = try XCTUnwrap(state.moveNormalTabToPinned(try tab(2), after: nil))
 
-        XCTAssertTrue(waitUntil {
-            guard let context = state.localStore.getMainContext() else { return false }
-            return (try? context.fetch(FetchDescriptor<TabDataModel>()).first { $0.guid == guid })?.icon == icon
-        })
+        try await CoreBackedStore.waitUntil("the Pin's icon") { pinIcon(guid) == .some(icon) }
     }
 
     func testUnpinnedClosedPinnedSplitGivesEachPaneItsIcon() throws {
@@ -262,31 +261,33 @@ final class SpaceUndoTabIconTests: XCTestCase {
         XCTAssertEqual(partner.customIcon, "emoji:second")
     }
 
-    func testPinningAnOpenBookmarkSavesItsTabIcon() throws {
-        store.createBookmark(url: "https://bookmark.example", title: "Bookmark", profileId: state.profileId,
-                             parentId: nil, guid: "bookmark", spaceId: state.spaceId)
-        XCTAssertTrue(waitUntil { state.bookmarkManager.bookmark(withGuid: "bookmark") != nil })
-        let bookmark = try XCTUnwrap(state.bookmarkManager.bookmark(withGuid: "bookmark"))
+    /// The icon of a Pin at the window's place, as the Pin facade has it.
+    private func pinIcon(_ id: String) -> String?? {
+        core.pinList(profileId: state.profileId, spaceId: state.spaceId).record(id).map(\.icon)
+    }
+
+    func testPinningAnOpenBookmarkSavesItsTabIcon() async throws {
+        let id = try await core.addBookmark(url: "https://bookmark.example", title: "Bookmark",
+                                            profileId: state.profileId, spaceId: state.spaceId)
+        try await CoreBackedStore.waitUntil("the bookmark") { state.bookmarkManager.bookmark(withGuid: id) != nil }
+        let bookmark = try XCTUnwrap(state.bookmarkManager.bookmark(withGuid: id))
         let live = Tab(guid: 20, url: "https://bookmark.example", isActive: false, index: state.tabs.count,
-                       customGuid: "bookmark")
+                       customGuid: id)
         live.customIcon = icon
         state.tabs.append(live)
         state.syncAllBookmarksOpenedState()
 
         let guid = try XCTUnwrap(state.moveBookmarkOut(bookmark, afterPinnedGuid: nil))
 
-        XCTAssertTrue(waitUntil {
-            guard let context = state.localStore.getMainContext() else { return false }
-            return (try? context.fetch(FetchDescriptor<TabDataModel>()).first { $0.guid == guid })?.icon == icon
-        })
+        try await CoreBackedStore.waitUntil("the Pin's icon") { pinIcon(guid) == .some(icon) }
     }
 
-    func testPinningAnOpenSplitBookmarkSavesEachPaneIcon() throws {
-        store.createBookmark(url: "https://left.example", title: "Split", profileId: state.profileId,
-                             parentId: nil, guid: "split-bookmark", spaceId: state.spaceId,
-                             secondaryUrl: "https://right.example")
-        XCTAssertTrue(waitUntil { state.bookmarkManager.bookmark(withGuid: "split-bookmark") != nil })
-        let bookmark = try XCTUnwrap(state.bookmarkManager.bookmark(withGuid: "split-bookmark"))
+    func testPinningAnOpenSplitBookmarkSavesEachPaneIcon() async throws {
+        let id = try await core.addBookmark(url: "https://left.example", title: "Split",
+                                            profileId: state.profileId, spaceId: state.spaceId,
+                                            secondaryUrl: "https://right.example")
+        try await CoreBackedStore.waitUntil("the bookmark") { state.bookmarkManager.bookmark(withGuid: id) != nil }
+        let bookmark = try XCTUnwrap(state.bookmarkManager.bookmark(withGuid: id))
         let left = Tab(guid: 30, url: "https://left.example", isActive: false, index: state.tabs.count)
         left.customIcon = icon
         let right = Tab(guid: 31, url: "https://right.example", isActive: false, index: state.tabs.count + 1)
@@ -296,12 +297,13 @@ final class SpaceUndoTabIconTests: XCTestCase {
 
         let lastGuid = try XCTUnwrap(state.moveBookmarkOut(bookmark, afterPinnedGuid: nil))
 
-        XCTAssertTrue(waitUntil {
-            guard let context = state.localStore.getMainContext(),
-                  let rows = try? context.fetch(FetchDescriptor<TabDataModel>()) else { return false }
-            let leftRow = rows.first { $0.guid != lastGuid && $0.url.absoluteString == "https://left.example" }
-            let rightRow = rows.first { $0.guid == lastGuid }
-            return leftRow?.icon == icon && rightRow?.icon == "default"
-        })
+        // The left pane's Pin takes the tab's icon; the right pane had none,
+        // so its Pin shows the page's favicon (nil).
+        try await CoreBackedStore.waitUntil("the panes' icons") {
+            let rows = core.pinList(profileId: state.profileId, spaceId: state.spaceId).rows
+            let leftRow = rows.first { $0.id != lastGuid && $0.url == "https://left.example" }
+            let rightRow = rows.first { $0.id == lastGuid }
+            return leftRow?.icon == icon && rightRow != nil && rightRow?.icon == nil
+        }
     }
 }

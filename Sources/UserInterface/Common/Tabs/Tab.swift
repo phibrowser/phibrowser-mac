@@ -1250,34 +1250,34 @@ extension Tab: CustomStringConvertible {
 }
 
 extension Tab {
-    convenience init(with dbModel: TabDataModel) {
+    /// A pinned record built from the Pin facade's value. (The legacy
+    /// `init(with:)` from a legacy row is removed: nothing read one.)
+    convenience init(pin: PinRecord) {
         self.init(guid: -1,
-                  url: dbModel.url.absoluteString,
+                  url: pin.url,
                   isActive: false,
-                  index: dbModel.index,
-                  title: dbModel.title,
+                  index: pin.index,
+                  title: pin.title,
                   webContentView: nil,
-                  customGuid: dbModel.guid,
-                  profileId: dbModel.profile?.profileId ?? dbModel.profileId,
-                  faviconData: dbModel.favicon)
+                  customGuid: pin.id,
+                  profileId: pin.owner.profileId,
+                  faviconData: pin.favicon)
         self.isSavedRecord = true
         self.isOpenned = false
-        self.isPinned = (dbModel.dataType == .pinnedTab)
-        self.allowsProfileScopedFaviconPersistence =
-            dbModel.profile != nil || dbModel.profileId?.isEmpty == false
-        self.storedTitle = dbModel.title
-        if dbModel.dataType == .pinnedTab {
-            self.customIcon = dbModel.icon == "default" ? nil : dbModel.icon
-            self.pinnedLineageId = dbModel.pinLineageId ?? dbModel.guid
-            self.pinnedUrl = dbModel.url.absoluteString
-            self.pinnedCreatedDate = dbModel.createdDate
-            self.splitPartnerGuid = dbModel.splitPartnerGuid
-            self.splitPaneGuids = dbModel.decodedSplitPaneGuids
-            if dbModel.splitPartnerGuid?.isEmpty == false || !self.splitPaneGuids.isEmpty {
-                self.splitLayout = dbModel.layout.flatMap(SplitLayout.init(rawValue:)) ?? .vertical
-            }
-            self.lastSeen = dbModel.lastSeen
+        self.isPinned = true
+        // App-scoped rows have no Profile owner.
+        self.allowsProfileScopedFaviconPersistence = pin.owner.profileId?.isEmpty == false
+        self.storedTitle = pin.title
+        self.customIcon = pin.icon
+        self.pinnedLineageId = pin.lineageId
+        self.pinnedUrl = pin.url
+        self.pinnedCreatedDate = pin.createdDate
+        self.splitPartnerGuid = pin.splitPartnerId
+        self.splitPaneGuids = pin.splitPaneIds
+        if pin.isSplitMember {
+            self.splitLayout = pin.layout.flatMap(SplitLayout.init(rawValue:)) ?? .vertical
         }
+        self.lastSeen = pin.lastSeen
     }
 }
 

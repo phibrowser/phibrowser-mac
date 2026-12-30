@@ -27,32 +27,21 @@ struct PhiBrowserProfile: Hashable, Identifiable {
 enum ProfileDeletionSync {
     /// No sync involvement: the user-data backup rollback, and callers not yet migrated.
     case none
-    /// The user deleted the Profile: record the intent first, delete it on every synced device.
-    case userAction
-    /// A remote tombstone deletes it here: nothing is recorded or published.
+    /// Another device deleted the Profile of the account: the core's round asks the app to delete
+    /// it here (docs/phi-data-core.md, "The user's deletion of a Profile (R5)"). Nothing is
+    /// recorded or published by the app.
     case remoteTombstone
-    /// The pairing reset deletes a Profile the user chose to remove while replacing this Mac's data
-    /// (docs/sync.md, "Replacing this Mac's data at pairing"). The device is unpaired and the Profile
-    /// has no mapping, so nothing is journaled or published; the deletion fails when it is mapped.
-    /// It removes the Profile's local rows (`deleteProfileRowsForPairingResetThrowing`) and reports
-    /// completion only after they are gone; a failed cleanup is a failed deletion. Callers delete the
-    /// Profile's Spaces first.
-    case pairingReset
 }
 
 /// Why `ProfileManager.deleteProfile` failed.
 enum ProfileDeletionFailure: Error {
     /// A reason from the bridge or the chat-archive journal, shown as-is; nil when none was given.
     case reason(String?)
-    /// The sync deletion record could not be saved, so nothing was deleted. The caller owns the
-    /// user-facing text.
-    case sync(PhiProfileDeletionError)
 
     /// The reason text, for callers that only log it.
     var reasonText: String? {
         switch self {
         case .reason(let text): return text
-        case .sync(let error): return String(describing: error)
         }
     }
 }
@@ -103,14 +92,38 @@ final class ProfileManager: ObservableObject {
     private var archiveInFlight = false
     private var nextArchiveAttempt: TimeInterval = 0
 
-    /// Profiles a user picker should offer: every profile except those that
-    /// belong to agents — the dedicated agent profile
+    /// The native Profiles that the bound store's data core holds as
+    /// unavailable (docs/phi-data-core.md, "Profiles", R4): Chromium still
+    /// lists them, but the store does not (a deletion of this Mac whose mark
+    /// Chromium lost). Empty without a mounted store and in the open-source
+    /// build. Set by `SpaceManager` on the main thread.
+    @Published private(set) var coreUnavailableProfileIds: Set<String> = []
+
+    /// Shows what the bound store's core says of its Profiles' availability.
+    func showCoreAvailability(unavailable: Set<String>) {
+        guard unavailable != coreUnavailableProfileIds else { return }
+        coreUnavailableProfileIds = unavailable
+    }
+
+    /// The Profiles that the app shows: the native list without the Profiles
+    /// that the bound store's core holds as unavailable. The Profiles settings
+    /// list and the Delete Profile menu draw from it; name checks keep the
+    /// complete native list (`profiles`).
+    var shownProfiles: [PhiBrowserProfile] {
+        guard !coreUnavailableProfileIds.isEmpty else { return profiles }
+        return profiles.filter { !coreUnavailableProfileIds.contains($0.profileId) }
+    }
+
+    /// Profiles a user picker should offer: every shown profile except those
+    /// that belong to agents — the dedicated agent profile
     /// (`AgentSpaceManager.ensureAgentProfile`) and agent-only profiles an
     /// agent created (`PhiPreferences.AgentSpaces.agentOnlyProfileIds`). The
-    /// one list every user-facing profile list, picker, and sync draws from;
-    /// `profiles` itself is for agents and internal bookkeeping.
+    /// one list every user-facing profile list and picker draws from;
+    /// `profiles` itself is for agents and internal bookkeeping. On the data
+    /// core's branch the same rule marks a Profile device-only for the core
+    /// (`DataCoreChromiumProfiles.deviceOnly`).
     var userAssignableProfiles: [PhiBrowserProfile] {
-        Self.userAssignableProfiles(in: profiles)
+        Self.userAssignableProfiles(in: shownProfiles)
     }
 
     static func userAssignableProfiles(
@@ -128,7 +141,7 @@ final class ProfileManager: ObservableObject {
     /// the user's request (Settings ▸ Profiles ▸ "Show agent profiles").
     var agentProfiles: [PhiBrowserProfile] {
         let userIds = Set(userAssignableProfiles.map(\.profileId))
-        return profiles.filter { !userIds.contains($0.profileId) }
+        return shownProfiles.filter { !userIds.contains($0.profileId) }
     }
 
     private init() {
@@ -161,13 +174,21 @@ final class ProfileManager: ObservableObject {
     func refresh() -> Bool {
         // An incomplete bridge response must not look like Profile deletion.
         guard let decodedProfiles = Self.readProfiles() else { return false }
+        let firstComplete = !isProfileListEnumerated
         isProfileListEnumerated = true
         let identityChanged = Set(profiles.map(\.profileId)) != Set(decodedProfiles.map(\.profileId))
         profiles = decodedProfiles
         if identityChanged {
             NotificationCenter.default.post(name: Self.listDidChange, object: self)
         }
-        persistDisplayNamesToLocalStore(decodedProfiles)
+        // The data core: the store follows the device
+        // when the list is first complete and whenever its set changes (ABI
+        // 1.36). The legacy Profile rows are no longer written here (step R6):
+        // the backup export writes the names that its archive needs itself,
+        // right before it zips the data folder.
+        if firstComplete || identityChanged {
+            Self.followNativeProfilesInStore(reason: firstComplete ? "list ready" : "list changed")
+        }
         drainChatArchives()
         return true
     }
@@ -179,9 +200,14 @@ final class ProfileManager: ObservableObject {
     /// nothing, so observing views do not re-evaluate every recheck.
     func refreshIfChanged() {
         guard let decodedProfiles = Self.readProfiles() else { return }
+        let firstComplete = !isProfileListEnumerated
         isProfileListEnumerated = true
         guard decodedProfiles != profiles else { return }
+        let identityChanged = Set(profiles.map(\.profileId)) != Set(decodedProfiles.map(\.profileId))
         profiles = decodedProfiles
+        if firstComplete || identityChanged {
+            Self.followNativeProfilesInStore(reason: firstComplete ? "list ready" : "list changed")
+        }
     }
 
     /// Convenience lookup — nil if the basename isn't known. Most callers
@@ -210,7 +236,9 @@ final class ProfileManager: ObservableObject {
            target.caseInsensitiveCompare(PhiPreferences.AgentSpaces.agentFallbackProfileName) == .orderedSame {
             return true
         }
-        let candidates = includingAgentProfiles ? profiles : userAssignableProfiles
+        // The complete native list, not `shownProfiles`: a Profile that the
+        // core holds as unavailable still takes its name (data core's branch).
+        let candidates = includingAgentProfiles ? profiles : Self.userAssignableProfiles(in: profiles)
         return candidates.contains {
             $0.profileId != profileId &&
             $0.displayName.caseInsensitiveCompare(target) == .orderedSame
@@ -222,6 +250,10 @@ final class ProfileManager: ObservableObject {
     /// Creates a new on-disk profile. Completion fires on the main queue with
     /// the new profileId, or nil on failure (including an empty or duplicate
     /// name). Refreshes the published list before completion fires.
+    ///
+    /// The native primitive: the app's creators call `addProfile`, which in
+    /// every build has the data core ask for this call through its
+    /// Profile executors (`DataCoreChromiumProfiles.create`).
     ///
     /// The create prompts grey out their confirm button on a live duplicate
     /// check, but that's UI state — re-check uniqueness here at submit time so a
@@ -253,10 +285,6 @@ final class ProfileManager: ObservableObject {
                        completion: @escaping (String?) -> Void) {
         refresh()
         let trimmed = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
-        // `excluding:` spelled out, not defaulted: the one-argument
-        // `LocalProfileCreating` witness below is `@MainActor` (it witnesses a
-        // `@MainActor` requirement), so a bare `displayNameExists(trimmed)` binds
-        // to that overload instead and this nonisolated method stops compiling.
         guard !trimmed.isEmpty,
               !displayNameExists(trimmed, excluding: nil, includingAgentProfiles: agentOnly) else {
             completion(nil)
@@ -289,83 +317,72 @@ final class ProfileManager: ObservableObject {
     }
 
     /// Changes whether an existing profile belongs to agents, preserving its
-    /// browser data. Repeating a successful conversion is safe.
+    /// browser data. Repeating a successful conversion is safe. Answers nil,
+    /// or the refusal that Settings and the agents read.
     ///
-    /// A profile sync has registered with the account leaves sync only when
-    /// `removingFromAccount` is set, which the caller passes after the user
-    /// confirmed: the account Profile is then tombstoned, so the user's other
-    /// synced devices delete their copy, while this Mac keeps it as an agent
-    /// profile (PHI-2627). Without it such a profile is refused with
-    /// `profile_synced`.
+    /// To an agent profile: after the app's own checks, the data core makes
+    /// the Profile device-only (core ABI 1.71, `MakeProfileDeviceOnly`;
+    /// docs/phi-data-core.md, "Device-only Profiles"), then the app writes its
+    /// agent mark, then the store follows the native list. A Profile that is
+    /// in the account leaves it only when `removingFromAccount` is set, which
+    /// Settings passes after the user confirmed: the account Profile is then
+    /// tombstoned, so the user's other synced devices delete their copy,
+    /// while this Mac keeps it as an agent profile (PHI-2627). Without it
+    /// such a profile is refused with `profile_synced`; agents never pass it.
+    /// Without a mounted store it is refused with `profile_syncing`, since a
+    /// mark that the store does not follow could hide a Profile that stays in
+    /// the account.
+    ///
+    /// To a user profile: the agent mark is dropped and the store follows the
+    /// native list without it, so the profile enters the account as a new
+    /// account Profile by the core's rules. Refused with `profile_syncing`
+    /// while the store still sends the tombstone of the account Profile that
+    /// the profile left (`ProfileRow.leaving_account`).
     @MainActor
     func setProfileAgentOnly(_ profileId: String, agentOnly: Bool,
-                             removingFromAccount: Bool = false) -> String? {
+                             removingFromAccount: Bool = false) async -> String? {
         guard refresh(), let profile = profile(for: profileId) else { return "unknown_profile" }
         let wasAgentOnly = PhiPreferences.AgentSpaces.isAgentProfile(
             profileId: profileId, displayName: profile.displayName)
         guard wasAgentOnly != agentOnly else { return nil }
         guard profileId != LocalStore.defaultProfileId else { return "default_profile" }
-        guard !SpaceManager.shared.isProfileInUse(profileId),
-              !PhiSpaceSyncState.shared.blocksProfileDeletion(localProfileId: profileId),
-              !AgentSpaceManager.shared.shadowWindowsByTaskId.values.contains(where: { $0.profileId == profileId }) else {
-            return "profile_in_use"
-        }
-        let syncState = PhiSpaceSyncState.shared
-        let controller = PhiChromiumCoordinator.shared.syncKeyController
+        guard !isConversionBlockedOnHost(profileId) else { return "profile_in_use" }
+        let dataCore = AccountController.shared.localDataAccount?.dataCore
         if agentOnly {
-            // Agent profiles are excluded from sync. An account identity is never
-            // orphaned: it is either absent, or removed from the account below.
-            switch controller?.agentProfileEligibility(profileId: profileId) ?? .local {
-            case .busy:
-                return "profile_syncing"
-            case .local:
-                PhiPreferences.AgentSpaces.markAgentOnlyProfile(profileId)
-            case .synced:
-                guard removingFromAccount else { return "profile_synced" }
-                // Only once this Mac has read every Space in the account can it
-                // tell that no Space on another device uses the profile:
-                // `blocksProfileDeletion` fails open before that.
-                guard syncState.hasDrainedFullReplay else { return "profile_syncing" }
-                do {
-                    guard try syncState.detachLocalProfileFromAccount(localProfileId: profileId) != nil else {
-                        return "profile_syncing"
-                    }
-                } catch {
-                    AppLogError("[ProfileManager] could not persist the sync removal of a profile")
-                    return "sync_record_failed"
-                }
-                PhiPreferences.AgentSpaces.markAgentOnlyProfile(profileId)
+            guard let dataCore else { return DataCoreProfileConversion.Refusal.profileSyncing.rawValue }
+            let result = await dataCore.makeProfileDeviceOnly(profileId, removeFromAccount: removingFromAccount) {
+                await MainActor.run { PhiPreferences.AgentSpaces.markAgentOnlyProfile(profileId) }
             }
+            if case .refused(let refusal) = result { return refusal.rawValue }
         } else {
             // User profiles need a unique name, including when reclaiming the
             // dedicated profile whose reserved name identifies it as agent-only.
             guard !displayNameExists(profile.displayName, excluding: profileId) else {
                 return "invalid_or_duplicate_name"
             }
-            // A profile that left the account keeps its mapping until its
-            // tombstone commits. Back among the user's profiles with that
-            // mapping, sync would read it as a deleted account Profile that
-            // still exists and delete it here, so the stale mapping is dropped
-            // first and the profile registers as a new account Profile. A
-            // mapping whose account Profile is live is kept: that profile
-            // simply resumes syncing.
-            if syncState.isDetachingFromAccount(localProfileId: profileId) {
-                return "profile_syncing"
-            }
-            if let controller, let uuid = controller.mappedGlobalUuid(profileId: profileId) {
-                guard let view = syncState.accountProfileEntityView else { return "profile_syncing" }
-                if view.deletedUuids.contains(uuid) {
-                    controller.removeMapping(forProfileId: profileId)
-                }
+            if let refusal = DataCoreProfileConversion.backToUserRefusal(dataCore?.profileRow(profileId)) {
+                return refusal.rawValue
             }
             PhiPreferences.AgentSpaces.forgetAgentOnlyProfile(profileId)
         }
         // Republish so subscribers re-evaluate the user's profiles even though
-        // the underlying Chromium profile identities are unchanged.
+        // the underlying Chromium profile identities are unchanged, and let the
+        // store follow the list with the changed device-only mark.
         let currentProfiles = profiles
         profiles = currentProfiles
         NotificationCenter.default.post(name: Self.listDidChange, object: self)
+        Self.followNativeProfilesInStore(reason: "agent profile conversion")
         return nil
+    }
+
+    /// The app's own checks of a conversion, before the core's: a Space of
+    /// the Profile, the user's deletion of the Profile under way, or an agent
+    /// window of the Profile.
+    @MainActor
+    private func isConversionBlockedOnHost(_ profileId: String) -> Bool {
+        SpaceManager.shared.isProfileInUse(profileId)
+            || ProfileDeletionFlow.isBeingDeleted(profileId)
+            || AgentSpaceManager.shared.shadowWindowsByTaskId.values.contains(where: { $0.profileId == profileId })
     }
 
     // Note: mirroring the OOBE iCloud Passwords choice onto newly created
@@ -401,11 +418,8 @@ final class ProfileManager: ObservableObject {
     /// account. Completion reports Chromium deletion; cleanup failures are logged.
     /// Import rollback disables memory cleanup and conversation archival.
     ///
-    /// `sync` other than `.none` also stops the Profile's Chromium sync before the deletion and,
-    /// once Chromium has committed it, removes the Profile's rows from the local store. A
-    /// `.userAction` deletion of a mapped Profile first persists its intent in the sync deletion
-    /// journal and fails without deleting anything when that write fails; the engine then
-    /// publishes the tombstone (docs/sync.md, "Profile deletion and rename").
+    /// `.remoteTombstone`, once Chromium has committed the deletion, also removes the Profile's
+    /// rows from the local store (`removeLocalRows`).
     @MainActor
     func deleteProfile(_ profileId: String,
                        removeMemories: Bool = true,
@@ -416,42 +430,6 @@ final class ProfileManager: ObservableObject {
             completion(false, .reason("bridge unavailable"))
             return
         }
-        let syncState = PhiSpaceSyncState.shared
-        let syncUuid: String?
-        switch sync {
-        case .none:
-            syncUuid = nil
-        case .userAction:
-            do {
-                syncUuid = try syncState.beginLocalProfileDeletion(localProfileId: profileId)
-            } catch {
-                AppLogError("[ProfileManager] could not persist the sync deletion intent")
-                completion(false, .sync(error as? PhiProfileDeletionError ?? .intentNotSaved))
-                return
-            }
-        case .remoteTombstone:
-            syncUuid = nil
-            syncState.withdrawProfileKey?(profileId)
-        case .pairingReset:
-            // Fail closed: without the mapping lookup this cannot prove the Profile is unmapped.
-            guard let lookup = syncState.globalUuidLookup, lookup(profileId) == nil else {
-                AppLogError("[ProfileManager] refusing a pairing-reset deletion of a mapped profile")
-                completion(false, .reason("The profile is linked to an account profile."))
-                return
-            }
-            syncUuid = nil
-        }
-        /// Undoes the sync preparation above when the deletion does not happen.
-        func cancelSync() {
-            switch sync {
-            case .none: break
-            case .userAction:
-                if let syncUuid { syncState.cancelLocalProfileDeletion(syncUuid: syncUuid, localProfileId: profileId) }
-            case .remoteTombstone:
-                syncState.restoreProfileKey?(profileId)
-            case .pairingReset: break
-            }
-        }
         let memoryService = removeMemories ? try? SiteMemoryService.currentAccount() : nil
         let journal = archiveConversations ? AccountController.shared.account.map(Self.chatArchiveJournal) : nil
         let pending: ProfileChatArchiveJournal.Entry?
@@ -459,7 +437,6 @@ final class ProfileManager: ObservableObject {
             // Persist before the irreversible browser operation, even with AI off.
             pending = try journal?.prepare(profileId: profileId)
         } catch {
-            cancelSync()
             AppLogError("[ProfileChatArchive] could not persist deletion intent")
             completion(false, .reason(NSLocalizedString("profiles.archive.prepareFailed",
                 value: "Could not save the conversation recovery record. Please try again.",
@@ -476,56 +453,27 @@ final class ProfileManager: ObservableObject {
                     do { try journal.finish(pending.operationId, deleted: success) }
                     catch { AppLogError("[ProfileChatArchive] could not persist deletion result") }
                 }
+                // On the data core's branch this read also makes the store
+                // follow the device after the user's deletion, which is legacy
+                // until step R5: the Profile's ID left the list.
                 if success { PhiPreferences.AgentSpaces.forgetAgentOnlyProfile(profileId) }
                 self?.refresh()
                 if success, let account {
                     Task {
                         do {
-                            try await account.localStorage.performBackgroundWriteAndWaitThrowing { context in
-                                try LocalStore.deleteTabArchiveData(profileId: profileId, in: context)
-                            }
+                            try await account.localStorage.deleteTabArchiveData(profileId: profileId)
                             NotificationCenter.default.post(name: LocalStore.tabArchiveChanged, object: account.localStorage)
                         } catch { AppLogWarn("[TabArchive] profile deletion cleanup failed") }
                     }
                 }
                 if success, sync != .none, AccountController.shared.localDataAccount !== account {
-                    AppLogWarn("[ProfileManager] account changed during profile deletion; leaving the sync record for the original account to reconcile")
-                    // Otherwise the original account would read the deletion as still in flight
-                    // until a restart and never publish its tombstone.
-                    if let syncUuid { syncState.abandonLocalProfileDeletion(syncUuid: syncUuid) }
-                } else if success, sync == .pairingReset {
-                    // No journal and no key withdrawal to finish: the Profile was never mapped.
-                    // Completion waits for the row cleanup, and a failed cleanup fails the deletion,
-                    // so the reset can rerun it (the Chromium Profile is already gone by then).
-                    Task { @MainActor in
-                        if removeMemories { Self.removeProfileMemories(profileId, using: memoryService) }
-                        guard let account else {
-                            completion(false, .reason("The account changed during the profile deletion."))
-                            return
-                        }
-                        do {
-                            try await account.localStorage.deleteProfileRowsForPairingResetThrowing(profileId: profileId)
-                            completion(true, nil)
-                        } catch {
-                            AppLogError("[ProfileManager] could not remove the deleted profile's local rows")
-                            completion(false, .reason("The profile's local data could not be removed."))
-                        }
-                    }
-                    return
+                    AppLogWarn("[ProfileManager] account changed during profile deletion; leaving the local rows to the original account")
                 } else if success, sync != .none {
                     Task { @MainActor in
                         if let account {
-                            await Self.removeLocalRows(ofDeletedProfile: profileId, account: account,
-                                                       alsoHiddenSyncUuids: [])
-                        }
-                        if let syncUuid {
-                            syncState.recordLocalProfileDeletion(syncUuid: syncUuid, localProfileId: profileId)
-                        } else {
-                            syncState.finishProfileKeyWithdrawal?(profileId)
+                            await Self.removeLocalRows(ofDeletedProfile: profileId, account: account)
                         }
                     }
-                } else if !success {
-                    cancelSync()
                 }
                 if success, removeMemories { Self.removeProfileMemories(profileId, using: memoryService) }
                 completion(success, success ? nil : .reason(error))
@@ -548,28 +496,21 @@ final class ProfileManager: ObservableObject {
         }
     }
 
-    /// Removes what a deleted Profile leaves in the local store (docs/sync.md, "Profile deletion
-    /// and rename"): the Spaces still bound to it that a remote deletion soft-deleted (hidden),
-    /// with their content -- they are account-deleted already, and once the sync table is reset
-    /// nothing would hide them any more -- then its Profile-scoped pinned rows and `ProfileModel`
-    /// row. Best effort and idempotent: the sync engine runs it again after a crash.
-    /// `alsoHiddenSyncUuids`: Spaces hidden in the pull page being landed, whose table is written
-    /// only after this runs (empty for a user's deletion).
+    /// Removes what a deleted Profile leaves in the local store: its Profile-scoped pinned rows
+    /// and `ProfileModel` row. Best effort. The core's strip holds no Space that another device
+    /// deleted, so no hidden Space is removed with it.
     @MainActor
-    static func removeLocalRows(ofDeletedProfile profileId: String, account: Account,
-                                alsoHiddenSyncUuids: Set<String>) async {
-        let bound = account.localStorage.getAllSpaces().filter { $0.profileId == profileId }.map(\.spaceId)
-        let hidden = PhiSpaceSyncState.shared.remotelyDeletedSpaceIds(
-            among: bound, alsoHiddenSyncUuids: alsoHiddenSyncUuids).sorted()
+    static func removeLocalRows(ofDeletedProfile profileId: String, account: Account) async {
         do {
-            try await account.localStorage.deleteProfileRowCascadeThrowing(profileId: profileId,
-                                                                          hiddenSpaceIds: hidden)
-            for spaceId in hidden { SpaceManager.shared.clearThemeRecords(forSpaceId: spaceId) }
+            try await account.localStorage.pinStore.performThrowing(
+                .profileDeleted(profileId: profileId, hiddenSpaceIds: []))
         } catch {
             AppLogWarn("[ProfileManager] could not remove the deleted profile's local rows")
         }
     }
 
+    /// An import of a backup leaves it out by its directory's name
+    /// (`DataCoreResumableWork`).
     private static func chatArchiveJournal(_ account: Account) -> ProfileChatArchiveJournal {
         ProfileChatArchiveJournal(fileURL: account.userDataStorage
             .appendingPathComponent("chat-profile-archive", isDirectory: true)
@@ -629,6 +570,8 @@ final class ProfileManager: ObservableObject {
     /// Same submit-time guard as `createProfile`: the rename prompt greys out its
     /// confirm button live, but re-check uniqueness here so a stale list can't
     /// commit a duplicate.
+    ///
+    /// The native primitive: the user's rename goes through `renameLocalProfile`.
     func renameProfile(_ profileId: String,
                        to displayName: String,
                        completion: @escaping (Bool, String?) -> Void) {
@@ -655,15 +598,105 @@ final class ProfileManager: ObservableObject {
         }
     }
 
-    private func persistDisplayNamesToLocalStore(_ profiles: [PhiBrowserProfile]) {
-        var displayNamesByProfileId: [String: String] = [:]
-        for profile in profiles {
-            displayNamesByProfileId[profile.profileId] = profile.displayName
-        }
+    // MARK: - The app's Profile creation and the user's rename
+
+    /// The one way the app makes a new Profile (docs/phi-data-core.md, "Profiles"):
+    /// Settings, the menu, the create-Space panel, the agent's fallback Profile, the
+    /// agent API, the browser migration and the backup import. Completion fires on the
+    /// main queue with the new profileId, or nil when no Profile was added.
+    ///
+    /// In every build it is the data core's `AddProfile` work in the bound
+    /// account's (or the guest's) store: the core checks the name, has the app make the
+    /// native Profile through its executors (`createProfile` above) and writes the
+    /// Profile's row. Completion waits for that row, so a Space created for the Profile
+    /// next is accepted. Without a mount nothing is made. A creation that the core leaves
+    /// open fails here and is taken forward at the next mount
+    /// (`AccountDataCore`, `DataCoreProfileWriter.resumeOpenAdditions`).
+    func addProfile(displayName: String, completion: @escaping (String?) -> Void) {
+        let trimmed = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
         Task { @MainActor in
-            AccountController.shared.localDataAccount?.localStorage
-                .upsertProfileDisplayNames(displayNamesByProfileId)
+            guard !trimmed.isEmpty else {
+                completion(nil)
+                return
+            }
+            guard let writer = SpaceManager.shared.coreProfileWriter() else {
+                AppLogWarn("[ProfileManager] no Profile was made: the store is not mounted")
+                completion(nil)
+                return
+            }
+            let outcome = await writer.add(name: trimmed)
+            AppLogInfo("[ProfileManager] new Profile through the core: \(outcome.logDescription)")
+            guard case .added(let profileId, _) = outcome else {
+                completion(nil)
+                return
+            }
+            self.refresh()
+            completion(profileId)
         }
+    }
+
+    /// The user's rename of a Profile (Settings, the agent API), with the completion of
+    /// `renameProfile`: success, or a reason the caller shows (nil for a name that is
+    /// empty or that another Profile has, as before).
+    ///
+    /// In every build it is the data core's `RenameLocalProfile` work in the bound
+    /// account's (or the guest's) store, for every native Profile: the core follows the
+    /// device's native list (so a Profile that the store does not hold yet is taken in
+    /// first), observes the Profile, checks the name and has the app rename it through
+    /// its executors (`renameProfile` above). Without a mount nothing is renamed.
+    func renameLocalProfile(_ profileId: String,
+                            to displayName: String,
+                            completion: @escaping (Bool, String?) -> Void) {
+        let trimmed = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
+        Task { @MainActor in
+            guard !trimmed.isEmpty else {
+                completion(false, nil)
+                return
+            }
+            guard let writer = SpaceManager.shared.coreProfileWriter() else {
+                AppLogWarn("[ProfileManager] no Profile was renamed: the store is not mounted")
+                completion(false, Self.renameNotNowText)
+                return
+            }
+            let outcome = await writer.rename(profile: profileId, to: trimmed)
+            AppLogInfo("[ProfileManager] rename of Profile \(profileId) through the core: \(outcome.logDescription)")
+            switch outcome {
+            case .renamed, .unchanged:
+                self.refresh()
+                completion(true, nil)
+            case .nameTaken:
+                completion(false, nil)
+            case .open:
+                self.refresh()
+                completion(false, Self.renameUnconfirmedText)
+            case .notRenamed, .unavailable:
+                self.refresh()
+                completion(false, Self.renameNotNowText)
+            }
+        }
+    }
+
+    private static var renameNotNowText: String {
+        NSLocalizedString("profiles.rename.failure.notNow",
+            value: "The profile can't be renamed right now. Please try again.",
+            comment: "Profile rename - Error reason when the rename was not carried out and nothing changed")
+    }
+
+    private static var renameUnconfirmedText: String {
+        NSLocalizedString("profiles.rename.failure.unconfirmed",
+            value: "The new name couldn't be confirmed. Phi finishes the rename the next time it opens your data.",
+            comment: "Profile rename - Error reason when the rename may have started and is completed automatically later")
+    }
+
+    /// The bound store follows the device's native Profiles now
+    /// (`AccountDataCore.followNativeProfiles`), on the main queue.
+    private static func followNativeProfilesInStore(reason: String) {
+        let follow: () -> Void = {
+            MainActor.assumeIsolated {
+                _ = AccountController.shared.localDataAccount?.dataCore.followNativeProfiles(reason: reason)
+            }
+        }
+        if Thread.isMainThread { follow() } else { DispatchQueue.main.async(execute: follow) }
     }
 
     // MARK: - Per-profile settings
@@ -807,35 +840,5 @@ final class ProfileManager: ObservableObject {
         // reuse its decoder (pre-baked reps up to 32 pt cover this row's 20 pt).
         let icon = (dict["icon"] as? String).flatMap(Extension.imageFromBase64(_:))
         return ProfileExtensionInfo(id: id, name: name, enabled: enabled, icon: icon)
-    }
-}
-
-/// §3.6's injection point into the key layer: `SyncKeyController` creates local
-/// Chromium profiles for account profiles that have no counterpart on this Mac,
-/// and reaches the bridge only through these three members.
-extension ProfileManager: LocalProfileCreating {
-    /// Never the whole `profiles` list: agent profiles are in that one
-    /// and must never be handed to the account. Refreshed on every read for the
-    /// same reason as the key layer's `localProfilesProvider`: the cache fills
-    /// only through `refresh()`, and the twin search in §3.6 must not run against
-    /// a list that no UI has populated yet, or it creates a duplicate of a profile
-    /// this Mac already has.
-    var userAssignableProfileIds: [(profileId: String, displayName: String)] {
-        refresh()
-        return userAssignableProfiles.map { ($0.profileId, $0.displayName) }
-    }
-
-    /// The key layer only ever asks the unqualified question; `excluding:` is the
-    /// rename prompt's parameter and has no meaning here.
-    func displayNameExists(_ name: String) -> Bool {
-        displayNameExists(name, excluding: nil)
-    }
-
-    /// `createProfile`'s completion, as an `await`. The completion fires on the
-    /// main queue after `refresh()`, so the published list is already current.
-    func createProfile(displayName: String) async -> String? {
-        await withCheckedContinuation { continuation in
-            createProfile(displayName: displayName) { continuation.resume(returning: $0) }
-        }
     }
 }

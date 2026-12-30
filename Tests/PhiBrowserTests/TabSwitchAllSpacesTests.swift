@@ -13,6 +13,9 @@ import XCTest
 @MainActor
 final class TabSwitchAllSpacesTests: XCTestCase {
     private var store: LocalStore!
+    private var core: CoreBackedStore!
+    /// The test's Space keys and the IDs that the core gave them.
+    private var spaceIdsByKey: [String: String] = [:]
     private var directory: URL!
     private var accountDirectory: URL!
     private var previousLayout: Any?
@@ -27,6 +30,10 @@ final class TabSwitchAllSpacesTests: XCTestCase {
 
     private let allSpacesKey = PhiPreferences.GeneralSettings.tabSwitcherIncludesAllSpaces.rawValue
 
+    /// The ID that the core gave the Space of `key`; a key that was not seeded
+    /// stands for itself (a Space the manager does not know).
+    private func sid(_ key: String) -> String { spaceIdsByKey[key] ?? key }
+
     override func setUp() async throws {
         previousLayout = UserDefaults.standard.object(forKey: PhiPreferences.GeneralSettings.layoutModeKey)
         previousAllSpaces = UserDefaults.standard.object(forKey: allSpacesKey)
@@ -34,19 +41,13 @@ final class TabSwitchAllSpacesTests: XCTestCase {
         UserDefaults.standard.set(true, forKey: allSpacesKey)
         directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let account = Account(userID: "tab-switch-all-spaces-test-\(UUID().uuidString)")
-        accountDirectory = account.userDataStorage
-        store = LocalStore(account: account, storeDirectoryURL: directory, presentsCompatibilityAlerts: false)
-        account.localStorage = store
-        // A switch goes only to a Space the manager knows.
-        let context = try XCTUnwrap(store.getMainContext())
-        context.insert(ProfileModel(profileId: LocalStore.defaultProfileId))
-        for (index, spaceId) in ["a", "b"].enumerated() {
-            context.insert(SpaceModel(spaceId: spaceId, profileId: LocalStore.defaultProfileId,
-                name: spaceId, colorHex: "#AAAAAA", iconName: "target", sortOrder: index))
-        }
-        try context.save()
-        manager.bind(to: store.account)
+        core = try await CoreBackedStore.make()
+        store = core.store
+        accountDirectory = core.account.userDataStorage
+        // Seeded through the core (step T): the core gives each Space its ID.
+        spaceIdsByKey = try await core.seedSpaces(["a", "b"])
+        manager.bind(to: core.account)
+        try await CoreBackedStore.waitUntilShown(spaceIdsByKey.values, by: manager)
         await drainMainQueue()
     }
 
@@ -59,7 +60,7 @@ final class TabSwitchAllSpacesTests: XCTestCase {
         webViews.removeAll()
         wrappers.removeAll()
         await drainMainQueue()
-        try await store.closeForAccountDirectoryRemoval()
+        await core?.close()
         store = nil
         for url in [directory, accountDirectory].compactMap({ $0 })
         where FileManager.default.fileExists(atPath: url.path) {
@@ -74,10 +75,10 @@ final class TabSwitchAllSpacesTests: XCTestCase {
     /// switching to B, one step goes back to a2; from there the next step
     /// goes to b1, not a1.
     func testStepsFollowRecencyAcrossSpaceSwitches() async throws {
-        let (slot, a, b) = try makeSlot(tabsBySpace: [("a", [101, 102]), ("b", [201])])
+        let (slot, a, b) = try makeSlot(tabsBySpace: [(sid("a"), [101, 102]), (sid("b"), [201])])
         // a1 and a2 are used after b1, so only leaving B can make b1 newer than a1.
         for id in [101, 102] { a.browserState.focuseTab(try XCTUnwrap(a.browserState.tabs.first { $0.guid == id })) }
-        slot.activate(spaceId: "b", animated: false)
+        slot.activate(spaceId: sid("b"), animated: false)
         XCTAssertTrue(slot.visibleController === b, "precondition: Space B is presented")
 
         let a1Before = activations(101)
@@ -100,8 +101,8 @@ final class TabSwitchAllSpacesTests: XCTestCase {
     /// From an empty Space, the first step lands on the newest tab in
     /// another Space rather than skipping it.
     func testStepFromEmptySpaceGoesToNewestTabElsewhere() async throws {
-        let (slot, a, b) = try makeSlot(tabsBySpace: [("a", [101, 102]), ("b", [])])
-        slot.activate(spaceId: "b", animated: false)
+        let (slot, a, b) = try makeSlot(tabsBySpace: [(sid("a"), [101, 102]), (sid("b"), [])])
+        slot.activate(spaceId: sid("b"), animated: false)
         XCTAssertNil(b.browserState.focusingTab, "precondition: Space B is empty")
 
         let a2Before = activations(102)
@@ -116,8 +117,8 @@ final class TabSwitchAllSpacesTests: XCTestCase {
     /// switch to.
     func testSettingOffKeepsStepsInTheCurrentSpace() async throws {
         UserDefaults.standard.set(false, forKey: allSpacesKey)
-        let (slot, _, b) = try makeSlot(tabsBySpace: [("a", [101, 102]), ("b", [])])
-        slot.activate(spaceId: "b", animated: false)
+        let (slot, _, b) = try makeSlot(tabsBySpace: [(sid("a"), [101, 102]), (sid("b"), [])])
+        slot.activate(spaceId: sid("b"), animated: false)
         let before = activations(101) + activations(102)
 
         b.browserState.tabSwitchManager.handleStep(.forward, initiatingKey: nil)
@@ -127,11 +128,11 @@ final class TabSwitchAllSpacesTests: XCTestCase {
     }
 
     func testHistoryOnlyMergesAcrossTheSameProfileAndIncognitoState() {
-        let base = BrowserState(windowId: 1, localStore: store, spaceId: "a")
-        let sameProfile = BrowserState(windowId: 2, localStore: store, spaceId: "b")
-        let otherProfile = BrowserState(windowId: 3, localStore: store, profileId: "Other", spaceId: "b")
-        let incognito = BrowserState(windowId: 4, localStore: store, spaceId: "b", isIncognito: true)
-        let agent = BrowserState(windowId: 5, localStore: store, spaceId: "b", isAgentSpace: true)
+        let base = BrowserState(windowId: 1, localStore: store, spaceId: sid("a"))
+        let sameProfile = BrowserState(windowId: 2, localStore: store, spaceId: sid("b"))
+        let otherProfile = BrowserState(windowId: 3, localStore: store, profileId: "Other", spaceId: sid("b"))
+        let incognito = BrowserState(windowId: 4, localStore: store, spaceId: sid("b"), isIncognito: true)
+        let agent = BrowserState(windowId: 5, localStore: store, spaceId: sid("b"), isAgentSpace: true)
 
         XCTAssertTrue(TabSwitchManager.canMergeHistory(of: sameProfile, into: base))
         XCTAssertFalse(TabSwitchManager.canMergeHistory(of: otherProfile, into: base))

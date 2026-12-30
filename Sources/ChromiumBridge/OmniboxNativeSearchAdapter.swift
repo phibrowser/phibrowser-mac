@@ -150,6 +150,29 @@ final class OmniboxNativeSearchAdapter {
                     self.scheduleNativeRefresh()
                 }
             }.store(in: &subscriptions)
+        // The data core's integration branch: the bookmarks are the core's and
+        // change outside the store's writer (docs/phi-data-core.md, "The
+        // Bookmarks family"); each replacement of the omnibox's copy is read
+        // again as a write is.
+        NotificationCenter.default.publisher(for: OmniboxBookmarkSource.didReplaceNotification)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] note in
+                MainActor.assumeIsolated {
+                    guard let self, let source = note.object as? OmniboxBookmarkSource,
+                          source === self.state?.localStore.omniboxBookmarks else { return }
+                    self.scheduleNativeRefresh()
+                }
+            }.store(in: &subscriptions)
+        // The same for the core's Pins (step P2).
+        NotificationCenter.default.publisher(for: OmniboxPinSource.didReplaceNotification)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] note in
+                MainActor.assumeIsolated {
+                    guard let self, let source = note.object as? OmniboxPinSource,
+                          source === self.state?.localStore.omniboxPins else { return }
+                    self.scheduleNativeRefresh()
+                }
+            }.store(in: &subscriptions)
         NotificationCenter.default.publisher(for: LocalStore.willCloseNotification).sink { [weak self] note in
             MainActor.assumeIsolated {
                 guard let self, let store = note.object as? LocalStore,

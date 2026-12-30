@@ -33,7 +33,7 @@ browsing: doing so would mix local storage with account API, telemetry and other
 identity-bound side effects. Local-data callers use `localDataAccount`; remote
 identity callers require authenticated capabilities.
 
-During promotion, target ownership and receipt-aware window rebinding precede
+During promotion, target ownership and the rebinding of windows to the account's rows precede
 authenticated activation. Shared token publication, renewal and Sentinel startup
 wait for the signed-in commit. The only staged-token exception is the onboarding
 account-profile/Set Name channel, bounded by expected identity, onboarding phase
@@ -62,54 +62,55 @@ ordinary sign-in from account settings does not request it. Consume the intent
 only after the signed-in transition succeeds, so an unsuccessful or unrelated
 login cannot enable AI for Guest.
 
-## Migration transaction
+## Moving the guest's data
 
-Guest-to-account migration uses a staged source, journal and durable receipt.
-Identity mappings cover Profiles and Spaces so imported content and restored
-windows refer to the intended destination. A retry reuses the receipt rather than
-creating duplicate imported rows or switching to an unrelated target account.
+At a sign-in from Guest Mode the guest's data moves into the account. The data core moves the
+rows in one transaction; the app decides when, rebinds the windows and deletes the guest's
+directory. [The guest's data at a sign-in](../phi-data-core.md#the-guests-data-at-a-sign-in)
+holds the order, every answer and the recovery. The contracts that the rest of the app relies on:
 
-Target verification precedes destructive source cleanup. A failure before target
-import can restore writable Guest access; a failure after import may require
-recovery against the same target with the source sealed. Do not treat all
-migration failures as safe to restart from a fresh snapshot.
+- The data is in the account's store before the account is published, so no window shows the
+  account without it.
+- A sign-in never waits for data that cannot move now, and never fails for it. What is owed moves
+  when the account's store is ready, at this launch or a later one. The one exception comes before
+  anything moves: when the guest's own last edits cannot be stored, the sign-in is given up and Guest
+  Mode goes on, because closing the guest would lose them.
+- Data is never moved into an account that the guest did not sign in to. One small record outside
+  both directories, `guestTransfer/pending.json`, names the account of the sign-in.
+- After a quit the account's store, not the app, says whether the data moved. Guest Mode settles
+  that before it opens the guest's store again, so data that is in the account is not shown twice.
+  When it cannot be settled, the guest's data is the guest's own from then on, and nothing moves or is
+  deleted before a new sign-in from Guest Mode. If that sign-in is to another account, the data is in
+  both; that double is accepted, because it loses nothing.
+- The guest's edits are in its store before the store is closed for the move, and the account's store
+  knows the device's Profiles before anything moves.
+- While the move is owed, open pages keep what they were opened from without showing it, and follow
+  the account's row when it arrives. Following a row never closes another window.
+- Data that cannot move stays in the guest's store, is shown by Guest Mode, and the user is told.
+- The guest's directory is deleted only after the core retired the guest's store and the windows
+  were rebound. The page of a Pin that did not move becomes an ordinary tab.
 
-Do not equate signed-in commit with successful deletion of every source file.
-Once target import and window rebinding are durable, a source-cleanup failure
-can complete sign-in with deferred cleanup recorded in the identity-bound
-journal. Keep that cleanup retryable rather than rolling the user back to Guest
-after the destination has become authoritative.
+Publishing the account includes rebinding Space presentations and remapping selection, open tabs
+and their bookmarks and Pins through the transfer's mappings. Retained UI objects must not keep
+rows of the closed guest store. Delayed edits retain their originating store identity; see
+[store lifetime](space-store-lifetime.md).
 
-Soft-deleted URL rules are excluded on both sides. They represent pending sync
-tombstones in authenticated stores, not live Guest content to resurrect.
+## What moves
 
-Publishing the destination account includes rebinding Space presentations and
-remapping selection through the migration receipt. Retained UI objects must not
-keep invalid SwiftData records from the closed Guest store. Delayed edits retain
-their originating store identity; see [store lifetime](space-store-lifetime.md).
+Chromium Profiles are shared by the guest and the account: cookies, history, sessions, extensions
+and passwords stay where they are and are not copied.
 
-## Migration scope and conflicts
-
-The migration copies native content while retaining the existing Chromium
-Profiles. It is not an account-directory clone or a fresh browsing identity.
-
-| Data | Migration rule |
+| Data | Rule |
 | --- | --- |
-| Native Profile references, Spaces, bookmarks/folders, active pin collections and split pairs, URL rules, Space themes | Import with durable identifier mappings |
-| Chromium cookies, history, sessions, extensions and passwords | Remain in the existing Chromium Profile; do not copy them as native account data |
-| Credentials, account/AI/connector caches, feedback outbox and attachments | Excluded |
-| Stale normal-tab rows, window restore snapshots, account shortcuts and whole account-defaults files | Excluded; migrate only the explicit native snapshot fields |
+| Profile references, Spaces with their themes, bookmarks and folders, Pins and splits, URL rules | Moved by the core with mappings |
+| Screenshots of the Library | Moved by the app |
+| The guest's settings and Pin scope | Not moved: the account's win |
+| Archived tabs, credentials, AI and connector caches, feedback drafts, window restore snapshots, shortcuts and other account defaults | Not moved; deleted with the guest's directory |
 
-Target content comes first and existing target settings and pinned scope win.
-Reuse matching Profile identifiers; map the Guest default Space to the target
-default Space and append custom Spaces with deterministic collision mappings.
-Put Guest default-Space bookmarks in one **Imported from Guest** folder; preserve
-custom-Space trees. Do not deduplicate bookmarks by URL or title. Pins use
-lineage, content and split signatures under the destination scope rather than
-URL-only deduplication. In Space scope, the snapshot also retains dormant
-Profile-scope pins selected by the migration policy. Target URL rules win
-conflicts for the same mapped destination, normalized host and path prefix;
-other live rules append.
+The guest's default Space goes into the account's: its bookmarks land in one **Imported from Guest**
+folder, and custom Spaces are appended. Bookmarks are not deduplicated by URL or title. A pinned tab
+whose content equals one of the account's becomes one with it. An account's URL rule wins over the
+guest's for the same address. The core's `docs/guest-transfer.md` owns these rules.
 
 Quiesce excluded asynchronous writers during the transition. When there is no
 local-data owner, falling back to `defaultAccount` could recreate the removed
@@ -124,10 +125,11 @@ Guest directory.
 - [Launch and service boundary](../../Sources/Application/AppController.swift)
 - [Sentinel launch policy](../../Sources/Application/SentinelHelper.swift)
 - [Guest confirmation](../../Sources/UserInterface/Onboarding/Login/GuestPrivacyConfirmationViewController.swift)
-- [Migration, journal and receipt](../../Sources/LocalStorage/GuestDataMigration.swift)
-- [Migration tests](../../Tests/PhiBrowserTests/GuestDataMigrationTests.swift)
+- [The transfer's order, record and answers](../../Sources/DataCore/DataCoreGuestTransfer.swift)
+- [The app's side of it](../../Sources/DataCore/DataCoreGuestSignIn.swift)
+- [An unfinished import of an earlier version](../../Sources/DataCore/DataCoreLegacyGuestJournal.swift)
+- [Transfer tests](../../Tests/DataCoreAdapter/Tests/DataCoreAdapterTests/GuestTransferTests.swift)
 
-Use disposable stores to verify colliding identities, interrupted import, retries,
-target changes, source cleanup, soft-deleted rules and window selection after
-rebinding. A successful row-copy test does not establish the credential cleanup
-or real-window acceptance paths.
+The hostless tests cover interruption, retries, another target account, answers of the core and the
+removal. They do not establish the credential cleanup, the windows after the rebind, or a sign-in on
+a real device.

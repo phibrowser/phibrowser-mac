@@ -68,12 +68,11 @@ final class ReplaceSavedPageUndoCommand: SpaceUndoCommand {
 
     static func replace(_ target: SavedPageReplacement.Target, guid: String, page: SavedPageReplacement, includingTitle: Bool, in state: BrowserState) async {
         guard !includingTitle || page.replacementTitle != nil,
-              let row = state.localStore.getTab(by: guid), row.url != page.url else { return }
-        let overrideTitle = row.overrideTitle.flatMap { $0.isEmpty ? nil : $0 }
-        let oldTitle = target == .bookmark ? overrideTitle ?? row.title : row.title
+              let saved = savedValues(target, guid: guid, in: state),
+              saved.url != page.url else { return }
         let command = ReplaceSavedPageUndoCommand(
             target: target, guid: guid,
-            before: SavedPageReplacement.Values(url: row.url, title: includingTitle ? oldTitle : nil),
+            before: SavedPageReplacement.Values(url: saved.url, title: includingTitle ? saved.title : nil),
             after: SavedPageReplacement.Values(url: page.url, title: includingTitle ? page.replacementTitle : nil)
         )
         if await command.redo(in: SpaceUndoContext(browserState: state)) == .applied {
@@ -89,33 +88,51 @@ final class ReplaceSavedPageUndoCommand: SpaceUndoCommand {
         await apply(after, replacing: before, in: context)
     }
 
+    /// The saved address and title of the bookmark or Pin, read from the
+    /// account's bookmark and Pin facades; nil for a row that a replacement
+    /// does not take (a folder, a split, a row of another Space).
+    private static func savedValues(_ target: SavedPageReplacement.Target, guid: String,
+                                    in state: BrowserState) -> SavedPageReplacement.Values? {
+        switch target {
+        case .bookmark:
+            guard let row = state.localStore.bookmarkStore.record(id: guid),
+                  row.owner == state.bookmarkOwner, !row.isFolder, (row.secondaryUrl ?? "").isEmpty,
+                  let url = URL(string: row.url) else { return nil }
+            return SavedPageReplacement.Values(url: url, title: row.displayTitle)
+        case .pinnedTab:
+            guard let row = state.pinStore.record(id: guid),
+                  row.splitPartnerId == nil, row.splitPaneIds.isEmpty,
+                  let url = URL(string: row.url) else { return nil }
+            return SavedPageReplacement.Values(url: url, title: row.title)
+        }
+    }
+
+    /// Checks that the row still holds `expected`, then writes `value`
+    /// through the facade, so a replay never overwrites a later edit. The
+    /// writes of one facade run in order of submission.
     private func apply(_ value: SavedPageReplacement.Values, replacing expected: SavedPageReplacement.Values, in context: SpaceUndoContext) async -> SpaceUndoOutcome {
         guard let state = context.browserState else { return .failed }
-        let store = state.localStore
         let guid = SpaceUndoCenter.shared.ids.resolve(guid)
-        let profileId = context.profileId
-        let spaceId = context.spaceId
-        var pin: Tab?
-        if target == .pinnedTab, let db = store.mainContext,
-           let active = try? store.activePinnedTab(resolving: guid, profileId: profileId, spaceId: spaceId, in: db) {
-            pin = state.pinnedTabs.first { $0.guidInLocalDB == active.guid }
+        guard let saved = Self.savedValues(target, guid: guid, in: state),
+              saved.url == expected.url, expected.title == nil || saved.title == expected.title else {
+            return .invalid
         }
+        let pin = target == .pinnedTab ? state.pinnedTabs.first { $0.guidInLocalDB == guid } : nil
         // Store notifications can include older snapshots before this write is published.
         let destination = value.url.absoluteString
         pin?.pendingSavedURLReplacements.append(destination)
-        var applied = false
-        defer {
-            if !applied, let index = pin?.pendingSavedURLReplacements.lastIndex(of: destination) {
-                pin?.pendingSavedURLReplacements.remove(at: index)
-            }
+        let taken: Bool
+        switch target {
+        case .bookmark:
+            taken = await state.localStore.bookmarkStore.perform(
+                .edit(id: guid, owner: state.bookmarkOwner, BookmarkEdit(title: value.title, url: destination))).isTaken
+        case .pinnedTab:
+            taken = await state.pinStore.perform(
+                .edit(id: guid, at: state.pinPlace, PinEdit(url: destination, title: value.title))).isTaken
         }
-        do {
-            applied = try await store.replaceSavedPage(target, guid: guid, profileId: profileId, spaceId: spaceId,
-                                                     expected: expected, replacement: value)
-            return applied ? .applied : .invalid
-        } catch {
-            AppLogError("Failed to replace saved page: \(error)")
-            return .failed
+        if !taken, let index = pin?.pendingSavedURLReplacements.lastIndex(of: destination) {
+            pin?.pendingSavedURLReplacements.remove(at: index)
         }
+        return taken ? .applied : .invalid
     }
 }

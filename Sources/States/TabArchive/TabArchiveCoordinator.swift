@@ -142,6 +142,12 @@ final class TabArchiveCoordinator {
         !ApplicationState.shared.isGuestAccountPromotionInProgress && !ApplicationState.shared.isGuestMigrationRecoveryInProgress
     }
 
+    /// The account's Spaces as the core's read model holds them.
+    @MainActor
+    private static func spaces(of store: LocalStore) -> [Space] {
+        SpaceManager.shared.storeSpaces(of: store.account)
+    }
+
     private func normalTabIds(in state: BrowserState) -> Set<Int> {
         Set(state.agentTabInventory().filter { $0.kind == "normal" }.map(\.tab.guid))
     }
@@ -166,7 +172,7 @@ final class TabArchiveCoordinator {
 
     /// The Space the Kiosk's Open in Space would use; it must belong to the Kiosk's Profile.
     private func kioskSourceSpace(of state: BrowserState, in store: LocalStore) -> Space? {
-        let spaces = store.getAllSpaces(profileId: state.profileId)
+        let spaces = Self.spaces(of: store).filter { $0.profileId == state.profileId }
         let preferred = (state as? KioskBrowserState)?.preferredSpaceId
         return spaces.first { $0.spaceId == preferred } ?? spaces.first { $0.spaceId == state.spaceId }
             ?? spaces.first { !SpaceManager.isIncognitoSpaceId($0.spaceId) && !AgentSpaceManager.shared.isAgentSpace($0.spaceId) }
@@ -209,7 +215,7 @@ final class TabArchiveCoordinator {
               !members.contains(where: { pendingTabIds.contains($0.guid) || protected($0, in: state) }),
               isCurrent(store) else { return nil }
         let space = state.isKioskWindow ? kioskSourceSpace(of: state, in: store)
-            : store.getAllSpaces().first { $0.spaceId == state.spaceId }
+            : Self.spaces(of: store).first { $0.spaceId == state.spaceId }
         guard space != nil || !state.isKioskWindow else { return nil }
         let record = TabArchiveRecord(id: UUID().uuidString, archivedAt: Date(),
             lastActiveAt: lastActiveAt(of: members, in: state), sourceProfileId: state.profileId,
@@ -549,7 +555,7 @@ final class TabArchiveCoordinator {
         }
         guard isCurrent(store), let profileId = records.first?.sourceProfileId,
               records.allSatisfy({ $0.sourceProfileId == profileId }) else { throw ArchiveError.unavailable }
-        guard store.getAllSpaces().contains(where: { $0.spaceId == spaceId && $0.profileId == profileId }),
+        guard Self.spaces(of: store).contains(where: { $0.spaceId == spaceId && $0.profileId == profileId }),
               !AgentSpaceManager.shared.isAgentSpace(spaceId) else { throw ArchiveError.destinationMissing }
         let windowId: Int = try await withCheckedThrowingContinuation { continuation in
             SpaceManager.shared.openWindow(forSpaceId: spaceId, activate: true) { id, _, _ in

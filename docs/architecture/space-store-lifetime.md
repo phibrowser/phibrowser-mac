@@ -26,12 +26,12 @@ Before the final queued operation closes a store, LocalStore synchronously posts
 `willCloseNotification` on the main actor. Space and rule publishers complete;
 SpaceManager cancels its subscriptions and retires its binding generation.
 Already queued deliveries check that generation before publishing. Presentation
-and window slots remain alive during Guest import, while user mutations and
+and window slots remain alive during a guest's transfer, while user mutations and
 user-initiated Space activation are suspended.
 
 Binding the target account synchronously replaces both Space and rule lists,
 even when empty. During Guest promotion, automatic fallback selection waits for
-the existing account-transition coordinator to apply the migration receipt's
+the existing account-transition coordinator to apply the transfer's
 Space and Profile mappings. Window replacement also remaps active, last regular,
 and pending Space identifiers before the target controller registers. A restored
 Guest store is bound through the same path with a new store identifier.
@@ -39,8 +39,6 @@ Guest store is bound through the same path with a new store identifier.
 `SpaceStoreLifetimeTests` exercise retained reads after actual store closure,
 observable updates, account replacement, empty targets, rollback reopening,
 stale edits, queued old saves, and publisher termination.
-`GuestDataMigrationTests` also execute a real migration with colliding Space IDs
-and verify the target presentation and receipt-based selection.
 
 This boundary does not change the SwiftData schema or replace window-scoped
 BrowserState ownership. Other persistent model types still require their own

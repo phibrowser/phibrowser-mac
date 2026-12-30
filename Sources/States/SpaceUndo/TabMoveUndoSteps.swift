@@ -163,7 +163,7 @@ final class PinnedPresenceUndoCommand: SpaceUndoCommand {
         guard !state.tabs.contains(where: { $0.guidInLocalDB == guid }) else { return .invalid }
         self.guid = guid
         fields = PinnedRecordFields(record)
-        state.localStore.removePinnedTab(record, profileId: state.profileId, spaceId: state.spaceId)
+        state.pinStore.submit(.deletePanes(ids: [guid], at: state.pinPlace))
         return .applied
     }
 
@@ -171,10 +171,11 @@ final class PinnedPresenceUndoCommand: SpaceUndoCommand {
         guard let state = context.browserState else { return .failed }
         guard let fields, let url = fields.url, !url.isEmpty else { return .invalid }
         let history = SpaceUndoCenter.shared.ids
-        let newGuid = UUID().uuidString
-        let standIn = Tab(guid: -1, url: url, isActive: false, index: 0, title: fields.title, customGuid: nil)
-        state.localStore.moveOrCreatePinnedTab(standIn, after: state.pinnedAnchorForUndo(anchorGuid, index: index),
-                                               profileId: state.profileId, spaceId: state.spaceId, newGuid: newGuid)
+        // The Pin facade answers the new Pin's ID at submission.
+        let ticket = state.pinStore.submit(.create(PinUnitContent([PinContent(url: url, title: fields.title)]),
+                                                   at: state.pinPlace,
+                                                   position: .after(state.pinnedAnchorForUndo(anchorGuid, index: index))))
+        guard let newGuid = ticket.ids.first else { return .failed }
         history.alias(guid, to: newGuid)
         guid = newGuid
         return .applied

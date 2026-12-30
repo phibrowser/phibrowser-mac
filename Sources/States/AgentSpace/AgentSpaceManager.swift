@@ -604,6 +604,9 @@ final class AgentSpaceManager: ObservableObject {
             completion(existing.profileId)
             return
         }
+        // Made on the device and marked agent-only before the list is
+        // published, so the data core takes it in as device-only and never
+        // into the account (docs/phi-data-core.md, "Device-only Profiles").
         ProfileManager.shared.createProfile(displayName: reservedName, agentOnly: true) { newId in
             if let newId {
                 PhiPreferences.AgentSpaces.agentFallbackProfileId = newId

@@ -33,6 +33,7 @@ final class BookmarkFaviconOriginNavigationTests: XCTestCase {
     }
 
     override func tearDownWithError() throws {
+        CoreBackedStore.closeAllBlocking()
         for directory in tempDirectories {
             try? FileManager.default.removeItem(at: directory)
         }
@@ -312,10 +313,7 @@ final class BookmarkFaviconOriginNavigationTests: XCTestCase {
             .appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         tempDirectories.append(directory)
-        let store = LocalStore(
-            account: Account(userID: UUID().uuidString),
-            storeDirectoryURL: directory
-        )
+        let store = try CoreBackedStore.makeBlocking().store
         return BookmarkOriginRecordingBrowserState(
             windowId: 7,
             localStore: store,
@@ -329,19 +327,10 @@ final class BookmarkFaviconOriginNavigationTests: XCTestCase {
         url: String,
         secondaryURL: String? = nil
     ) throws -> Bookmark {
-        state.localStore.createBookmark(
-            url: url,
-            title: "Bookmark",
-            profileId: state.profileId,
-            parentId: nil,
-            guid: guid,
-            spaceId: state.spaceId,
-            secondaryUrl: secondaryURL
-        )
-        XCTAssertTrue(waitUntil {
-            state.bookmarkManager.bookmark(withGuid: guid) != nil
-        })
-        return try XCTUnwrap(state.bookmarkManager.bookmark(withGuid: guid))
+        // Seeded through the core (step T); the core gives the bookmark its
+        // ID, so `guid` only names the case.
+        let id = try CoreBackedStore.bookmark(in: state, url: url, secondaryUrl: secondaryURL)
+        return try XCTUnwrap(state.bookmarkManager.bookmark(withGuid: id))
     }
 
     private func waitUntil(

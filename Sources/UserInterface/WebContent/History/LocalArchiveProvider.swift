@@ -101,7 +101,8 @@ final class LocalArchiveProvider: NativeArchiveProviding {
 
     private func liveSpaces(profileID: String) -> [String: ArchiveSpace] {
         var result: [String: ArchiveSpace] = [:]
-        for space in store.getAllSpaces(profileId: profileID) {
+        // The account's Spaces as the core's read model holds them.
+        for space in SpaceManager.shared.storeSpaces(of: store.account) where space.profileId == profileID {
             result[space.spaceId] = ArchiveSpace(id: space.spaceId, name: space.name)
         }
         return result

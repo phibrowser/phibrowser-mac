@@ -415,10 +415,9 @@ extension BrowserState {
             return
         }
         let layout = pinnedSplitLayout(dbGuids: dbGuids)
-        clearPinnedSplit(dbGuids: dbGuids)
-        for record in records {
-            localStore.removePinnedTab(record, profileId: profileId, spaceId: spaceId)
-        }
+        clearPinnedSplitInMemory(dbGuids: dbGuids)
+        // The whole unit, in one write.
+        pinStore.submit(.delete(ids: dbGuids, at: pinPlace))
         openURLsAsSplit(urls, insertionIndex: insertionIndex, layout: layout,
                         paneIcons: records.map(\.customIcon))
     }
@@ -1023,7 +1022,7 @@ extension BrowserState {
 
         // Captured before any record goes away or moves.
         let members = Set(orderedDBs + removedDBs)
-        var anchor: String? = pinnedTabs
+        let anchor: String? = pinnedTabs
             .firstIndex(where: { $0.guidInLocalDB.map(members.contains) ?? false })
             .flatMap { $0 > 0 ? pinnedTabs[$0 - 1].guidInLocalDB : nil }
         let listedDBs = pinnedTabs.compactMap { tab -> String? in
@@ -1032,20 +1031,18 @@ extension BrowserState {
         }
 
         if !removedDBs.isEmpty {
-            let removedRecords = removedDBs.compactMap { db in
-                pinnedTabs.first(where: { $0.guidInLocalDB == db })
+            let removedRecordIds = removedDBs.filter { db in
+                pinnedTabs.contains(where: { $0.guidInLocalDB == db })
             }
-            clearPinnedSplit(dbGuids: removedDBs)
-            for record in removedRecords {
-                localStore.removePinnedTab(record, profileId: profileId, spaceId: spaceId)
+            clearPinnedSplitInMemory(dbGuids: removedDBs)
+            // These panes alone; the rest of the unit stays and is saved below.
+            if !removedRecordIds.isEmpty {
+                pinStore.submit(.deletePanes(ids: removedRecordIds, at: pinPlace))
             }
         }
         if listedDBs != orderedDBs {
-            for db in orderedDBs {
-                guard let record = pinnedTabs.first(where: { $0.guidInLocalDB == db }) else { continue }
-                localStore.moveOrCreatePinnedTab(record, after: anchor, profileId: profileId, spaceId: spaceId)
-                anchor = db
-            }
+            let moving = orderedDBs.filter { db in pinnedTabs.contains(where: { $0.guidInLocalDB == db }) }
+            pinStore.submit(.move(ids: moving, at: pinPlace, position: .after(anchor)))
         }
         if orderedDBs.count >= 2 {
             persistPinnedSplit(dbGuids: orderedDBs, layout: group.layout)
@@ -1299,21 +1296,22 @@ extension BrowserState {
                 }
             }
         }
-        var dbGuids: [String] = []
-        var anchor = anchorGuid
-        for pane in panes {
-            guard let db = moveNormalTabToPinned(pane,
-                                                 after: anchor,
-                                                 selectAfterMove: pane.isActive) else {
-                return nil
-            }
+        // One unit with its layout; the store answers every pane's ID at once,
+        // and each pane binds its ID in this turn.
+        let layout = splits[groupIndex].layout
+        let ticket = pinStore.submit(.create(
+            PinUnitContent(panes.map { PinContent(url: $0.url ?? "", title: $0.title) }, layout: layout.rawValue),
+            at: pinPlace, position: .after(anchorGuid)))
+        let dbGuids = ticket.ids
+        guard dbGuids.count == panes.count else { return nil }
+        carryPinIcons(panes.map(\.customIcon), to: ticket)
+        for (pane, db) in zip(panes, dbGuids) {
+            bindNewPinIdentifier(db, to: pane)
             pane.isPinned = true
-            dbGuids.append(db)
-            anchor = db
         }
         updateNormalTabs()
 
-        persistPinnedSplit(dbGuids: dbGuids, layout: splits[groupIndex].layout)
+        patchPinnedSplitInMemory(dbGuids: dbGuids, layout: layout)
         recordSplitPin(group, as: dbGuids, after: anchorGuid, normalIndex: normalIndex)
         return dbGuids
     }
@@ -1358,7 +1356,17 @@ extension BrowserState {
     /// landing.
     func persistPinnedSplit(dbGuids: [String], layout: SplitLayout) {
         guard dbGuids.count >= 2, dbGuids.allSatisfy({ !$0.isEmpty }) else { return }
-        localStore.updatePinnedSplit(guids: dbGuids, layout: layout.rawValue)
+        pinStore.submit(.setSplit(ids: dbGuids, layout: layout.rawValue))
+        patchPinnedSplitInMemory(dbGuids: dbGuids, layout: layout)
+    }
+
+    /// The in-memory half of `persistPinnedSplit`, and of every write of this
+    /// window that links a split through the Pin facade (`create` of a unit,
+    /// `pinBookmark`, `deletePanes` that relinks the rest): it also records the
+    /// write as in flight (`pinnedSplitWritesInFlight`), so the reconcile keeps
+    /// the open split until the store shows it.
+    func patchPinnedSplitInMemory(dbGuids: [String], layout: SplitLayout) {
+        guard dbGuids.count >= 2 else { return }
         markPinnedSplitWritesInFlight(dbGuids: dbGuids, members: dbGuids, layout: layout)
         for (index, db) in dbGuids.enumerated() {
             guard let record = pinnedTabs.first(where: { $0.guidInLocalDB == db }) else { continue }
@@ -1369,14 +1377,20 @@ extension BrowserState {
     }
 
     /// Drop the persisted link from a pinned split's records, in memory and in
-    /// the store, ahead of removing or reusing them.
+    /// the store, ahead of reusing them.
     func clearPinnedSplit(dbGuids: [String]) {
+        clearPinnedSplitInMemory(dbGuids: dbGuids)
+        pinStore.submit(.clearSplit(ids: dbGuids))
+    }
+
+    /// The in-memory half of `clearPinnedSplit`, for records whose rows a
+    /// deletion removes.
+    func clearPinnedSplitInMemory(dbGuids: [String]) {
         for db in dbGuids {
             guard let record = pinnedTabs.first(where: { $0.guidInLocalDB == db }) else { continue }
             record.splitPartnerGuid = nil
             record.splitPaneGuids = []
         }
-        localStore.clearPinnedSplit(guids: dbGuids)
     }
 
     func pinnedSplitLayout(dbGuids: [String]) -> SplitLayout {
@@ -1387,7 +1401,7 @@ extension BrowserState {
 
     func updatePinnedSplitLayout(dbGuids: [String], layout: SplitLayout) {
         guard dbGuids.allSatisfy({ !$0.isEmpty }) else { return }
-        localStore.updatePinnedSplitLayout(guids: dbGuids, layout: layout.rawValue)
+        pinStore.submit(.setSplitLayout(ids: dbGuids, layout: layout.rawValue))
         markPinnedSplitWritesInFlight(dbGuids: dbGuids, members: nil, layout: layout)
         for db in dbGuids {
             pinnedTabs.first(where: { $0.guidInLocalDB == db })?.splitLayout = layout
@@ -1682,18 +1696,10 @@ extension BrowserState {
         // `consumePendingSplitPartner` (`placeTabAdjacent`) will reposition
         // the panes together once the new tab arrives.
         movePinnedTabOut(pinnedGuid: pinnedGuid, to: 0)
-        // Recreate an unopened pinned record at the original slot. A bare
-        // Tab carrying just url+title is enough — `moveOrCreatePinnedTab`
-        // mints a fresh DB guid and persists it as a closed pinned entry.
-        let placeholder = Tab(url: placeholderURL,
-                              isActive: false,
-                              index: pinnedIndex,
-                              title: placeholderTitle)
-        localStore.moveOrCreatePinnedTab(placeholder,
-                                         after: afterGuid,
-                                         profileId: profileId,
-                                         spaceId: spaceId,
-                                         newGuid: UUID().uuidString)
+        // Recreate an unopened pinned record at the original slot: a new Pin
+        // with the committed URL and title, persisted as a closed pinned entry.
+        pinStore.submit(.create(PinUnitContent([PinContent(url: placeholderURL, title: placeholderTitle)]),
+                                at: pinPlace, position: .after(afterGuid)))
     }
 
     /// Normalizes `tabId` into the plain opened tab list: unpins a pinned
@@ -1780,30 +1786,26 @@ extension BrowserState {
         }
         guard records.count == dbGuids.count, placeholders.allSatisfy({ !$0.url.isEmpty }) else { return }
         // Captured before the unpin removes these records and shifts indices.
-        var anchor: String? = firstIndex > 0 ? pinnedTabs[firstIndex - 1].guidInLocalDB : nil
+        let anchor: String? = firstIndex > 0 ? pinnedTabs[firstIndex - 1].guidInLocalDB : nil
 
+        // The unpin deletes the unit of the live panes; the closed panes'
+        // rows are named as well, in case the store does not link them.
         unpinSplitPanesIntoNormalList(dbGuids: liveDBGuids, insertIndex: 0)
         let closedRecords = records.filter { record in
             !liveDBGuids.contains(record.guidInLocalDB ?? "")
         }
-        clearPinnedSplit(dbGuids: closedRecords.compactMap(\.guidInLocalDB))
-        for record in closedRecords {
-            localStore.removePinnedTab(record, profileId: profileId, spaceId: spaceId)
+        let closedIds = closedRecords.compactMap(\.guidInLocalDB)
+        clearPinnedSplitInMemory(dbGuids: closedIds)
+        if !closedIds.isEmpty {
+            pinStore.submit(.delete(ids: closedIds, at: pinPlace))
         }
 
-        var placeholderGuids: [String] = []
-        for placeholder in placeholders {
-            let newGuid = UUID().uuidString
-            let tab = Tab(url: placeholder.url, isActive: false, index: firstIndex, title: placeholder.title)
-            localStore.moveOrCreatePinnedTab(tab,
-                                             after: anchor,
-                                             profileId: profileId,
-                                             spaceId: spaceId,
-                                             newGuid: newGuid)
-            placeholderGuids.append(newGuid)
-            anchor = newGuid
-        }
-        persistPinnedSplit(dbGuids: placeholderGuids, layout: group.layout)
+        // The closed split: one unit with the layout, answered IDs at once.
+        let ticket = pinStore.submit(.create(
+            PinUnitContent(placeholders.map { PinContent(url: $0.url, title: $0.title) },
+                           layout: group.layout.rawValue),
+            at: pinPlace, position: .after(anchor)))
+        patchPinnedSplitInMemory(dbGuids: ticket.ids, layout: group.layout)
     }
 
     /// Forms a split between a bookmark and `partnerTabId`. If the

@@ -15,6 +15,9 @@ APPCAST_PATH = mac-nightly/appcast
 // Build Settings for Release
 SWIFT_COMPILATION_MODE = wholemodule
 SWIFT_ACTIVE_COMPILATION_CONDITIONS = $(inherited) NIGHTLY_BUILD
-// The data core import check (Shared.xcconfig, docs/data-core-import-check.md)
+// Read by the release tooling, by nothing in the build: this exact line tells it
+// to install the pinned data core before it builds this configuration
+// (docs/phi-data-core.md, "Dependency"). The import check that the name comes
+// from is gone.
 PHI_DATA_CORE_IMPORT_CHECK = YES
 // SWIFT_OPTIMIZATION_LEVEL = -O

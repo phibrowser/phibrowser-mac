@@ -162,7 +162,7 @@ struct FeedbackDraft {
     let attachments: [FeedbackDraftAttachment]
     var previousSessionCrash: PreviousSessionCrashContext? = nil
     var inputSourceMetadata: [String: String] = [:]
-    /// `sync_*` keys from `SyncAttentionReporter.feedbackMetadata(now:)`, frozen at submission.
+    /// The `sync_phase` key of `FeedbackOutbox.currentSyncStatusMetadata()`, frozen at submission.
     var syncStatusMetadata: [String: String] = [:]
 }
 
@@ -214,6 +214,7 @@ enum FeedbackOutbox {
     static let zipPlanningBytes: Int64 = maxAttachmentBytes - 512 * 1024
     static let maxJobRetryCount = 5
     static let archiveStrategyVersion = 7
+    /// An import of a backup leaves it out by this name (`DataCoreResumableWork`).
     private static let directoryName = "feedbackOutbox"
     private static let manifestFilename = "manifest.json"
     private static let systemLogsFilename = "system_logs.txt"
@@ -1233,15 +1234,22 @@ enum FeedbackOutbox {
         }
     }
 
-    /// The sync status keys for a report: the running helper's reporter, or Not started when sync
-    /// is not running. Enum raw values and counts only.
+    /// The sync status key for a report (docs/phi-data-core.md, "The removal of the legacy
+    /// layers"): the core's sync state of the mounted store (`DataCoreSyncState`, by its case
+    /// name: notStarted, unlocking, resolving, ready, waiting, needsJoin, notSignedIn,
+    /// deviceKeyMissing, stopped or deviceKeyUnavailable), `notStarted` without one. An enum
+    /// name only.
     @MainActor
-    static func currentSyncStatusMetadata(now: Date = Date()) -> [String: String] {
-        guard let helper = PhiChromiumCoordinator.shared.syncHelper, helper.isRunning,
-              let reporter = helper.attentionReporter else {
-            return ["sync_phase": SyncSummaryPhase.notStarted.rawValue]
+    static func currentSyncStatusMetadata() -> [String: String] {
+        let core = AccountController.shared.localDataAccount?.dataCore
+        let state = core?.syncStatus.state ?? .notStarted
+        var metadata = ["sync_phase": String(describing: state)]
+        // Step M8: what the store held at the last sync report, as counts per
+        // reason name; absent before the first report of the mount.
+        if let held = core?.heldInput.summary {
+            metadata.merge(held.feedbackMetadata) { current, _ in current }
         }
-        return reporter.feedbackMetadata(now: now)
+        return metadata
     }
 
     @MainActor

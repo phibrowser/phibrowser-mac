@@ -16,6 +16,7 @@ import Sparkle
 import WebKit
 import Settings
 import PostHog
+import PhiDataCore
 
 @objc class AppController: NSObject, NSApplicationDelegate {
     @IBOutlet var window: NSWindow!
@@ -161,7 +162,15 @@ import PostHog
         
         ChromiumLauncher.sharedInstance().bridge?.applicationDidFinishLaunching(notification)
         hasFinishedLaunching = true
-        MainActor.assumeIsolated { tabArchiveCoordinator.start() }
+        // The data core (docs/phi-data-core.md) is linked in every build. This
+        // call is stateless and opens no store.
+        if let core = try? CoreClient.info() {
+            AppLogInfo("[PhiDataCore] linked: ABI \(core.abiMajor).\(core.abiMinor), host schema \(core.hostSchema), data schema \(core.dataSchema)")
+        }
+        MainActor.assumeIsolated {
+            tabArchiveCoordinator.start()
+            PhiUserDataFolder.removeLeftovers()
+        }
         #if PHI_OSS_BUILD
         ChromiumLauncher.sharedInstance().bridge?.setMetricsReportingEnabled(false) { effectiveEnabled in
             if effectiveEnabled {
@@ -178,12 +187,6 @@ import PostHog
             observeProfileSpaceCountsForAnalytics()
             AdaptiveDarkModePreference.updateEnabledMirror()
         }
-        #if PHI_DATA_CORE_IMPORT_CHECK
-        // The background check of whether the signed-in account's legacy
-        // store would import into the data core; it reports only through
-        // PostHog (docs/data-core-import-check.md).
-        DataCoreImportCheckScheduler.shared.start(postHogConfigured: isPostHogConfigured)
-        #endif
         SentinelTelemetryConsentPublisher.shared.start()
         #endif
         
@@ -417,6 +420,10 @@ import PostHog
         }
         MemoryUsageMonitor.shared.stop()
         AgentCDPListener.shared.stop()
+        // Every core mount closes before the process exits, bounded as the
+        // clear-data path is (docs/phi-data-core.md, "Closing at termination").
+        let closed = AccountDataCore.closeAllAtTermination(within: DataCoreDataGuards.closeBeforeClearing)
+        AppLogInfo("[PhiDataCore] mounts closed at termination: \(closed ? "all" : "not within the bound")")
         if let chromiumBridge {
             chromiumBridge.applicationWillTerminate(notification)
         } else {

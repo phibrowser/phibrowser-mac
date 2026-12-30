@@ -240,7 +240,7 @@ extension BrowserState {
                             focus: { [weak self] in
                                 guard let self else { return }
                                 MainActor.assumeIsolated { self.clearGroupOverview() }
-                                self.localStore.updateLastSeen(bookmark.guid)
+                                self.localStore.bookmarkStore.submit(.markSeen(id: bookmark.guid, at: Date()))
                                 pane.webContentWrapper?.setAsActiveTab()
                             },
                             matchesCurrent: { $0.guid == pane.guid }

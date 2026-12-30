@@ -1155,12 +1155,12 @@ extension AppController {
             return
         }
         for profile in deletable {
-            // Store-read, not the `spaces` cache — see `isProfileInUse`.
-            let inUse = SpaceManager.shared.isProfileInUse(profile.profileId)
+            // Step R5: a Profile in use by a Space is deletable (its Spaces go
+            // with it); one with an open deletion says so.
             let title: String
-            if inUse {
+            if MainActor.assumeIsolated({ ProfileDeletionFlow.isBeingDeleted(profile.profileId) }) {
                 title = String(
-                    format: NSLocalizedString("app.spacesMenu.deleteProfile.inUseLabel", value: "%@ — in use by a Space", comment: "Spaces menu - Delete Profile row label for a profile bound to a Space"),
+                    format: NSLocalizedString("app.spacesMenu.deleteProfile.beingDeletedLabel", value: "%@ — being deleted", comment: "Spaces menu - Delete Profile row label for a profile whose deletion is open"),
                     profile.displayName
                 )
             } else {
@@ -1179,7 +1179,7 @@ extension AppController {
 
     @MainActor @objc func newProfile(_ sender: Any?) {
         guard let name = ProfileNameFieldValidator.presentCreate() else { return }
-        ProfileManager.shared.createProfile(displayName: name) { _ in }
+        ProfileManager.shared.addProfile(displayName: name) { _ in }
     }
 
     @MainActor @objc func deleteSelectedProfile(_ sender: Any?) {
@@ -1731,7 +1731,8 @@ extension AppController {
 
         // Menu actions are dispatched on the main thread.
         let spaceName = MainActor.assumeIsolated {
-            state.localStore.getAllSpaces()
+            // The store's Spaces (the core's on this branch).
+            SpaceManager.shared.storeSpaces(of: state.localStore.account)
                 .first { $0.spaceId == state.spaceId }?.name ?? "Default"
         }
 
@@ -1884,6 +1885,20 @@ extension AppController {
                 return
             }
             guard response == .alertFirstButtonReturn else {
+                return
+            }
+            // Guard T1 (docs/phi-data-core.md, "The data folder guards (G)"):
+            // no restore on this branch.
+            guard DataCoreDataGuards.restoresTimeMachineBackups else {
+                let refused = NSAlert()
+                refused.messageText = NSLocalizedString("app.timeMachineRestore.unavailable.title",
+                    value: "Restoring this backup isn’t available in this version",
+                    comment: "Time Machine restore - Alert title when this version refuses a restore")
+                refused.informativeText = NSLocalizedString("app.timeMachineRestore.unavailable.message",
+                    value: "Phi now keeps your data in a new format, and restoring an earlier copy could bring back data that no longer matches your account. Nothing was changed.",
+                    comment: "Time Machine restore - Alert message when this version refuses a restore")
+                refused.alertStyle = .informational
+                refused.runModal()
                 return
             }
 
@@ -2960,7 +2975,7 @@ extension AppController {
             profile.displayName
         )
         let pinnedTabScope = MainActor.assumeIsolated {
-            AccountController.shared.localDataAccount?.localStorage.pinnedTabScope() ?? .profile
+            AccountController.shared.localDataAccount?.localStorage.pinStore.displayedScope ?? .profile
         }
         let message: String
         switch pinnedTabScope {
@@ -3978,13 +3993,9 @@ extension AppController {
                   let profile = menuItem.representedObject as? PhiBrowserProfile else {
                 return false
             }
-            // Local references AND account references (§9.4): a Profile whose only
-            // Space lives on another Mac must not look deletable here either.
-            let localReference = SpaceManager.shared.isProfileInUse(profile.profileId)
-            let accountReference = MainActor.assumeIsolated {
-                PhiSpaceSyncState.shared.blocksProfileDeletion(localProfileId: profile.profileId)
-            }
-            return !localReference && !accountReference
+            // Step R5 (docs/phi-data-core.md): the core deletes the Profile's
+            // Spaces with it and its preview names every refusal.
+            return profile.profileId != LocalStore.defaultProfileId
         }
         let spacesActions: [Selector] = [
             #selector(newSpaceFromMenu(_:)),

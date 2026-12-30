@@ -91,7 +91,6 @@ Feature flag payloads are resolved through `ExperimentConfigProvider`. The live 
 | Flag key | Payload keys | Defaults | Allowed range | Consumer |
 | --- | --- | --- | --- | --- |
 | `auth0-refresh-timing` | `refresh_check_interval_seconds`, `refresh_urgent_window_seconds` | `3600`, `3600` | check interval: `300...86400`; urgent window: `300...604800` | `AuthManager` refresh timer and renew preflight |
-| `data-core-import-check` | none (boolean) | off: in a release build an unknown, unloaded or disabled flag keeps the check from running; the Canary build runs the check without asking the flag | — | `DataCoreImportCheckScheduler`; an operational switch, not an experiment, so it is read with `isFeatureEnabled(_:sendFeatureFlagEvent: false)` and records no exposure ([Data core import check](data-core-import-check.md)) |
 
 ## Events
 
@@ -150,11 +149,11 @@ are out of scope.
 | `bookmark_manager_opened` | A native Bookmark Manager page session starts | `Sources/UserInterface/WebContent/BookmarkManager/BookmarkManagerViewController.swift` |
 | `bookmark_manager_edited` | A Bookmark Manager page session ends after the user performed at least one edit; the event carries no bookmark or edit details | `Sources/UserInterface/WebContent/BookmarkManager/BookmarkManagerViewController.swift` |
 | `highlight_link_copied` | A highlight link is copied while `shortHighlightLinksEnabled` is enabled at callback time; includes only `is_short_link` (bool), covering short-link success and long-link fallback | `Sources/ChromiumBridge/PhiChromiumCoordinator.swift` |
-| `user_defaults_snapshot` | Launch-time snapshot of new-tab behavior, layout mode, edge-to-edge content (`edge_to_edge_content_enabled`; reads `edgeToEdgeWebContent`, default false), active process language (`app_language`), appearance, default browser, proactive suggestions, automatic current-tab context, short highlight links (`short_highlight_links_enabled`), Peek/Kiosk preferences, double-click tab renaming (`double_click_to_rename_tabs_enabled`, defaults to true and reports false whenever double-click closing is enabled), Group tabs opened from links (`auto_tab_groups_enabled`), and the content blocking switches (`block_ads_enabled`, `block_cookie_banners_enabled`, `block_trackers_enabled`; true when any profile has the switch on), Adaptive Tint (`adaptive_tint_enabled`; the switch for all websites, omitted until a launch has mirrored it), and sync: `sync_enabled` (always present; the pairing gate's `isPaired`, which reads this device's persisted `SyncPairingRecord` in account defaults `sync.pairingEnrollment`, as last mirrored into `metrics.sync.enabled`), `sync_paired_device_count` (active, unrevoked devices in the account as of this client's last device listing), `sync_account_profile_count` (account Profiles as of the last mapping pass), `sync_default_flagged_profile_count` (account Profiles whose envelope carries `default: true`, as of the last mapping pass; 2 or more is the two-defaults condition). Each count is omitted when unknown (never listed, a flag not yet read for every listed Profile, or sync not enabled); 0 is never a stand-in | `Sources/Application/AppControlle+LaunchInfo.swift`, `Sources/Sync/SyncLaunchAnalytics.swift` |
-| `sync_attention_entered` | A sync Needs attention problem has been present for 60 seconds; once per problem, persisted across launches. Properties `sync_context` (`phi` / `chromium` / `helper`), `sync_kind` (a `SyncKind` raw value or `none`), `sync_reason` (a `SyncAttentionReason` raw value) and `held_count` | `Sources/Sync/SyncAttentionReporter.swift` |
-| `sync_attention_snapshot` | An entered problem is still present 24 hours after entry or the last snapshot; the entry properties plus `age_seconds` since entry | `Sources/Sync/SyncAttentionReporter.swift` |
-| `sync_attention_cleared` | An entered problem has been absent for 60 seconds; the entry properties plus `duration_seconds` since entry and `cleared_by` (`resolved` / `upgrade`) | `Sources/Sync/SyncAttentionReporter.swift` |
-| `data_core_import_check_finished` | Builds with `PHI_DATA_CORE_IMPORT_CHECK` only: the background check of whether the signed-in account's legacy store would import into the data core ended, was skipped, or an earlier run never finished; at most once per account, app build and core revision. See [Data core import check](#data-core-import-check) | `Sources/DataCore/ImportCheck/DataCoreImportCheck.swift` |
+| `user_defaults_snapshot` | Launch-time snapshot of new-tab behavior, layout mode, edge-to-edge content (`edge_to_edge_content_enabled`; reads `edgeToEdgeWebContent`, default false), active process language (`app_language`), appearance, default browser, proactive suggestions, automatic current-tab context, short highlight links (`short_highlight_links_enabled`), Peek/Kiosk preferences, double-click tab renaming (`double_click_to_rename_tabs_enabled`, defaults to true and reports false whenever double-click closing is enabled), Group tabs opened from links (`auto_tab_groups_enabled`), and the content blocking switches (`block_ads_enabled`, `block_cookie_banners_enabled`, `block_trackers_enabled`; true when any profile has the switch on), Adaptive Tint (`adaptive_tint_enabled`; the switch for all websites, omitted until a launch has mirrored it), and sync: `sync_enabled` (always present; the pairing gate's `isPaired`, which reads this device's persisted `SyncPairingRecord` in account defaults `sync.pairingEnrollment`, as last mirrored into `metrics.sync.enabled`), `sync_paired_device_count` (active, unrevoked devices in the account as of this client's last device listing), `sync_account_profile_count` (account Profiles as of the last mapping pass), `sync_default_flagged_profile_count` (account Profiles whose envelope carries `default: true`, as of the last mapping pass; 2 or more is the two-defaults condition). Each count is omitted when unknown (never listed, a flag not yet read for every listed Profile, or sync not enabled); 0 is never a stand-in | `Sources/Application/AppControlle+LaunchInfo.swift`, `Sources/DataCore/DataCoreLaunchAnalytics.swift` (since the data core replaced the legacy sync engine only `sync_enabled` of the sync properties is sent; see `docs/phi-data-core.md`, "The launch snapshot (C1)") |
+| `sync_attention_entered` | A sync Needs attention problem has been present for 60 seconds; once per problem, persisted across launches. Properties `sync_context` (`phi` / `chromium` / `helper`), `sync_kind` (a `SyncKind` raw value or `none`), `sync_reason` (a `SyncAttentionReason` raw value) and `held_count`. No longer sent: the reporter was removed with the legacy sync engine (`docs/phi-data-core.md`, "The removal of the legacy layers") | `Sources/Sync/SyncAttentionReporter.swift` |
+| `sync_attention_snapshot` | An entered problem is still present 24 hours after entry or the last snapshot; the entry properties plus `age_seconds` since entry. No longer sent: the reporter was removed with the legacy sync engine (`docs/phi-data-core.md`, "The removal of the legacy layers") | `Sources/Sync/SyncAttentionReporter.swift` |
+| `sync_attention_cleared` | An entered problem has been absent for 60 seconds; the entry properties plus `duration_seconds` since entry and `cleared_by` (`resolved` / `upgrade`). No longer sent: the reporter was removed with the legacy sync engine (`docs/phi-data-core.md`, "The removal of the legacy layers") | `Sources/Sync/SyncAttentionReporter.swift` |
+| `data_core_import_finished` | An import of an account's (or the guest's) legacy store into the data core ended, or an earlier run of it never ended by itself; once for each different end per app build and source, not at every launch. See [Data core import](#data-core-import) | `Sources/DataCore/LegacyExport/DataCoreImportReport.swift` |
 | *Framework-originated events* | Received through the bridge delegate; see [Framework-originated events](#framework-originated-events) | `Sources/ChromiumBridge/ChromiumAnalyticsRelay.swift` |
 
 For `highlight_link_copied`, the fraction of events with `is_short_link = true`
@@ -210,41 +209,48 @@ macOS System Settings is not observable as a user action inside the running
 process; the next launch's `user_defaults_snapshot.app_language` reports the
 language actually active for that process.
 
-## Data core import check
+## Data core import
 
-`data_core_import_check_finished` reports one run of the
-[data core import check](data-core-import-check.md). It carries enum tags and
-counts only: never a title, address, name, identifier, path or account. Users
-with metrics reporting off are reported anonymously, as for every native event.
+`data_core_import_finished` reports how one attempt to import an account's
+legacy store into the data core ended ([Phi data core](phi-data-core.md), "The
+import of legacy data"). It carries numbers and closed names only: never a
+title, address, name, identifier, path or account, and nothing that says which
+Space or Profile. Users with metrics reporting off are reported anonymously, as
+for every native event. The build is told by the automatic `$app_namespace`
+(Canary or release) and `$app_version`.
 
-| Property | When | Values |
+One app build reports the same end of the same source once, however often the
+import is tried again: the end is `outcome`, with `last_step` for `failed`, and
+`failure`. A run that a sign-out or quit stopped in time reports nothing.
+
+| Property | When | Type and values |
 | --- | --- | --- |
-| `outcome` | always | `would_import`, `needs_repair`, `would_not_mount`, `source_unreadable`, `failed`, `store_busy`, `timed_out`, `no_legacy_data`, `skipped`, `interrupted` |
-| `check_version` | always | `2` (`1` before the dispositions and the comparison); raised when the check's logic or this event changes |
-| `core_revision`, `core_abi` | always | The pinned core revision (12 hex digits) and the linked library's ABI (`1.70`) |
-| `store_size_bucket` | not `interrupted` | `lt_1mb`, `1mb_10mb`, `10mb_100mb`, `100mb_1gb`, `ge_1gb`: the legacy store with its sidecars and sync files |
-| `skip_reason` | `skipped` | `low_disk_space`, `store_too_large` |
-| `duration_seconds` | a run | Seconds, one decimal |
-| `copy_attempts` | a run | Copies of the source taken until one held |
-| `refusal_<class>`, `refusal_total` | `needs_repair` | Count per refusal class of the core (`dangling_reference`, `wrong_kind`, `folder_cycle`, `duplicate_identity`, `default_space`, `unsupported_value`, `unplaced`, `profile_deletion_in_progress`, `pin_scope_migration_pending`, `pin_identity_divergent`, `sync_state_unsupported`) |
-| `refusal_details` | `would_import`, `needs_repair`, `would_not_mount` | The core's refusal detail: one string `"<reason>:<record kind>:<count>"` (decimal codes of `MigrationRefusalReason` and `MigrationRecordKind` in the pinned core's `include/phi_host.proto`, unknown codes by their number), sorted by reason then record kind, at most 64; empty when the build passed |
-| `refusal_details_truncated` | with `refusal_details` | `true` only when entries beyond 64 were cut |
-| `dispositions` | the core answered the build step | What the import would change or leave out: one string `"<reason>:<record kind>:<action>:<count>"` (codes of `MigrationRefusalReason`, `MigrationRecordKind` and `MigrationDispositionAction`), sorted by the codes, at most 64; empty for a healthy store |
-| `dispositions_truncated` | with `dispositions` | `true` only when entries beyond 64 were cut |
-| `shown_differences` | `would_import`, when the core compared | How what the import shows differs from what the legacy client showed: one string `"<surface>:<kind>:<count>"` (codes of `MigrationShownSurface` and `MigrationShownDifferenceKind`); empty when both show the same |
-| `shown_difference_total` | with `shown_differences` | The sum of the counts |
-| `mount_refusal` | `would_not_mount` | `invalid_data`, `unsupported_state`, `other` |
-| `source_problem`, `source_error_type` | `source_unreadable` | `no_store`, `two_stores`, `unreadable_store`; the error's type name |
-| `failed_step`, `failure` | `failed`, `timed_out` | The step (`prepare` … `verify`) and a closed tag such as `verification_failed`, `invalid_export`, `empty_export` |
-| `export_problem` | `invalid_export` | The core's export problem class |
-| `mismatch_total`, `mismatch_fields` | `verification_failed` | The count, and up to 20 schema names `Entity.property` |
-| `store_format` | the store's compatibility record was read | The legacy store format (15 on this line) |
-| `rows_profile`, `rows_space`, `rows_tab`, `rows_url_rule`, `rows_data_settings`, `rows_file_part`, `rows_default` | the export was built | Records by kind |
-| `rows_tab_archive`, `rows_tab_archive_preference`, `rows_tab_archive_activity` | the store was read | Rows that the import does not carry |
-| `other_sync_entries`, `has_sync_state` | the source was discovered | `sync/` entries outside the export's list; whether listed sync files exist |
-| `settings_proven`, `device_seal_source` | the defaults were sealed | Whether the device's settings name this account; `simulated_trusted`, `simulated_untrusted` or `existing_file` |
-
-Naming rule: **don't reuse PostHog-reserved names** (anything starting with `$`, or that collides with SDK-auto events like "app installed"). For features that could be ambiguous with app-level concepts (e.g. downloads), prefix with the feature scope (`file_download_*`, not `download_*`).
+| `outcome` | always | String: `completed` (the data is the core's now), `refused` (the core refused the store: it needs a repair), `not_mountable` (the core would not open the result), `source_unreadable` (the legacy store cannot be read), `failed` (a step failed), `interrupted` (an earlier run never ended by itself: quit, crash or kill; the run that sends it goes on and reports its own end) |
+| `report_version` | always | Integer, `1`; raised when this event's meaning changes |
+| `core_version`, `core_abi` | always | Strings: the linked core's version (`0.8.0`) and ABI (`1.71`), or `unknown` |
+| `is_guest` | always | Boolean: the guest's store, not an account's |
+| `resumed` | always | Boolean: this run went on with an attempt that an earlier run began |
+| `interrupted_runs` | always | Integer: runs of this import, by this build, that never ended by themselves |
+| `duration_seconds` | not `interrupted` | Number, one decimal: this run, without earlier ones |
+| `last_step` | not `completed` | String: `discovery`, `defaults`, `session`, `begin`, `export`, `manifest`, `chunks`, `build`, `verify`, `activate`, `claim`, `abort`; for `interrupted` the step that the lost run had reached |
+| `failure` | `failed` | String: `host_error`, `session_not_opened`, `not_submitted`, `not_polled`, `not_taken`, `no_status`, `unknown_core_store`, `too_many_steps`, `verification_failed`, `invalid_export`, `unexpected_stage_<stage>`, `answer_<outcome>` (names of the core's schema) |
+| `error_domain`, `error_code` | an error of the system or the app is behind the end | String: the error's domain, for a Swift error its type's name; integer: its code |
+| `source_problem` | `source_unreadable` | String: `two_stores`, `unreadable_files`, `no_store`, `unreadable_store`; absent when the answer is an earlier run's |
+| `export_problem` | `failure` is `invalid_export` | String: the core's `LegacyExportProblem` |
+| `mismatch_total`, `mismatch_fields` | `failure` is `verification_failed` | Integer; list of at most 20 strings `Entity.property` of the legacy schema |
+| `mount_refusal` | `not_mountable` | String: the core's `MigrationMountRefusal` |
+| `refusal_<class>`, `refusal_total` | `refused` | Integers: records per refusal class of the core (`dangling_reference`, `wrong_kind`, `folder_cycle`, `duplicate_identity`, `default_space`, `unsupported_value`, `unplaced`, `profile_deletion_in_progress`, `pin_scope_migration_pending`, `pin_identity_divergent`, `sync_state_unsupported`), and their sum |
+| `refusal_details` | the core answered the build step in this run | List of at most 64 strings `"<reason>:<record kind>:<count>"`: decimal codes of `MigrationRefusalReason` and `MigrationRecordKind` in the linked core's `include/phi_host.proto`, sorted by the codes; empty when nothing was refused |
+| `refusal_details_truncated` | with `refusal_details` | Boolean: entries beyond 64 were cut |
+| `dispositions` | the core answered the build step in this run | What the import changed or left out: list of at most 64 strings `"<reason>:<record kind>:<action>:<count>"` (the action is a code of `MigrationDispositionAction`: 1 left out because the legacy client did not show it, 2 repaired, 3 sync bookkeeping dropped, 4 left out although shown, 5 a pending deletion given up); empty for a healthy store |
+| `dispositions_truncated` | with `dispositions` | Boolean: entries beyond 64 were cut |
+| `shown_differences` | the core compared, in this run | How what the import shows differs from what the legacy client showed: list of strings `"<surface>:<kind>:<count>"` (codes of `MigrationShownSurface` and `MigrationShownDifferenceKind`); empty when both show the same |
+| `shown_difference_total` | with `shown_differences` | Integer: the sum of the counts |
+| `store_size_bucket` | the source was read | String: `lt_1mb`, `1mb_10mb`, `10mb_100mb`, `100mb_1gb`, `ge_1gb`: the legacy store with its sidecars and sync files |
+| `has_sync_state` | the source was read | Boolean: listed `sync/` files exist |
+| `store_format`, `other_sync_entries` | the export began | Integers: the legacy store format (15 is the last); entries of `sync/` that the import does not know |
+| `rows_profile`, `rows_space`, `rows_tab`, `rows_url_rule`, `rows_data_settings`, `rows_file_part`, `rows_default` | this run built, read or sent the export | Integers: exported records by kind |
+| `rows_tab_archive`, `rows_tab_archive_preference`, `rows_tab_archive_activity` | the store was read | Integers: rows that the core does not hold; the app carries the archives over itself |
 
 ## Framework-originated events
 

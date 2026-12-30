@@ -121,10 +121,48 @@ extension LocalStore {
         }
     }
 
+    /// Removes a deleted Profile's archives, preferences and activity, in
+    /// one writer job. The tab archive is device-local data of this store,
+    /// which keeps these rows writable once the core has claimed the account
+    /// (`DataCoreDataGuards.shellKeepsWrites`).
+    func deleteTabArchiveData(profileId: String) async throws {
+        try await performBackgroundWriteAndWaitThrowing { context in
+            try Self.deleteTabArchiveData(profileId: profileId, in: context)
+        }
+    }
+
     static func deleteTabArchiveData(profileId: String, in context: ModelContext) throws {
         for row in try context.fetch(FetchDescriptor<TabArchiveModel>(predicate: #Predicate { $0.profileId == profileId })) { context.delete(row) }
         for row in try context.fetch(FetchDescriptor<TabArchivePreferenceModel>(predicate: #Predicate { $0.profileId == profileId })) { context.delete(row) }
         for row in try context.fetch(FetchDescriptor<TabArchiveActivityModel>(predicate: #Predicate { $0.profileId == profileId })) { context.delete(row) }
+    }
+}
+
+extension LocalStore {
+    /// The account's side of the carry-over of an imported legacy store's
+    /// tab archives (`DataCoreArchiveCarryOver`): each step is one job of
+    /// this store's writer, and the merge with its completion mark is one
+    /// transaction. After a merge that carried rows, the History page and the
+    /// idle-archive scheduler are told, as after any archive write.
+    var legacyArchiveCarryOverWriter: DataCoreArchiveCarryOver.Writer {
+        DataCoreArchiveCarryOver.Writer(
+            isCarried: { [weak self] in
+                guard let self else { throw LocalStoreWriteError.storeUnavailable }
+                return try await self.performBackgroundWriteAndWaitThrowing { try DataCoreArchiveCarryOver.isCarried(in: $0) }
+            },
+            merge: { [weak self] rows in
+                guard let self else { throw LocalStoreWriteError.storeUnavailable }
+                let outcome = try await self.performBackgroundWriteAndWaitThrowing {
+                    try DataCoreArchiveCarryOver.merge(rows, into: $0)
+                }
+                if case .carried = outcome {
+                    await MainActor.run {
+                        NotificationCenter.default.post(name: Self.tabArchiveChanged, object: self)
+                        NotificationCenter.default.post(name: Self.tabArchivePreferenceChanged, object: self)
+                    }
+                }
+                return outcome
+            })
     }
 }
 

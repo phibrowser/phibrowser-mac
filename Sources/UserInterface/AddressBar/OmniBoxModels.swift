@@ -84,8 +84,8 @@ struct OmniBoxSuggestion: Equatable {
     var keywordSearchQuery: String?
     var keywordSearchFaviconURL: URL?
     var isOpenTab = false
-    /// The Phi command a command mode row runs.
-    private(set) var command: OmniboxCommand?
+    /// The ID of the Phi command a command mode row runs.
+    private(set) var commandID: String?
     /// Resolved by the tab matcher for both title and URL suggestions.
     private(set) var openTabIcon: IconPickerSelection?
 
@@ -119,10 +119,10 @@ struct OmniBoxSuggestion: Equatable {
         self.hasTabMatch = hasTabMatch
     }
     
-    init(command: OmniboxCommand) {
-        self.init(type: .pedal, title: command.title, url: "", iconName: command.symbolName,
+    init(command: OmniboxCommandItem) {
+        self.init(type: .pedal, title: command.title, url: "", iconName: command.iconName,
                   index: -1, stringToFill: "", swapContentsAndDescription: false)
-        self.command = command
+        commandID = command.id
     }
 
     func defaultIconName() -> String {
@@ -189,13 +189,13 @@ struct OmniBoxSuggestion: Equatable {
             String(format: NSLocalizedString("addressBar.keywordSearch.suggestionTitle", value: "Search %@", comment: "Address bar - Suggestion that selects the named search engine"), $0.name)
         } ?? contents
         let nativeKind = (chromiumDic["phiV2"] as? [String: Any])?["kind"] as? String
+        let commandID = nativeKind == "command" ? chromiumDic["phiCommandId"] as? String : nil
         self.init(type: omniTpye,
                   title: title,
                   subtitle: selectionEngine?.keyword ?? tabTitle ?? description,
                   url: destinationUrl,
                   iconName: omniTpye == .searchEngine ? "magnifyingglass" :
-                    nativeKind == "command" ? (chromiumDic["phiCommandId"] as? String)
-                        .flatMap(OmniboxCommand.init(rawValue:))?.symbolName : nil,
+                    commandID.flatMap(OmniboxCommandItem.iconName(ofCommand:)),
                   iconURL: iconUrl,
                   index: index ?? -1,
                   relevanceScore: relevance,
@@ -465,7 +465,7 @@ struct OmniSuggestionIconProvier {
             iconImageView.contentTintColor = nil
             iconImageView.setFavicon(for: url)
         } else if let iconName = suggestion.iconName {
-            iconImageView.image = NSImage(systemSymbolName: iconName, accessibilityDescription: nil)
+            iconImageView.image = namedIcon(iconName)
         } else if let iconURLStr = suggestion.iconURL,
                   let iconURL = URL(string: iconURLStr) {
             iconImageView.kf.setImage(
@@ -482,6 +482,19 @@ struct OmniSuggestionIconProvier {
         
     }
     
+    /// Phi artwork is drawn as a template, so it takes the row's color as
+    /// symbols do. Emoji keep their own.
+    private static func namedIcon(_ name: String) -> NSImage? {
+        guard let selection = IconPickerSelection.fromStorageValue(name) else {
+            return NSImage(systemSymbolName: name, accessibilityDescription: nil)
+        }
+        let image = selection.image(size: SideTabFaviconView.imageSize)
+        guard !selection.isEmoji else { return image }
+        let template = image?.copy() as? NSImage
+        template?.isTemplate = true
+        return template
+    }
+
     private static func defaultIcon(for type: OmniBoxSuggestionType) -> NSImage? {
         let iconName: String = {
             switch type {

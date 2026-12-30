@@ -65468,6 +65468,42 @@
         }
       }
     },
+    "omnibox.command.closeSplitPane" : {
+      "comment" : "Omnibox commands - Closes the focused pane of the current split and its page",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Close split pane"
+          }
+        }
+      }
+    },
+    "omnibox.command.closeTab" : {
+      "comment" : "Omnibox commands - Closes the current tab",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Close tab"
+          }
+        }
+      }
+    },
+    "omnibox.command.closeWindow" : {
+      "comment" : "Omnibox commands - Closes the current window",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Close window"
+          }
+        }
+      }
+    },
     "omnibox.command.copyURL" : {
       "comment" : "Omnibox commands - Copies the current page's URL",
       "extractionState" : "manual",
@@ -65488,6 +65524,18 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Duplicate tab"
+          }
+        }
+      }
+    },
+    "omnibox.command.forceReloadPage" : {
+      "comment" : "Omnibox commands - Reloads the current page without using the cache",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Force reload page"
           }
         }
       }
@@ -65612,6 +65660,30 @@
         }
       }
     },
+    "omnibox.command.nextSpace" : {
+      "comment" : "Omnibox commands - Switches to the next Space",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Next Space"
+          }
+        }
+      }
+    },
+    "omnibox.command.nextTab" : {
+      "comment" : "Omnibox commands - Switches to the next tab",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Next tab"
+          }
+        }
+      }
+    },
     "omnibox.command.openBookmarkManager" : {
       "comment" : "Omnibox commands - Opens the bookmark manager page",
       "extractionState" : "manual",
@@ -65680,6 +65752,42 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Organize tabs with AI"
+          }
+        }
+      }
+    },
+    "omnibox.command.previousSpace" : {
+      "comment" : "Omnibox commands - Switches to the previous Space",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Previous Space"
+          }
+        }
+      }
+    },
+    "omnibox.command.previousTab" : {
+      "comment" : "Omnibox commands - Switches to the previous tab",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Previous tab"
+          }
+        }
+      }
+    },
+    "omnibox.command.reloadPage" : {
+      "comment" : "Omnibox commands - Reloads the current page",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reload page"
           }
         }
       }

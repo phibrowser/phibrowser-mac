@@ -16,7 +16,15 @@ enum OmniboxCommand: String, CaseIterable {
     case toggleReaderView
     case duplicateTab
     case muteSite
+    case reloadPage
+    case forceReloadPage
+    case nextTab
+    case previousTab
+    case closeTab
     case reopenClosedTab
+    case nextSpace
+    case previousSpace
+    case closeWindow
     case newIncognitoWindow
     case newIncognitoSpace
     case newKioskWindow
@@ -36,6 +44,7 @@ enum OmniboxCommand: String, CaseIterable {
     case addLeftSplit
     case addTopSplit
     case removeSplitView
+    case closeSplitPane
     case switchToLightMode
     case switchToDarkMode
     case switchToBalancedMode
@@ -68,9 +77,33 @@ enum OmniboxCommand: String, CaseIterable {
         case .muteSite:
             return NSLocalizedString("omnibox.command.muteSite", value: "Mute site",
                 comment: "Omnibox commands - Mutes or unmutes the current site")
+        case .reloadPage:
+            return NSLocalizedString("omnibox.command.reloadPage", value: "Reload page",
+                comment: "Omnibox commands - Reloads the current page")
+        case .forceReloadPage:
+            return NSLocalizedString("omnibox.command.forceReloadPage", value: "Force reload page",
+                comment: "Omnibox commands - Reloads the current page without using the cache")
+        case .nextTab:
+            return NSLocalizedString("omnibox.command.nextTab", value: "Next tab",
+                comment: "Omnibox commands - Switches to the next tab")
+        case .previousTab:
+            return NSLocalizedString("omnibox.command.previousTab", value: "Previous tab",
+                comment: "Omnibox commands - Switches to the previous tab")
+        case .closeTab:
+            return NSLocalizedString("omnibox.command.closeTab", value: "Close tab",
+                comment: "Omnibox commands - Closes the current tab")
         case .reopenClosedTab:
             return NSLocalizedString("omnibox.command.reopenClosedTab", value: "Reopen closed tab",
                 comment: "Omnibox commands - Reopens the most recently closed tab")
+        case .nextSpace:
+            return NSLocalizedString("omnibox.command.nextSpace", value: "Next Space",
+                comment: "Omnibox commands - Switches to the next Space")
+        case .previousSpace:
+            return NSLocalizedString("omnibox.command.previousSpace", value: "Previous Space",
+                comment: "Omnibox commands - Switches to the previous Space")
+        case .closeWindow:
+            return NSLocalizedString("omnibox.command.closeWindow", value: "Close window",
+                comment: "Omnibox commands - Closes the current window")
         case .newIncognitoWindow:
             return NSLocalizedString("omnibox.command.newIncognitoWindow", value: "New Incognito window",
                 comment: "Omnibox commands - Opens a new Incognito window")
@@ -128,6 +161,9 @@ enum OmniboxCommand: String, CaseIterable {
         case .removeSplitView:
             return NSLocalizedString("omnibox.command.removeSplitView", value: "Remove split view",
                 comment: "Omnibox commands - Separates the current split into two tabs without closing either page")
+        case .closeSplitPane:
+            return NSLocalizedString("omnibox.command.closeSplitPane", value: "Close split pane",
+                comment: "Omnibox commands - Closes the focused pane of the current split and its page")
         case .manageExtensions:
             return NSLocalizedString("omnibox.command.manageExtensions", value: "Manage extensions",
                 comment: "Omnibox commands - Command that opens the extensions management page")
@@ -157,7 +193,15 @@ enum OmniboxCommand: String, CaseIterable {
         case .toggleReaderView: return ["reading", "article"]
         case .duplicateTab: return ["copy", "clone"]
         case .muteSite: return ["unmute", "sound", "audio"]
+        case .reloadPage: return ["refresh", "current"]
+        case .forceReloadPage: return ["refresh", "hard", "cache", "current"]
+        case .nextTab: return ["switch", "select"]
+        case .previousTab: return ["switch", "select"]
+        case .closeTab: return ["page", "current"]
         case .reopenClosedTab: return ["restore", "undo"]
+        case .nextSpace: return ["switch", "select"]
+        case .previousSpace: return ["switch", "select"]
+        case .closeWindow: return ["current"]
         case .newIncognitoWindow: return ["private"]
         case .newIncognitoSpace: return ["private"]
         case .newKioskWindow: return ["popup"]
@@ -177,6 +221,7 @@ enum OmniboxCommand: String, CaseIterable {
         case .switchToLightMode: return ["switch", "light", "mode", "appearance", "theme"]
         case .switchToDarkMode: return ["switch", "dark", "mode", "appearance", "theme"]
         case .removeSplitView: return ["remove", "split", "view", "unsplit", "separate"]
+        case .closeSplitPane: return ["current", "view", "tab"]
         case .manageExtensions: return ["manage", "extensions", "add-ons", "plugins"]
         case .newSplitView: return ["add", "new", "right", "split", "view", "pane", "side by side"]
         case .addVerticalSplitView: return ["add", "vertical", "split", "view", "bottom", "stacked"]
@@ -195,7 +240,15 @@ enum OmniboxCommand: String, CaseIterable {
         case .toggleReaderView: return "doc.plaintext"
         case .duplicateTab: return "plus.square.on.square"
         case .muteSite: return "speaker.slash"
+        case .reloadPage: return "arrow.clockwise"
+        case .forceReloadPage: return "arrow.triangle.2.circlepath"
+        case .nextTab: return "chevron.right"
+        case .previousTab: return "chevron.left"
+        case .closeTab: return "xmark"
         case .reopenClosedTab: return "arrow.uturn.backward"
+        case .nextSpace: return "chevron.right.2"
+        case .previousSpace: return "chevron.left.2"
+        case .closeWindow: return "xmark.rectangle"
         case .newIncognitoWindow: return "eyeglasses"
         case .newIncognitoSpace: return "eyeglasses"
         case .newKioskWindow: return "macwindow"
@@ -214,6 +267,7 @@ enum OmniboxCommand: String, CaseIterable {
         case .switchToLightMode: return "sun.max"
         case .switchToDarkMode: return "moon"
         case .removeSplitView: return "rectangle"
+        case .closeSplitPane: return "xmark.rectangle.portrait"
         case .manageExtensions: return "puzzlepiece.extension"
         case .newSplitView, .addLeftSplit: return "rectangle.split.2x1"
         case .addVerticalSplitView, .addTopSplit: return "rectangle.split.1x2"
@@ -231,7 +285,15 @@ enum OmniboxCommand: String, CaseIterable {
         case .toggleReaderView: return .PHI_TOGGLE_READER
         case .duplicateTab: return .IDC_DUPLICATE_TAB
         case .muteSite: return .IDC_WINDOW_MUTE_SITE
+        case .reloadPage: return .IDC_RELOAD
+        case .forceReloadPage: return .IDC_RELOAD_BYPASSING_CACHE
+        case .nextTab: return .IDC_SELECT_NEXT_TAB
+        case .previousTab: return .IDC_SELECT_PREVIOUS_TAB
+        case .closeTab: return .IDC_CLOSE_TAB
         case .reopenClosedTab: return .IDC_RESTORE_TAB
+        case .nextSpace: return .PHI_SELECT_NEXT_SPACE
+        case .previousSpace: return .PHI_SELECT_PREVIOUS_SPACE
+        case .closeWindow: return .IDC_CLOSE_WINDOW
         case .newIncognitoWindow: return .IDC_NEW_INCOGNITO_WINDOW
         case .newIncognitoSpace: return .PHI_NEW_INCOGNITO_SPACE
         case .newKioskWindow: return .PHI_NEW_KIOSK_WINDOW
@@ -250,10 +312,10 @@ enum OmniboxCommand: String, CaseIterable {
     }
 
     /// Whether Enter may run the command as the first search result. Commands
-    /// that change many tabs at once must be picked.
+    /// that change or close many tabs at once must be picked.
     var canBeOmniboxDefault: Bool {
         switch self {
-        case .organizeTabs, .clearAllTabs: return false
+        case .organizeTabs, .clearAllTabs, .closeWindow: return false
         default: return true
         }
     }
@@ -350,12 +412,19 @@ extension BrowserState {
                 && PageScreenshotService.shared.canCapture(in: self, area: command == .captureArea)
         case .saveToFolio:
             return SaveForLaterService.canSave(omniboxCommandPage, in: self)
-        case .toggleReaderView:
+        case .toggleReaderView, .reloadPage, .forceReloadPage:
             return omniboxCommandPage != nil
         case .duplicateTab, .muteSite:
             return omniboxCommandPage != nil && isChromiumCommandEnabled(command.shortcut)
         case .reopenClosedTab, .newIncognitoWindow, .clearBrowsingData:
             return isChromiumCommandEnabled(command.shortcut)
+        case .nextTab, .previousTab:
+            return focusingTab != nil && pinnedTabs.count + visibleBookmarkTabs.count + normalTabs.count > 1
+        case .closeTab:
+            return focusingTab != nil && !isInPlaceholderMode && groupOverviewState == nil
+        case .nextSpace, .previousSpace:
+            return PhiPreferences.GeneralSettings.spacesFeatureEnabled.loadValue()
+                && (windowController?.slot?.presentedSpaces.count ?? 0) > 1
         case .newIncognitoSpace:
             return PhiPreferences.GeneralSettings.spacesFeatureEnabled.loadValue()
         case .newKioskWindow:
@@ -370,13 +439,18 @@ extension BrowserState {
                 && focusingTab?.aiChatEnabled == true
         case .openBookmarkManager:
             return !isIncognito && !isKioskWindow
-        case .openLibrary, .openHistory, .openDownloads, .openSettings:
+        case .openLibrary, .openHistory, .openDownloads, .openSettings, .closeWindow:
             return true
         case .removeSplitView:
             guard !isKioskWindow, !isInPlaceholderMode, groupOverviewState == nil,
                   pendingSplitPreview == nil, let tab = focusingTab,
                   let split = splitGroup(forTabId: tab.guid) else { return false }
             return !split.isPinned
+        case .closeSplitPane:
+            // A split saved as a pin or bookmark only closes whole, as Close tab does.
+            guard !isInPlaceholderMode, groupOverviewState == nil, let tab = focusingTab,
+                  let split = splitGroup(forTabId: tab.guid) else { return false }
+            return splitAllowsPaneRearrangement(split)
         case .manageExtensions, .switchToLightMode, .switchToDarkMode,
              .switchToBalancedMode, .switchToPerformanceMode, .switchToComfortableMode:
             return true
@@ -451,10 +525,20 @@ extension BrowserState {
             if focusingTab?.aiChatCollapsed == true { toggleAIChat(false, trigger: .shortcut) }
             AppController.shared?.newConversation(nil)
         case .copyURL, .sharePage, .captureFullPage, .captureArea, .saveToFolio, .toggleReaderView,
-             .duplicateTab, .muteSite, .reopenClosedTab, .newIncognitoWindow, .newIncognitoSpace,
+             .duplicateTab, .muteSite, .reloadPage, .forceReloadPage, .nextTab, .previousTab,
+             .reopenClosedTab, .nextSpace, .previousSpace, .closeWindow, .newIncognitoWindow, .newIncognitoSpace,
              .newKioskWindow, .organizeTabs, .clearAllTabs, .openLibrary, .openHistory, .openDownloads,
              .openBookmarkManager, .clearBrowsingData:
             if let shortcut = command.shortcut { performShortcutCommand(shortcut) }
+        case .closeTab:
+            // Like Cmd+W there, a Reader or Peek in front closes instead of the tab beneath it.
+            if let page = pageCommandTarget, readerOverlayState.reader(forOrigin: page.guid) != nil {
+                closeReaderOverlay(forOrigin: page.guid)
+            } else if let peek = visiblePeek(focusingTab: focusingTab) {
+                closePeek(forOpener: peek.openerTabId)
+            } else {
+                performShortcutCommand(.IDC_CLOSE_TAB)
+            }
         case .switchToBalancedMode:
             PhiPreferences.GeneralSettings.saveLayoutMode(.balanced)
         case .switchToPerformanceMode:
@@ -469,6 +553,8 @@ extension BrowserState {
             if let tab = focusingTab, let split = splitGroup(forTabId: tab.guid) {
                 removeSplit(split.id)
             }
+        case .closeSplitPane:
+            focusingTab?.close()
         case .manageExtensions:
             createTab(URLProcessor.processUserInput("phi://extensions"))
         case .newSplitView:

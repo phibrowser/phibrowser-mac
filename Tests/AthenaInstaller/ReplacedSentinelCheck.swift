@@ -1,6 +1,6 @@
-// The RC's hand-over from a replaced Phi 2.x's Sentinel, with a stand-in for the
+// The hand-over from the Sentinel of a replaced browser, with a stand-in for the
 // app and a real process for its Runner. No Sentinel is asked or stopped.
-#if ATHENA_CANARY_TRIAL && !NIGHTLY_BUILD
+#if ATHENA_CANARY_TRIAL
 import Foundation
 
 @MainActor

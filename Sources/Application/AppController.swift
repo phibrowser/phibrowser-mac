@@ -244,12 +244,10 @@ extension ApplicationState {
         
         #if ATHENA_CANARY_TRIAL
         PhiPreferences.AthenaSettings.publishBrowserAI(PhiPreferences.AthenaSettings.browserAIEnabled)
-        #if !NIGHTLY_BUILD
         // Requests for Athena queue behind this operation.
         trialAthenaOperation = Task { @MainActor in
             replacedSentinelStopped = await SentinelHelper.stopReplacedSentinel()
         }
-        #endif
         #endif
         ChromiumLauncher.sharedInstance().bridge?.applicationDidFinishLaunching(notification)
         hasFinishedLaunching = true
@@ -501,11 +499,9 @@ extension ApplicationState {
     }
 
     private var trialAthenaOperation: Task<Void, Never>?
-    #if !NIGHTLY_BUILD
-    /// Whether the replaced 2.x's Sentinel is gone, as found at launch. Athena
-    /// never runs beside it on the same account.
+    /// Whether the replaced browser's Sentinel is gone, as found at launch.
+    /// Athena never runs beside it on the same account.
     private var replacedSentinelStopped = false
-    #endif
     private var trialAthenaPreparation: Task<AthenaCanaryInstaller.Prepared, Error>?
     private var trialAthenaSessionGeneration = 0
     @Published private(set) var preparingTrialAthena = false
@@ -596,12 +592,10 @@ extension ApplicationState {
                 return
             }
             guard generation == trialAthenaSessionGeneration, request.mayStart else { return }
-            #if !NIGHTLY_BUILD
             guard replacedSentinelStopped else {
                 reportReplacedSentinel()
                 return
             }
-            #endif
             let preparation = Task.detached(priority: .userInitiated) {
                 try await AthenaCanaryInstaller.prepare(runningInstance: {
                     await self.runningTrialAthena()
@@ -728,7 +722,6 @@ extension ApplicationState {
         reportTrialAthenaError(NSLocalizedString("settings.athena.quitFailed", value: "Athena is still running. Quit it from the Athena menu.", comment: "Athena settings - Error when Athena does not finish quitting"))
     }
 
-    #if !NIGHTLY_BUILD
     /// Nothing else tells someone who never opens Settings why Athena is missing.
     @MainActor
     private func reportReplacedSentinel() {
@@ -739,7 +732,6 @@ extension ApplicationState {
             title: NSLocalizedString("settings.athena.notStarted", value: "Athena didn’t start", comment: "Athena - Title of the notice in a browser window when Athena could not be started"),
             message: message, duration: 20)
     }
-    #endif
 
     @MainActor
     private func reportTrialAthenaError(_ message: String) {

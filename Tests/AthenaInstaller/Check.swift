@@ -23,9 +23,7 @@ func AppLogWarn(_ value: String) {}
 @main
 enum Check {
     static func main() async {
-        #if !NIGHTLY_BUILD
         ReplacedSentinelCheck.holdLockIfAsked()
-        #endif
         let idle = PairedUpdateState.idle
         precondition(idle.next(.terminate) == .idle)
         let staged = idle.next(.stage)
@@ -39,9 +37,7 @@ enum Check {
         precondition(released.next(.cancelled) == .idle)
         checkIdentity()
         do {
-            #if !NIGHTLY_BUILD
             try await ReplacedSentinelCheck.run()
-            #endif
             try await exercise()
         }
         catch {

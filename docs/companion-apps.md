@@ -364,7 +364,9 @@ code signature checks, extraction and atomic swaps are real.
 With or without a browser, the check also unpacks a quarantined ZIP of its
 own and requires the copy to carry no quarantine.
 Trials shipped without the browser updater require one manual replacement.
-The trial shares regular Canary's user data and credentials. To switch back, first copy
+The trial shares regular Canary's user data and credentials. At every launch it asks
+a running Sentinel of regular Canary to quit, see
+[The Sentinel of the replaced browser](#the-sentinel-of-the-replaced-browser). To switch back, first copy
 `Contents/Resources/Switch to Regular Canary.command` out of the browser,
 quit the trial apps, install a signed regular Canary with newer extensions,
 then run that command. It points the four shared registrations at the regular
@@ -455,7 +457,6 @@ Differences from the trial at launch:
   Kensington is listed as `__MSG_extension_name__`, as in 2.x.
 - It looks for Athena in `~/Applications`, `/Applications` and beside itself, not
   in the first trials' `Phi Athena Canary Trial` directory.
-- It stops a running Phi Sentinel, see below.
 
 The RC replaces a Phi 2.x in Applications and uses its user data, preferences and
 sign-in. `PhiAthenaMode` is unset there, and the RC reads unset as Athena
@@ -470,16 +471,36 @@ not change `phiAIEnabled`, so 2.x finds it as it was. A mode chosen in Settings 
 Athena is kept, and choosing Athena there starts it. Signed out, the mode has no
 effect: Athena is neither installed nor started.
 
-Phi Sentinel 2.x outlives the browser and refuses an ordinary quit while a Phi
-with its bundle ID runs, which the RC is. Nothing else would stop it: a manual
-replacement has no updater. Left running, it keeps its own Runner and database,
-and the release Athena cannot copy an account's data out of a live database. So
-at every launch, whatever the mode, the RC sends a running
-`com.phibrowser.Sentinel` the request that a 2.x browser sends before an update
+To go back to 2.x, quit Phi and Athena and replace `Phi.app` with a signed 2.x.
+Its own embedded extensions replace the RC's; there are no external
+registrations to delete. Do not package `Switch to Regular Canary.command` in the RC: it only knows
+Canary. Going back is not a supported path: 2.x opens user data that a newer
+Chromium has written.
+
+Run `bash build-scripts/test-athena-installer.sh "/path/to/Phi.app"` on a signed
+RC; the script reads the flavor from the bundle identifier.
+
+### The Sentinel of the replaced browser
+
+This part holds for the RC and, since 2026-12-30, for the Canary nightly too:
+`dev` builds one nightly, the one with Athena, and the nightly with Sentinel
+updates to it (the Sentinel is then `com.phibrowser.canary.Sentinel`).
+
+Phi Sentinel outlives the browser and refuses an ordinary quit while a Phi
+with its bundle ID runs, which the RC and the nightly with Athena are. Nothing
+else is sure to stop it. The RC replaces a 2.x by hand, with no updater. The
+nightly with Sentinel asks it to quit only before an update that relaunches the
+browser, waits 8 seconds and installs the update anyway; an update installed at
+quit does not ask. Left running, it keeps its own Runner and database, and
+Athena cannot copy an account's data out of a live database: the release Athena
+does that by itself, Athena Canary through "Migrate from Phi Canary" in its
+Dashboard, which refuses while Sentinel runs. So
+at every launch, whatever the mode, the browser sends a running Sentinel of its
+channel the request that a browser with Sentinel sends before an update
 replaces it, and the first start of Athena waits for the exit, up to 60 seconds
 (`SentinelHelper.stopReplacedSentinel`). A Sentinel that stays is not killed: it
 ignores the request while it restores a backup, resets or erases an account's
-data, Phi cannot see that from outside, and a kill could damage the 2.x data. Athena
+data, Phi cannot see that from outside, and a kill could damage its data. Athena
 is then neither installed nor started until the next launch of Phi, which asks
 again. The log says so, and a notice in the browser window, or in Settings when it
 is open, advises to wait, reopen Phi, and restart the Mac if it keeps happening.
@@ -492,22 +513,14 @@ never kills the Runner, whose database server would live on. A Runner that stays
 keeps Athena out in the same way.
 
 When the shared token of the previous account cannot be cleared
-(`containCredentialBoundaryFailure`), the RC asks a running Athena to quit, and
+(`containCredentialBoundaryFailure`), the browser asks a running Athena to quit, and
 also sends that Sentinel the same request and waits up to 8 seconds for its exit,
-as a 2.x browser does. A Sentinel that stays is logged as possibly still holding
+as a browser with Sentinel does. A Sentinel that stays is logged as possibly still holding
 the token.
 
-The RC carries no Sentinel, so Sentinel must not be opened again by hand. Canary
-does none of this.
-
-To go back to 2.x, quit Phi and Athena and replace `Phi.app` with a signed 2.x.
-Its own embedded extensions replace the RC's; there are no external
-registrations to delete. Do not package `Switch to Regular Canary.command` in the RC: it only knows
-Canary. Going back is not a supported path: 2.x opens user data that a newer
-Chromium has written.
-
-Run `bash build-scripts/test-athena-installer.sh "/path/to/Phi.app"` on a signed
-RC; the script reads the flavor from the bundle identifier.
+Neither build carries a Sentinel, so Sentinel must not be opened again by hand.
+On Canary that includes a regular Canary kept beside the nightly with Athena:
+its Sentinel is asked to quit whenever the nightly with Athena starts.
 
 ## Experimental Athena user-tab handoff (2026-12-14)
 

@@ -244,6 +244,12 @@ final class DataCoreReadModel {
 
     // MARK: - Writes
 
+    /// The writes of the app that have no answer yet, for a caller that closes
+    /// the mount and needs them in the store first (`DataCoreWriteQuiet`).
+    private(set) var writesUnderWay = 0
+    func writeBegins() { writesUnderWay += 1 }
+    func writeEnds() { writesUnderWay -= 1 }
+
     /// How often a command is decided again after `STALE_REVISION`.
     static let writeAttempts = 3
 
@@ -275,6 +281,8 @@ final class DataCoreReadModel {
         optimistic: (UUID, Phi_Host_V1_PlannedIds) -> Void = { _, _ in },
         withdraw: (UUID) -> Void = { _ in }
     ) async throws -> Phi_Host_V1_Outcome? {
+        writeBegins()
+        defer { writeEnds() }
         for attempt in 1...max(1, attempts) {
             guard !ended else { throw WriteError.ended }
             guard let fill = decide() else { return nil }
@@ -295,6 +303,31 @@ final class DataCoreReadModel {
             await reloadLoaded()
         }
         return nil
+    }
+}
+
+/// Waits until the app's writes are in the store. A close refuses what the
+/// app's queues still hold, so a caller that deletes the store after it (the
+/// guest at a sign-in) waits first.
+enum DataCoreWriteQuiet {
+    /// Waits as long as writes end, and answers false once none ended for
+    /// `stall`. The writes have ended when `pending` is 0 at two looks in a
+    /// row: a write that follows another (a theme after its Space) begins
+    /// between them.
+    @MainActor
+    static func wait(stall: Duration, pending: @MainActor () -> Int) async -> Bool {
+        var last = Int.max
+        var lastEnd = ContinuousClock.now
+        var quietLooks = 0
+        while true {
+            let count = pending()
+            if count < last { lastEnd = .now }
+            last = count
+            quietLooks = count == 0 ? quietLooks + 1 : 0
+            if quietLooks == 2 { return true }
+            guard ContinuousClock.now < lastEnd + stall else { return false }
+            try? await Task.sleep(for: .milliseconds(20))
+        }
     }
 }
 

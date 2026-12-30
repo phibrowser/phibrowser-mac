@@ -94,8 +94,7 @@ struct PinRecord: Equatable, Sendable {
     /// (`ReadRowImages`); its adapter resolves them, cached by the row's
     /// revision, before it delivers a list.
     let favicon: Data?
-    /// The legacy lineage, read only by the legacy guest receipt's rebind.
-    /// Internal to the core, which delivers nil.
+    /// The legacy lineage. Internal to the core, which delivers nil.
     let lineageId: String?
     /// The creation date (the HTML export; the core's Pin rows carry it
     /// since ABI 1.35).

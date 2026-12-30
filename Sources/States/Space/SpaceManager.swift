@@ -4717,10 +4717,18 @@ final class SpaceManager: ObservableObject {
                   observedNormalWindowProfileId:
                       observedNormalWindowProfileId
               ),
-              // An incomplete Profile list or capture is not sent.
-              let profiles = ProfileManager.readProfiles(),
-              let preferences = DataCoreSettings.capture() else { return }
-        account.dataCore.ensureFirstRows(
+              let rows = Self.dataCoreFirstRows(owner: owner) else { return }
+        account.dataCore.ensureFirstRows(rows)
+    }
+
+    /// The first rows of an empty store whose default Space belongs to the
+    /// native Profile `owner`, from the device as it is now; nil while the
+    /// Profile list or the settings cannot be read completely. A sign-in from
+    /// Guest Mode gives them to the account before it is bound.
+    static func dataCoreFirstRows(owner: String) -> DataCoreFirstRows? {
+        guard let profiles = ProfileManager.readProfiles(),
+              let preferences = DataCoreSettings.capture() else { return nil }
+        return DataCoreFirstRows(
             owner: owner,
             // Each with its device-only mark, as every list the core is given.
             profiles: profiles.map(DataCoreChromiumProfiles.native),
@@ -8643,25 +8651,13 @@ final class SpaceManager: ObservableObject {
     }
 
     private func refreshAccountBindingForBrowserAccess() {
-        guard let account = AccountController.shared.localDataAccount else {
+        guard let account = AccountController.shared.localDataAccount,
+              account !== AccountController.defaultAccount
+                || MainActor.assumeIsolated({ DataCoreGuestSignIn.guestMayOpen }) else {
             unbind()
             return
         }
         bind(to: account)
-    }
-
-    /// Rebinds Space persistence after a pre-import Guest migration failure
-    /// replaces the terminal source Account object with a fresh default
-    /// account over the same intact directory. Browser access does not change
-    /// in this rollback, so its normal observers have no event to react to.
-    @MainActor
-    func refreshGuestAccountBindingAfterMigrationRollback() {
-        guard ApplicationState.shared.isGuest,
-              !ApplicationState.shared
-                .isGuestAccountPromotionInProgress else {
-            return
-        }
-        refreshAccountBindingForBrowserAccess()
     }
 
     /// Displays were added, removed, or re-configured. A slot parks its windows
@@ -13977,6 +13973,25 @@ final class SpaceWindowSlot: ObservableObject {
         manager?.pushSpaceStateToChromium()
         manager?.persistSlotsSnapshot()
         return true
+    }
+
+    /// Gives `controller` a window group of its own for `destinationSpaceId`
+    /// when this group already has another window of that Space: registering
+    /// it here would close that window with its pages. Nil when this group
+    /// can take the replacement.
+    func separateForAccountTransition(
+        _ controller: SpaceSessionWindowController,
+        from sourceSpaceId: String,
+        to destinationSpaceId: String
+    ) -> SpaceWindowSlot? {
+        guard windowsBySpaceId[sourceSpaceId] === controller,
+              let existing = windowsBySpaceId[destinationSpaceId], existing !== controller,
+              let manager else { return nil }
+        let wasShown = activeSpaceId == sourceSpaceId || visibleController === controller
+        let separate = manager.createSlot(initialSpaceId: destinationSpaceId)
+        _ = evictWindow(for: sourceSpaceId, removeSlotIfEmpty: false)
+        if wasShown { activate(spaceId: destinationSpaceId, animated: false) }
+        return separate
     }
 
     /// Remaps an empty slot captured while browser access was fenced.

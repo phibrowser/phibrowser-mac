@@ -45,7 +45,7 @@ class OnboardingWindowController: NSWindowController {
                     return
                 }
 
-                let result = LoginController.shared.continueAsGuest(
+                let result = await LoginController.shared.continueAsGuestAfterSettling(
                     metricsReportingPreference: sharesUsageMetrics
                 )
                 switch result {

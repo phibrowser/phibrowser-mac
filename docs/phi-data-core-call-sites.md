@@ -21,7 +21,7 @@ call-site audit and the gate (2026-11-22)" at the end.
 | First touch in a normal launch | `SpaceManager.bind(to:)`, `Sources/States/Space/SpaceManager.swift:8308-8315` |
 | Guest mode uses the store of a default account | `Account.swift:122-139`, `:441` |
 | No close on logout or account switch; the account object is dropped | `Account.swift:322-345` |
-| The only close in production is the guest snapshot | `Sources/LocalStorage/GuestDataMigration.swift:1118` |
+| The only close in production is the guest's, before its directory is deleted at the end of a transfer | `Sources/DataCore/DataCoreGuestSignIn.swift` |
 | Reads are synchronous on the main context; UI publishers fetch on subscribe and after every save | `LocalStore.swift:79`, the four `*Publisher` methods |
 | Writes are queued (fire and forget), awaited, or awaited and throwing | `LocalStore.swift:630-671` |
 
@@ -115,7 +115,7 @@ Each needs a decision or core work before the legacy store type can go.
 | --- | --- | --- |
 | Cold start | `SpaceManager.bind(to:)` fetches the Spaces synchronously on the main thread before Chromium starts, because the restored windows paint before a queued task would run (`SpaceManager.swift:8308` and the comment below it) | Decided by the owner on 2026-11-17: a bounded wait of about half a second, with today's behaviour on a timeout. Built: `bind` calls `AccountDataCore.openWithinDeadline()` (500 ms; Profiles, Spaces, URL rules and, since 2026-11-18, the synced settings read inside the wait), so the read model is loaded when `bind` returns in the common case ([the bounded wait](phi-data-core.md#the-cold-start-the-bounded-wait)). The legacy seed ended when the Spaces readers moved (2026-11-18). Open: a measurement on a real launch |
 | IDs of new objects | The app mints the ID of a new Space (`SpaceManager.createSpace` returns it and shows the Space at once) and a Pin row takes the GUID of its live tab (`LocalStore.createPinnedTab(guid:)`) | The core mints IDs. `AccountSession.plannedIDs` answers them before the command is sent, so a new Space can be shown under its real ID and removed on a rejection. Open: a Pin's live tab takes the planned ID, or the adapter keeps a map |
-| Guest mode | A store of a default account; on login the guest data is planned, imported and the source closed (`GuestDataMigration.swift`) | Decided by the owner on 2026-11-17: the guest uses its own core store, which never syncs and is left behind at sign-in; moving its data into the account is not M5 work. On this branch the guest mounts that store (`DataCoreMountOwner`, see [the guest's store](phi-data-core.md#the-guests-store)) and sign-in no longer calls the legacy import, which stays as the M6 reference. Like an account's, the guest's legacy store goes when its families switch to the core |
+| Guest mode | A store of a default account; on login the guest data is planned, imported and the source closed (`GuestDataMigration.swift`) | The guest uses its own core store, which never syncs (`DataCoreMountOwner`, see [the guest's store](phi-data-core.md#the-guests-store)); at a sign-in from Guest Mode the core moves its data into the account ([the guest's data at a sign-in](phi-data-core.md#the-guests-data-at-a-sign-in)). The legacy import is deleted |
 | Backup export and import | The export copies the data directory while no store is mounted and zips the copy; the import replaces the directory and restarts the app; for an archive from before the core it opens the unpacked legacy stores and rewrites Profile IDs (`AppController+UserDataBackup.swift`) | The core's files go along as opaque files, the data file with its control file ([Backup and restore of the data folder](phi-data-core.md#backup-and-restore-of-the-data-folder)) |
 | Time Machine | The snapshot copies the data directory; a helper restores it | Switched off; a restore is refused (guard T1) |
 | Clear data and account deletion | Remove the directory and the key items | The core's control files and the session must be closed first |
@@ -148,7 +148,7 @@ is at the store's call sites below. "Part" refers to the cut in
 | `ProfileManager:375`, `:429`, `LocalStore.deleteProfileRowCascadeThrowing` (`LocalStore.swift:1236-1242`) | A Profile's deletion removes its Spaces | No Space command for it while Profiles stay legacy (open point 47) | Open |
 | `Sources/Sync/Phi` (`PhiSyncEngine`, `PhiSpaceLocalAccess`, `SyncableSpaces`, `PhiSpaceSyncState`, `PhiLocalDataReset`) | Pull and publish of Spaces | Not started since step 2a (`PhiChromiumCoordinator.swift:529-536`); the code stays as the M6 reference | 2a done |
 | `BrowserMigrationWizard:458`, `spaceCount` | The count of Spaces | The model's strip count | 2 |
-| `GuestDataMigration` | Guest import | Not called since the guest's store; the M6 reference | None |
+| `GuestDataMigration` | Guest import | Deleted: the core moves a guest's data | None |
 | Space themes (`setTheme`, `spaceThemeDidChange`) | The account's defaults, not the legacy store | Stay app state in this slice; the core's appearance commands are unused (open point 48) | Open |
 
 What has no replacement yet: a creation under an ID that the app chose (the agent
@@ -178,7 +178,7 @@ that only the core holds is missing for it.
 | `AgentSpaceRouter+Management.storedRules` (`:622`) | `getAllURLRules` | `storeURLRules(of:)` |
 | `LocalStore.deleteSpaceOwnedRowsThrowing` (step 2b) | Soft-deleted the Space's rules | No longer touches rules: the core's `DeleteSpace` removes them |
 | `PhiURLRuleLocalAccess`, the coordinator's `urlRuleChangesPublisher` (`:1434`), the pairing reset counts and wipe | The legacy engine | Unreachable (engine not started), unchanged |
-| `GuestDataMigration`, `AppController+UserDataBackup`, `TabDataModel` schema migration | The guest import, the backup flows, an older store's upgrade | Unchanged (not called; open point 17; legacy data only) |
+| `AppController+UserDataBackup`, `TabDataModel` schema migration | The backup flows, an older store's upgrade | Unchanged (open point 17; legacy data only) |
 
 No legacy code of the families that stay on the legacy store reads URL-rule rows.
 
@@ -198,7 +198,7 @@ the theme slice (docs/phi-data-core.md, "The Space themes"). Line numbers of
 | `migrateLegacyFollowGlobalPinsIfNeeded` (`:549`) | Pins unpinned Spaces to the global theme | `setTheme` for each, through the core |
 | `clearThemeRecords` (`:7789`) | Removes every map's entry | Drops the cached theme only |
 | `applyRemoteThemeState` | The legacy engine's landing | Unreachable (engine not started), unchanged |
-| `AccountUserDefaults` guest-theme copy (`:242`, `:286`) | The legacy guest import | Not called |
+| `AccountUserDefaults` guest-theme copy | The legacy guest import | Deleted with it |
 
 ### State after step 2b (2026-11-18)
 
@@ -220,7 +220,7 @@ Built, not run. Every row above, by its call site:
 | Remote rebind, pairing-reset deletion and rebind; coordinator `:606-653`, `:1387`; `Sources/Sync/Phi` | Unchanged legacy code, unreachable: the engine is not started (2a), and the pairing reset runs only after a legacy pairing preview, which needs the engine |
 | `ProfileManager.removeLocalRows` | `storeSpaces(of:)`; open point 47 needs no code while Profiles stay legacy: the reachable Profile deletion refuses a Profile with Spaces |
 | Migration wizard count, bookmark export's Space name (`AppController+Menu.swift:1705`), the Profile executor's import check (`DataCoreChromiumProfiles.swift:52`), the facade's `localSpaceProfileIds` | `storeSpaces(of:)` |
-| `GuestDataMigration`, backup export and import (`AppController+UserDataBackup.swift:937`, `:1178`, open point 17) | Unchanged: the guest import is not called; the backup flows read the Space rows of an imported backup's legacy store and stay undecided |
+| Backup export and import (`AppController+UserDataBackup.swift:937`, `:1178`, open point 17) | Unchanged: the backup flows read the Space rows of an imported backup's legacy store and stay undecided |
 | Space themes | Unchanged, the account's defaults (open point 48) |
 | The five legacy readers of Space rows | The interim lookup (`LocalStore.spaceFacts`), see the integration page; the engine's landing (`:2522`) is untouched and unreachable. Since B2 only the Pin scope's Space owners are reachable |
 
@@ -329,7 +329,7 @@ or writes only through `PinStore`.
 | Space deletion, Space rebind (SpaceManager, step 2b) | `deleteSpaceOwnedRowsThrowing`, `retagSpaceRowsThrowing` | Facade `spaceDeleted`, `spaceRebound` (bookmark and Pin rows, one transaction as before) |
 | Profile deletion, pairing reset (ProfileManager twice, Coordinator) | `deleteProfileRowCascadeThrowing`, `deleteProfileRowsForPairingResetThrowing` | Facade `profileDeleted`, `profileRemovedForPairingReset` |
 | Backup Profile ID remap (`AppController+UserDataBackup`) | Rewrites every row of a restored store | Unchanged: an offline rewrite before any store opens, no facade applies (open point 17) |
-| Guest import and its receipt rebind | | Not called at sign-in; M6 reference, unchanged |
+| Guest import and its receipt rebind | | Deleted; the windows follow the core's mappings (`DataCoreGuestMappings`) |
 | Pin repair (W36) | `healDuplicatePinnedTabRows`, `relineagePinnedTabThrowing` | Unchanged, behind the legacy implementation (decision H) |
 | Custom values set (BS pin, bookmark-to-Pin, split bookmark, transfer, scope rebind; Split placeholders) | Minted GUIDs, the transfer's mapping, the lineage match | The ticket's IDs, or the answer's remap through `rebindPinIdentifiers`; custom values cleared to "" unchanged |
 
@@ -399,7 +399,7 @@ inventories, by call site:
 | Profile deletion (`ProfileManager.removeLocalRows`, `profileDeleted`) | Unchanged legacy cascade; on this branch it finds only Pin rows. The Profile's default tree stays in the core (the Profile is absent at the store's next follow; its deletion is R5) |
 | The interim Space lookup's bookmark readers (`importTargetSpaceIsWritable`, `profileId(ofSpaceId:)`, `isBookmarkRoot`, `canonicalRootGuids`, `existingBookmarkRoot`, the roots made for a Space only the core holds) | Read only by the legacy bookmark code, which nothing reaches; `waitUntilKnown` is removed. The Pin scope's Space owners (`LocalStore+PinnedTabScope.swift`, two sites) still read the lookup until P2 |
 | `LegacyBookmarkStore`, the legacy bookmark bodies (`LocalStore+Bookmark.swift`), `ProfileModel.bookmarkRoot` | Unreachable on the branch: the M6 reference (and the open-source build's path until the open-source slice deleted `LegacyBookmarkStore`; `#if PHI_OSS_BUILD`) |
-| Engine and reset readers (`bookmarkChangesPublisher`, `phiDataCounts`), the guest import, the backup flows | Unchanged and unreachable or undecided (legacy engine not started; open point 17) |
+| Engine and reset readers (`bookmarkChangesPublisher`, `phiDataCounts`), the backup flows | Unchanged and unreachable or undecided (legacy engine not started; open point 17) |
 
 ### Pins after step P1 (2026-11-19)
 
@@ -419,7 +419,7 @@ no call site: every site of the F2 inventory above still reaches `LegacyPinStore
 | Sidebar and Library conversions (`pinBookmark`, `convertBookmarksToPins`, `saveAsBookmark`, `convertPinToBookmark`) | The core's single commands; the interim rule of decision F (`LegacyPinStore`, `enqueueBackgroundWrite(after:proceeds:)`) goes |
 | Space deletion and rebind, Profile deletion, pairing reset (`spaceDeleted`, `spaceRebound`, `profileDeleted`, `profileRemovedForPairingReset`) | Nothing sent: the core's own |
 | `setIcon` and `PinRecord.icon` (`Tab+Sidebar.swift`, `Tab(pin:)`) | Waits for the core's device-local icon (open point 52 (b)); without it every icon is lost |
-| Pin repair, the guest receipt's lineage rebind | Dropped (decision H); not called |
+| Pin repair, the guest receipt's lineage rebind | Dropped (decision H) |
 | Omnibox's Pin half | `DataCorePinSearchSource` (built in P1), read in the same admitted job as before; the interim lookup (`LegacySpaceFacts`) goes |
 
 ### Pins after step P2 (2026-11-19)
@@ -443,7 +443,7 @@ answers the account's core adapter. Built, never run. Every row of the F2 invent
 | Profile deletion (`profileDeleted`), pairing reset | Taken without a command by the adapter; the core keeps an absent Profile's Pins (R5) |
 | Pin repair (`healDuplicatePinnedTabRows`, `relineagePinnedTabThrowing`) | Legacy engine only since the open-source slice (decision H) |
 | Omnibox Pin half (`LocalStore+Omnibox.swift`) | `OmniboxPinSource`; no legacy row read when both copies are set |
-| Backup Profile ID remap, guest import and its receipt | Unchanged (open point 17) |
+| Backup Profile ID remap | Unchanged (open point 17) |
 
 What in `Sources/LocalStorage` is now unreachable on the branch (the M6 reference and, until
 the open-source slice, the open-source build's path): `LegacyBookmarkStore` and `LegacyPinStore`
@@ -451,7 +451,7 @@ the open-source slice, the open-source build's path): `LegacyBookmarkStore` and 
 bodies of `LocalStore+Bookmark.swift`, `LocalStore+PinnedTabScope.swift` and
 `LocalStore+PinnedTabTransfer.swift`, the Pin repair, the legacy omnibox reader of the rows
 (`OmniboxNativeSnapshotReader.read(context:)`, `validate`), the legacy Space rows and their
-bodies, and the guest import. Still reached on the branch: the store's open and its writer
+bodies. Still reached on the branch: the store's open and its writer
 queue (the omnibox's admitted jobs; the `ProfileModel` upsert of `ProfileManager` until R6,
 gone in part 2), the backup flows and the clear-data and account-deletion paths (open point 17).
 
@@ -545,7 +545,7 @@ The open-source build uses the core like the other builds ([the integration page
 | `PhiChromiumCoordinator.getPhiProfileSyncInfo` | nil for every Profile | `AccountDataCore.chromiumKeys` (A6) |
 | `AccountDataCore` mount | — | `onChromiumKeysChanged` and the `ready` status refresh the passphrases; `onSyncReport` feeds `syncReport`; the close drops both |
 | `DataCoreSyncPaneView` | Status only | The report's lines and the setup for `setupRequired` (A7a) |
-| `performPhiUserDataBackupExport`, `importUserDataFromBackup`, the Time Machine restore, `retryPendingGuestDirectoryCleanupIfNeeded`, `beginClearUserDataFlow` | As before | The backup and the import: [Backup and restore of the data folder](phi-data-core.md#backup-and-restore-of-the-data-folder). The rest: the guards T1 and C1 and the guest recovery guard (`DataCoreDataGuards`) |
+| `performPhiUserDataBackupExport`, `importUserDataFromBackup`, the Time Machine restore, `beginClearUserDataFlow` | As before | The backup and the import: [Backup and restore of the data folder](phi-data-core.md#backup-and-restore-of-the-data-folder). The rest: the guards T1 and C1 (`DataCoreDataGuards`) |
 | `AccountDataCore.shared(for:)`, `DataCoreChromiumProfiles.record` | Application Support | A temporary directory in a process that hosts XCTest (T) |
 
 ### The cleanup step, C1 and C4 (2026-11-22)
@@ -624,7 +624,7 @@ The legacy key layer and sync engine are deleted ([the integration page](phi-dat
 
 Remaining direct writers then: the import of a backup from before the core
 (`AppController+UserDataBackup`: direct `ModelContext` writes to the unpacked legacy stores, before
-anything opens them) and the legacy guest migration (`GuestDataMigration`), which sign-in no longer runs. The legacy store functions
+anything opens them). The legacy store functions
 that were compiled and no longer called are removed since ([the integration page](phi-data-core.md),
 "The legacy store's writers"); the checked list is "The call-site audit and the gate (2026-11-22)".
 
@@ -891,9 +891,8 @@ why it is allowed. This is the gate's allowlist; the gate fails on any other.
 
 | File | What it names | Why it is allowed |
 | --- | --- | --- |
-| `LocalStorage/LocalStore.swift`, `LocalStore+*.swift` | The legacy store's container, migrations and writer queue, the guest migration's bookmark root and Profile row, the omnibox's legacy fallback reads | The legacy store itself, kept as the M6 import source ([the integration page](phi-data-core.md), "The legacy store's writers") |
+| `LocalStorage/LocalStore.swift`, `LocalStore+*.swift` | The legacy store's container, migrations and writer queue, the omnibox's legacy fallback reads | The legacy store itself, kept as the M6 import source ([the integration page](phi-data-core.md), "The legacy store's writers") |
 | `LocalStorage/TabDataModel/*`, `Compatibility/*`, `LegacyModel/*` | The legacy models, schema versions and their migration plan | Data of the M6 import source |
-| `LocalStorage/GuestDataMigration.swift` | Legacy rows of the guest and of an account (29 sites) | The legacy guest data migration, kept by the ruling; sign-in no longer runs it, so no path reaches it ("The guest's store") |
 | `Application/AppController+UserDataBackup.swift` | The reads and writes of the legacy stores in an unpacked archive from before the core | Their Profile IDs are mapped before anything opens them ([Backup and restore of the data folder](phi-data-core.md#backup-and-restore-of-the-data-folder)) |
 | `LocalStorage/OmniboxNativeSearchSnapshot.swift` | `OmniboxNativeSnapshotReader`'s legacy row reader | Reached only for a store without the core's bookmark and Pin sources; `Account.localStorage` gives every store both |
 | `States/BrowserState+Omnibox.swift` | `localStore.container != nil` | Whether the store is open, which gates the omnibox's admitted jobs on the store's writer queue; it reads no row |
@@ -908,10 +907,9 @@ tree) with its reason.
 
 `build-scripts/check-data-core-call-sites.py` reads `Sources/**/*.swift` (comments and string literals
 left out) and fails, naming file, line and rule, when built code outside the allowlist above names:
-a name of the legacy store functions removed on this branch (130 names as calls; 34 names that another
+a name of the legacy store functions removed on this branch (130 names as calls; 36 names that another
 declaration of the app shares, or that the getters and split writers share, by the legacy call shape; only the store's private generic helpers such as `insert`, `children` and `clamp` are not matched), one of the legacy store's kept readers and
-writers (the guest migration's bookmark root and Profile row,
-the Pin scope row, `getMainContext`, `mainContext`, the writer queue, called with parentheses or a
+writers (the Pin scope row, `getMainContext`, `mainContext`, the writer queue, called with parentheses or a
 trailing closure since the merge of `d19373f7`, the omnibox's legacy reads),
 or a direct access to the legacy models (`FetchDescriptor` of a legacy model, a legacy row made,
 `ModelContext(`/`ModelContainer(`, a store's `container`). It runs nothing of the app and needs no

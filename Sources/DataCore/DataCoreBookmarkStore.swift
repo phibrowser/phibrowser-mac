@@ -236,6 +236,17 @@ final class DataCoreBookmarkStore: BookmarkStore, @unchecked Sendable {
         }
     }
 
+    /// How many submitted writes have not ended.
+    var pendingWrites: Int { lock.withLock { queue.count + (draining ? 1 : 0) } }
+
+    /// Waits until the lists show what the read model has loaded, at most
+    /// `catchUp`.
+    @MainActor
+    func caughtUp() async {
+        guard let revision = lock.withLock({ mount })?.model.loadedRevision(.bookmarks) else { return }
+        await mirror.delivered(atLeast: revision, within: configuration.catchUp)
+    }
+
     /// Runs the queued writes one at a time, in their order. One drain runs
     /// at a time; a write queued while it runs is taken by it.
     @MainActor

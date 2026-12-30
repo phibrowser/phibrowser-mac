@@ -136,7 +136,13 @@ enum PhiUserDataFolder {
             throw PhiUserDataFolderFailure.notClosed
         }
         if let work { throw PhiUserDataFolderFailure.busy(work) }
-        if let busy = DataCoreFolderRest.recorded(dataRoot: url) { throw PhiUserDataFolderFailure.busy(busy) }
+        if let busy = unfinished { throw PhiUserDataFolderFailure.busy(busy) }
+    }
+
+    /// What the folder's records say, and the move of a guest's data, which
+    /// mounts stores of its own and ends an earlier version's journal.
+    private static var unfinished: DataCoreFolderRest.Busy? {
+        DataCoreGuestSignIn.isWorking ? .unfinished : DataCoreFolderRest.recorded(dataRoot: url)
     }
 
     /// Closes every mount and keeps it closed. When it returns, nothing holds
@@ -149,7 +155,7 @@ enum PhiUserDataFolder {
         AppLogInfo("[Manage User Data] data core mounts closed and held: \(closed)")
         do {
             guard closed else { throw PhiUserDataFolderFailure.notClosed }
-            if let busy = DataCoreFolderRest.recorded(dataRoot: url) { throw PhiUserDataFolderFailure.busy(busy) }
+            if let busy = unfinished { throw PhiUserDataFolderFailure.busy(busy) }
         } catch {
             AccountDataCore.releaseHold()
             throw error

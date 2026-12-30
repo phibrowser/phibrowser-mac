@@ -67,10 +67,11 @@ final class CoreBackedStore {
         account.localStorage = store
         _ = try await core.session()
         guard let preferences = DataCoreSettings.capture() else { throw CocoaError(.featureUnsupported) }
-        core.ensureFirstRows(owner: profiles.first?.id ?? LocalStore.defaultProfileId,
-                             profiles: profiles.map { AccountDataCore.NativeProfile(id: $0.id, name: $0.name) },
-                             rootTitle: "Bookmarks",
-                             preferences: preferences)
+        core.ensureFirstRows(DataCoreFirstRows(
+            owner: profiles.first?.id ?? LocalStore.defaultProfileId,
+            profiles: profiles.map { DataCoreNativeProfile(id: $0.id, name: $0.name) },
+            rootTitle: "Bookmarks",
+            preferences: preferences))
         let fixture = CoreBackedStore(account: account, store: store, legacyDirectory: legacy)
         live[ObjectIdentifier(store)] = fixture
         try await fixture.waitUntil("the first rows", timeout: timeout) { model in

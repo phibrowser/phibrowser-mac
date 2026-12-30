@@ -671,7 +671,7 @@ final class KioskBrowserStateTests: XCTestCase {
             profileId: state.profileId, account: state.localStore.account,
             presentationRequest: .webAuthenticationSession)
         defer { window.close() }
-        registry.rebindWindowControllerForTesting(old, to: destination.localStore.account, migrationReceipt: nil)
+        registry.rebindWindowControllerForTesting(old, to: destination.localStore.account, mappings: nil)
         let replacement = try XCTUnwrap(registry.controller(for: state.windowId) as? KioskBrowserWindowController)
         XCTAssertFalse(replacement === old)
         XCTAssertEqual((replacement.browserState as? KioskBrowserState)?.isWebAuthenticationSession, true)

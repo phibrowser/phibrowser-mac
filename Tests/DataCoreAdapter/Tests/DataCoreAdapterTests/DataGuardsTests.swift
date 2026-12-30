@@ -27,39 +27,4 @@ final class DataGuardsTests: XCTestCase {
         XCTAssertEqual(DataCoreTestIsolation.userDataDirectory(real.deletingLastPathComponent()),
                        DataCoreTestIsolation.root)
     }
-
-    func testTheGuestRecoveryNeverWritesAnAccountThatTheCoreClaimed() throws {
-        let directory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("data-core-guards-\(UUID().uuidString)", isDirectory: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        // A directory that only the legacy store wrote.
-        try FileManager.default.createDirectory(at: directory.appendingPathComponent("localDB"),
-                                                withIntermediateDirectories: true)
-        XCTAssertTrue(DataCoreDataGuards.guestRecoveryMayWriteTarget(accountDirectory: directory))
-        // The admission's claim, as a first mount writes it.
-        let owner = DataCoreMountOwner(accountID: "auth0|someone", accountBackend: "staging")
-        let fresh = directory.appendingPathComponent("fresh", isDirectory: true)
-        _ = try DataCoreAdmission.request(owner: owner, accountDirectory: fresh)
-        XCTAssertFalse(DataCoreDataGuards.guestRecoveryMayWriteTarget(accountDirectory: fresh))
-    }
-
-    /// The deferred legacy guest import never runs while the account's
-    /// legacy store is the shell, which it always is on this branch, whether
-    /// or not the core has claimed the directory; it would run only for a
-    /// store elsewhere (the account's own `localDB`), which this branch never
-    /// opens. The guard reads and writes nothing.
-    func testTheDeferredLegacyGuestImportNeverRunsWhileTheLegacyStoreIsTheShell() throws {
-        let directory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("data-core-guards-\(UUID().uuidString)", isDirectory: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let shell = DataCoreAdmission.legacyShellDirectory(in: directory)
-        XCTAssertFalse(DataCoreDataGuards.legacyGuestImportMayRun(localStoreDirectory: shell,
-                                                                  accountDirectory: directory))
-        XCTAssertFalse(DataCoreDataGuards.legacyGuestImportMayRun(
-            localStoreDirectory: URL(fileURLWithPath: shell.path + "/"), accountDirectory: directory))
-        XCTAssertTrue(DataCoreDataGuards.legacyGuestImportMayRun(
-            localStoreDirectory: directory.appendingPathComponent("localDB"), accountDirectory: directory))
-        XCTAssertFalse(FileManager.default.fileExists(atPath: directory.path), "the guard creates nothing")
-    }
 }

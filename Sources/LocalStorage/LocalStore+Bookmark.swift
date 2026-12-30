@@ -10,9 +10,6 @@ import CoreData
 
 extension LocalStore {
 
-    private static let folderPlaceholderURL: URL = {
-        URL(string: "https://bookmark.phi/folder")!
-    }()
     static let importedFromArcFolderTitle = NSLocalizedString("localData.bookmarks.importedFromArcFolderTitle", value: "Imported From Arc",
         comment: "Arc bookmarks import folder title"
     )
@@ -103,123 +100,6 @@ extension LocalStore {
         }
         spaceRoot.children.forEach { add($0, parent: landing) }
         return rows
-    }
-
-}
-
-// MARK: - Bookmark Root (the legacy guest data migration's writer; docs/phi-data-core.md, "The legacy store's writers")
-extension LocalStore {
-
-    /// Resolves the hidden root folder for `(profileId, spaceId)`.
-    ///
-    /// For the default Space, the root is shared with `ProfileModel.bookmarkRoot`
-    /// so pre-Spaces data stays reachable without migration data movement —
-    /// when a default-space root is materialized we link it on both
-    /// `space.bookmarkRoot` and `profile.bookmarkRoot`. For non-default Spaces
-    /// a fresh `TabDataModel` folder is created and linked only on the
-    /// Space; the Profile-level link is left alone so the default space's
-    /// behavior is unchanged.
-    func bookmarkRoot(profileId: String,
-                      spaceId: String,
-                      in context: ModelContext,
-                      createIfNeeded: Bool) throws -> TabDataModel? {
-        guard let profile = try profile(with: profileId, in: context, createIfNeeded: createIfNeeded) else {
-            return nil
-        }
-        let spaceDescriptor = FetchDescriptor<SpaceModel>(
-            predicate: #Predicate { $0.spaceId == spaceId && $0.profileId == profileId }
-        )
-        let space = try context.fetch(spaceDescriptor).first
-
-        // Prefer the explicit per-Space root if already linked.
-        if let existing = space?.bookmarkRoot {
-            return existing
-        }
-        // Legacy compat: for the default Space, treat the Profile's existing
-        // bookmarkRoot as the Space's root and back-link if the Space row
-        // is around to receive the pointer.
-        if spaceId == Self.defaultSpaceId, let profileRoot = profile.bookmarkRoot {
-            space?.bookmarkRoot = profileRoot
-            return profileRoot
-        }
-        // Heal-on-read: an earlier call may have created a root but failed
-        // to set the back-link (e.g. because `space` was nil at the time,
-        // or because two BookmarkManagers initialised concurrently for
-        // the same (profileId, spaceId) — now possible since a Space can
-        // host a window in multiple slots simultaneously). Without this
-        // recovery, every call here creates ANOTHER orphan root, and the
-        // bookmarks publisher returns all of them — visible to the user
-        // as duplicate "Bookmarks" folders in non-default Spaces.
-        // Reclaim the first matching un-parented bookmarkFolder for this
-        // (profileId, spaceId) instead of stamping out a new one. We
-        // fetch by the simplest predicate the macro supports (just
-        // `type == folder`) and post-filter in Swift to keep the
-        // expression checkable — same pattern the publisher uses.
-        let folderRaw = TabDataType.bookmarkFolder.rawValue
-        let folderDescriptor = FetchDescriptor<TabDataModel>(
-            predicate: #Predicate<TabDataModel> { $0.type == folderRaw },
-            sortBy: [SortDescriptor(\.createdDate)]
-        )
-        let candidateFolders = try context.fetch(folderDescriptor)
-        let orphanRoots = candidateFolders.filter {
-            $0.parent == nil &&
-            $0.spaceId == spaceId &&
-            $0.profileId == profileId &&
-            $0.isCreatedByChromium == false
-        }
-        if let primary = orphanRoots.first {
-            // Re-link to the SpaceModel so subsequent calls hit the fast
-            // `space?.bookmarkRoot` branch above and stop fetching here.
-            space?.bookmarkRoot = primary
-            // If earlier races stamped out more than one orphan root,
-            // collapse them: reparent every duplicate root's children
-            // under the primary, then delete the duplicate. We keep the
-            // oldest (createdDate ascending) so any references that
-            // already point at the primary stay valid.
-            if orphanRoots.count > 1 {
-                for duplicate in orphanRoots.dropFirst() {
-                    let dupGuid = duplicate.guid
-                    let childDescriptor = FetchDescriptor<TabDataModel>(
-                        predicate: #Predicate<TabDataModel> { $0.parent?.guid == dupGuid }
-                    )
-                    // Reparent before deleting. Use `try` (not `try?`): if the
-                    // fetch fails we must NOT delete the duplicate, or its
-                    // children would be orphaned (SwiftData nullifies their
-                    // `parent`) and the bookmarks silently lost. The enclosing
-                    // function throws, so the error propagates and the write is
-                    // abandoned with the duplicate intact.
-                    for child in try context.fetch(childDescriptor) {
-                        child.parent = primary
-                    }
-                    context.delete(duplicate)
-                }
-            }
-            return primary
-        }
-        guard createIfNeeded else { return nil }
-        let now = Date()
-        let root = TabDataModel(title: NSLocalizedString("localData.bookmarks.rootFolderTitle", value: "Bookmarks", comment: "Default root bookmarks folder title"),
-                                guid: UUID().uuidString,
-                                index: 0,
-                                url: Self.folderPlaceholderURL,
-                                favicon: nil as Data?,
-                                createdDate: now,
-                                updatedDate: now)
-        root.dataType = TabDataType.bookmarkFolder
-        root.profileId = profileId
-        root.spaceId = spaceId
-        root.isCreatedByChromium = false
-        context.insert(root)
-        root.profile = profile
-        space?.bookmarkRoot = root
-        // Mirror onto the Profile only when this is the first time the
-        // default Space materializes; non-default spaces must not pollute
-        // the profile-wide pointer or imports/legacy lookups will jump
-        // spaces unexpectedly.
-        if spaceId == Self.defaultSpaceId, profile.bookmarkRoot == nil {
-            profile.bookmarkRoot = root
-        }
-        return root
     }
 
 }

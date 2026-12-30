@@ -249,7 +249,10 @@ struct DataCoreSpaceWriter {
               reservation == nil || reservation?.spaceId == space.id else { return nil }
         optimistic(space.id)
         let session = session
+        let model = model
+        model.writeBegins()
         let creation = Task { @MainActor in
+            defer { model.writeEnds() }
             let outcome = try? await session.executeSettled(operation: operation, fill)
             if case .spaceCreated(let created)? = outcome?.kind, created.id == space.id {
                 finished(.created(space.id))
@@ -316,6 +319,8 @@ struct DataCoreSpaceWriter {
     /// `deletions`, and the next deletion of that Space sends it again.
     func delete(space: String, deletions: DataCoreSpaceDeletions) async -> DataCoreSpaceDeletionResult {
         guard !model.isEnded else { return .failed }
+        model.writeBegins()
+        defer { model.writeEnds() }
         let operation = deletions.operation(for: space)
         let result = await delete(space: space, operation: operation)
         deletions.finish(space, operation: operation, result: result)

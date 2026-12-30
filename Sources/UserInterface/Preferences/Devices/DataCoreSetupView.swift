@@ -991,7 +991,7 @@ private struct DataCoreReplaceConfirmPage: View {
                     .font(.callout).foregroundColor(.orange)
             }
             Text(NSLocalizedString("sync.pairing.replaceLocal.explanation",
-                value: "Phi deletes this Mac’s Spaces, bookmarks, pinned tabs, URL rules, synced settings and the Profiles your account doesn’t have, then downloads your account’s. This can’t be undone. Your other devices aren’t affected.",
+                value: "Phi deletes this Mac’s Spaces, bookmarks, pinned tabs, URL rules, synced settings and the Profiles your account doesn’t have, then downloads your account’s. Data moved in from Guest Mode is deleted too. This can’t be undone. Your other devices aren’t affected.",
                 comment: "Sync setup - explanation on the page confirming that this Mac's data is replaced with the account's"))
                 .font(.body).themedForeground(.textPrimary).fixedSize(horizontal: false, vertical: true)
             ScrollView {

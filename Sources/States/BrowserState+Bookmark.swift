@@ -657,6 +657,17 @@ extension BrowserState {
         if !saved.isEmpty { savedSplitBookmarkBindings = [:] }
     }
 
+    /// Saves the bindings ([bookmark guid: split id]) of the window that this
+    /// one replaces, before its splits are replayed, which binds them again
+    /// (`bindRestoredSplitToItsBookmark`).
+    func takeOverSplitBookmarkBindings(_ bindings: [String: String]) {
+        guard !isIncognito, !bindings.isEmpty else { return }
+        takeSplitBookmarkBindingsFromPreviousRunIfNeeded()
+        for (bookmarkGuid, splitId) in bindings {
+            savedSplitBookmarkBindings[splitId] = bookmarkGuid
+        }
+    }
+
     /// Saves what changed in `splitBookmarkBindings` since `old`.
     func saveSplitBookmarkBindings(since old: [String: String]) {
         guard !isIncognito, old != splitBookmarkBindings else { return }

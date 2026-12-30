@@ -3,14 +3,16 @@
 // Use of this source code is governed by an Apache license that can be
 // found in the LICENSE file.
 
-#if ATHENA_CANARY_TRIAL && !NIGHTLY_BUILD
+#if ATHENA_CANARY_TRIAL
 import Darwin
 import Foundation
 
-/// Asks the Phi Sentinel of the 2.x browser that the 3.0 RC replaced to quit,
-/// before Athena may start on the same account. Never by force: Sentinel ignores
-/// the request while it restores, resets or erases data, which Phi cannot see
-/// and must not interrupt. See docs/companion-apps.md.
+/// Asks the Phi Sentinel of the browser that this one replaced to quit, before
+/// Athena may start on the same account: the 2.x that the 3.0 RC replaced, or
+/// the nightly with Sentinel that the nightly with Athena replaced. Never by
+/// force: Sentinel ignores the request while it restores, resets or erases
+/// data, which Phi cannot see and must not interrupt. See
+/// docs/companion-apps.md.
 struct ReplacedSentinel {
     enum Outcome { case exited, stillRunning }
 

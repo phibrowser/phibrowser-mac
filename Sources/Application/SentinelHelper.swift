@@ -291,12 +291,10 @@ enum AuthenticatedSentinelSessionLifecycle {
         for app in NSRunningApplication.runningApplications(withBundleIdentifier: AthenaPairIdentity.bundleIdentifier) {
             app.terminate()
         }
-        #if !NIGHTLY_BUILD
-        // The Sentinel of the 2.x that the RC replaced can hold the token too.
+        // The Sentinel of the browser that this one replaced can hold the token too.
         if !SentinelHelper.requestReplacedSentinelTermination() {
             AppLogError("Replaced Sentinel did not exit after credential boundary cleanup failure; it may still hold the previous account token")
         }
-        #endif
         #else
         if SentinelHelper.requestTerminationForBrowserUpdate() {
             AppLogInfo("Stopped Sentinel after credential boundary cleanup failure")
@@ -449,13 +447,16 @@ enum SentinelHelper {
         return request
     }
 
-    #if ATHENA_CANARY_TRIAL && !NIGHTLY_BUILD
+    #if ATHENA_CANARY_TRIAL
     /// The RC replaces a Phi 2.x by hand, so no updater stopped its Sentinel,
     /// which outlives the browser and refuses an ordinary quit while a Phi with
-    /// its bundle ID runs. Left alone it keeps its own Runner and database, and
-    /// the release Athena cannot copy an account's data from a live database.
-    /// Uses the request a 2.x browser sends before an update replaces it.
-    /// False when it still runs: Athena must not start.
+    /// its bundle ID runs. The nightly with Athena replaces the nightly with
+    /// Sentinel through an update, which can leave Sentinel running: an update
+    /// installed at quit does not ask it, and one installed with a relaunch
+    /// waits 8 seconds. Left alone it keeps its own Runner and database, and
+    /// Athena cannot copy an account's data from a live database.
+    /// Uses the request a browser with Sentinel sends before an update
+    /// replaces it. False when it still runs: Athena must not start.
     @MainActor
     static func stopReplacedSentinel() async -> Bool {
         let identifier = loginItemIdentifier()

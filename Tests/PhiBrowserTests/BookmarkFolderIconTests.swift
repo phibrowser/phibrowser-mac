@@ -52,54 +52,92 @@ final class BookmarkFolderIconTests: XCTestCase {
         }
     }
 
-    func testSidebarFolderContextMenuPlacesChangeIconAfterRename() {
-        let folder = Bookmark(folderTitle: "Folder")
-        let menu = NSMenu()
+    private var editAppearanceTitle: String {
+        NSLocalizedString(
+            "sidebar.bookmarkContextMenu.editFolderAppearanceAction",
+            value: "Edit Appearance...",
+            comment: "Bookmark folder context menu - Opens the folder icon and color picker"
+        )
+    }
 
-        folder.makeContextMenu(on: menu, source: .sidebar)
+    func testSidebarFolderContextMenuOffersOneAppearanceItemAfterRename() throws {
+        let menu = NSMenu()
+        Bookmark(folderTitle: "Folder").makeContextMenu(on: menu, source: .sidebar)
+        let titles = menu.items.map(\.title)
 
         let renameTitle = NSLocalizedString(
             "sidebar.bookmarkContextMenu.renameAction",
             value: "Rename...",
             comment: "Bookmark Rename menu item"
         )
-        let changeIconTitle = NSLocalizedString(
-            "sidebar.bookmarkContextMenu.changeIconAction",
-            value: "Change Icon...",
-            comment: "Bookmark folder context menu - Opens the folder icon picker"
-        )
-        let renameIndex = menu.items.firstIndex { $0.title == renameTitle }
-        let changeIconIndex = menu.items.firstIndex { $0.title == changeIconTitle }
-
-        XCTAssertNotNil(renameIndex)
-        XCTAssertEqual(changeIconIndex, renameIndex.map { $0 + 1 })
+        let rename = try XCTUnwrap(titles.firstIndex(of: renameTitle))
+        XCTAssertEqual(titles.indices.filter { titles[$0] == editAppearanceTitle }, [rename + 1])
     }
 
-    func testSidebarChangeIconMenuActionRequestsPickerForFolder() throws {
+    func testEditAppearanceRequestsThePickerForTheFolder() throws {
         let folder = Bookmark(folderTitle: "Folder")
         let menu = NSMenu()
         folder.makeContextMenu(on: menu, source: .sidebar)
-        let changeIconTitle = NSLocalizedString(
-            "sidebar.bookmarkContextMenu.changeIconAction",
-            value: "Change Icon...",
-            comment: "Bookmark folder context menu - Opens the folder icon picker"
-        )
-        let changeIconItem = try XCTUnwrap(menu.items.first { $0.title == changeIconTitle })
-        let request = expectation(
-            forNotification: .bookmarkFolderIconPickerRequested,
-            object: folder
-        )
-        let action = try XCTUnwrap(changeIconItem.action)
+        let item = try XCTUnwrap(menu.items.first { $0.title == editAppearanceTitle })
+        let request = expectation(forNotification: .bookmarkFolderAppearancePickerRequested, object: folder)
 
-        XCTAssertTrue(
-            NSApplication.shared.sendAction(
-                action,
-                to: changeIconItem.target,
-                from: changeIconItem
-            )
-        )
+        XCTAssertTrue(NSApplication.shared.sendAction(try XCTUnwrap(item.action), to: item.target, from: item))
 
         wait(for: [request], timeout: 1)
+    }
+
+    func testOnlyFoldersOfferEditAppearance() {
+        let menu = NSMenu()
+        Bookmark(title: "Page", url: "https://page.example").makeContextMenu(on: menu, source: .sidebar)
+        XCTAssertFalse(menu.items.contains { $0.title == editAppearanceTitle })
+    }
+
+    func testStoredColorRoundTripsAndRejectsUnreadableValues() {
+        for color in BookmarkFolderColor.presets {
+            XCTAssertEqual(BookmarkFolderColor(storedValue: color.storedValue), color)
+        }
+        XCTAssertEqual(BookmarkFolderColor(hex: 0x1A).storedValue, "#00001A")
+        for value in [nil, "", "red", "#FFF", "#GGGGGG", "F25E6BF", "#-12345"] {
+            XCTAssertNil(BookmarkFolderColor(storedValue: value), value ?? "nil")
+        }
+    }
+
+    func testFolderWithoutAColorKeepsTheThemePalette() {
+        let theme = ThemePalette(hue: 0.4, saturation: 0.5).applying(to: .pure)
+        func assertHSB(_ color: NSColor, _ saturation: CGFloat, _ brightness: CGFloat, line: UInt = #line) {
+            let hsb = color.toHSBComponents()
+            XCTAssertEqual(hsb.h, 0.4, accuracy: 0.01, line: line)
+            XCTAssertEqual(hsb.s, saturation, accuracy: 0.01, line: line)
+            XCTAssertEqual(hsb.b, brightness, accuracy: 0.01, line: line)
+        }
+
+        let light = BookmarkFolderIconPalette(color: nil, theme: theme, appearance: .light)
+        assertHSB(light.frontFill, 0.20, 1.00)
+        assertHSB(light.backFill, 0.65, 0.45)
+        assertHSB(light.stroke, 0.65, 0.30)
+
+        let dark = BookmarkFolderIconPalette(color: nil, theme: theme, appearance: .dark)
+        assertHSB(dark.frontFill, 0.57, 0.61)
+        XCTAssertEqual(dark.backFill, theme.color(for: .windowBackground, appearance: .dark))
+        XCTAssertEqual(dark.stroke, .white)
+    }
+
+    func testColorPresetsLeaveOutTheGrays() {
+        XCTAssertEqual(BookmarkFolderColor.presets.count, 27)
+        XCTAssertFalse(BookmarkFolderColor.presets.contains { $0.nsColor.toHSBComponents().s == 0 })
+    }
+
+    func testFolderColorMatchesAThemeSetToThatColor() {
+        for appearance in [Appearance.light, .dark] {
+            for color in BookmarkFolderColor.presets {
+                let theme = ThemePalette(presetColor: color.nsColor).applying(to: .pure)
+                let expected = BookmarkFolderIconPalette(theme: theme, appearance: appearance)
+                let palette = BookmarkFolderIconPalette(color: color, theme: .pure, appearance: appearance)
+                XCTAssertEqual(palette.frontFill, expected.frontFill, color.storedValue)
+                XCTAssertEqual(palette.backFill, expected.backFill, color.storedValue)
+                XCTAssertEqual(palette.stroke, expected.stroke, color.storedValue)
+            }
+        }
     }
 
     func testResourceMapCoversEveryIconWithUniqueAssets() {
@@ -245,6 +283,9 @@ final class BookmarkFolderIconTests: XCTestCase {
             SpaceModel.self,
             SpaceURLRule.self,
             BrowserDataSettingsModel.self,
+            TabArchiveModel.self,
+            TabArchivePreferenceModel.self,
+            TabArchiveActivityModel.self,
             migrationPlan: TabDataModelMigrationPlan.self,
             configurations: configuration
         )

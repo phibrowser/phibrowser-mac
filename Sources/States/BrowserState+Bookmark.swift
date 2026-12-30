@@ -156,7 +156,8 @@ extension BrowserState {
             return (BookmarkContent(url: fields.url, title: fields.title, secondaryUrl: fields.secondaryUrl,
                                     secondaryTitle: fields.secondaryTitle, extraPanes: fields.extraPanes,
                                     layout: group.layout.rawValue,
-                                    favicon: panes[0].liveFaviconData ?? panes[0].cachedFaviconData),
+                                    favicon: panes[0].liveFaviconData ?? panes[0].cachedFaviconData,
+                                    icons: BookmarkIcons(panes: panes.map(\.customIcon), split: group.icon)),
                     group)
         }
         // Unopened pinned split: no live SplitGroup, but the panes are
@@ -175,7 +176,9 @@ extension BrowserState {
             return (BookmarkContent(url: fields.url, title: fields.title, secondaryUrl: fields.secondaryUrl,
                                     secondaryTitle: fields.secondaryTitle, extraPanes: fields.extraPanes,
                                     layout: pinnedSplitLayout(dbGuids: dbGuids).rawValue,
-                                    favicon: records[0].liveFaviconData ?? records[0].cachedFaviconData),
+                                    favicon: records[0].liveFaviconData ?? records[0].cachedFaviconData,
+                                    icons: BookmarkIcons(panes: records.map(\.customIcon),
+                                                         split: pinnedSplitIcon(dbGuids: dbGuids))),
                     nil)
         }
         return nil
@@ -436,6 +439,29 @@ extension BrowserState {
         if bookmark.isActive != isActive { bookmark.isActive = isActive }
     }
     
+    /// The open tab or split of a bookmark shows the bookmark's icons. Page
+    /// icons wait until every saved pane is open: until then the slots of
+    /// the live split may not be the saved ones.
+    func applyBookmarkIconsToOpenTabs(_ bookmark: Bookmark) {
+        func apply(_ icon: String?, to tab: Tab?) {
+            guard let tab, tab.customIcon != icon else { return }
+            tab.customIcon = icon
+        }
+        guard let splitId = splitBookmarkBindings[bookmark.guid] else {
+            guard bookmark.splitPanes.isEmpty else { return }
+            apply(bookmark.icons.pane(0), to: tabs.first(where: { $0.guidInLocalDB == bookmark.guid }))
+            return
+        }
+        guard let group = splits.first(where: { $0.id == splitId }) else { return }
+        if group.icon != bookmark.icons.split {
+            applySplitIcon(bookmark.icons.split, to: splitId)
+        }
+        guard group.paneCount == bookmark.splitPanes.count else { return }
+        for (slot, tabId) in group.tabIds.enumerated() {
+            apply(bookmark.icons.pane(slot), to: tabs.first(where: { $0.guid == tabId }))
+        }
+    }
+
     /// Closes the currently open tab(s) associated with a bookmark. For split
     /// bookmarks every pane of the bound split is closed via the binding map.
     func closeBookmark(_ bookmark: Bookmark) {
@@ -471,6 +497,7 @@ extension BrowserState {
         if let bookmark = bookmarkManager.bookmark(withGuid: localGuid) {
             localStore.bookmarkStore.submit(.markSeen(id: localGuid, at: Date()))
             syncBookmarkBinding(bookmark, with: tab, focusingTabGuid: focusingTab?.guid)
+            applyBookmarkIconsToOpenTabs(bookmark)
         }
     }
     
@@ -500,11 +527,13 @@ extension BrowserState {
             // reflect the bound split.
             if splitBookmarkBindings[bookmark.guid] != nil {
                 syncSplitBookmarkOpenedState(bookmarkGuid: bookmark.guid)
+                applyBookmarkIconsToOpenTabs(bookmark)
                 continue
             }
 
             if let matchedTab = tabs.first(where: { $0.guidInLocalDB == bookmark.guid }) {
                 syncBookmarkBinding(bookmark, with: matchedTab, focusingTabGuid: focusingTabGuid)
+                applyBookmarkIconsToOpenTabs(bookmark)
             } else {
                 syncBookmarkBinding(bookmark, with: nil, focusingTabGuid: focusingTabGuid)
             }
@@ -567,7 +596,8 @@ extension BrowserState {
             bookmarkManager.addBookmark(title: latest(page?.title, or: bookmark.title),
                                         url: latest(page?.urlString, or: savedURL),
                                         to: parent,
-                                        targetIndex: index)
+                                        targetIndex: index,
+                                        icon: bookmark.icons.pane(0))
             return
         }
 
@@ -579,6 +609,7 @@ extension BrowserState {
         // Slots line up only when the live split still has the saved pane
         // count; a split that gained or lost panes is copied as it is now.
         let panes: [(url: String?, title: String)]
+        var icons = bookmark.icons
         if liveTabs.count == savedPanes.count {
             panes = zip(liveTabs, savedPanes).map { tab, saved in
                 let page = tab?.webContentWrapper
@@ -589,6 +620,7 @@ extension BrowserState {
                 let page = tab.webContentWrapper
                 return (latest(page?.urlString, or: tab.url ?? ""), latest(page?.title, or: tab.title))
             }
+            icons = BookmarkIcons(panes: liveTabs.map { $0?.customIcon }, split: icons.split)
         } else {
             panes = savedPanes.map { ($0.url, $0.title) }
         }
@@ -598,7 +630,8 @@ extension BrowserState {
             secondaryUrl: fields.secondaryUrl, secondaryTitle: fields.secondaryTitle,
             extraPanes: fields.extraPanes,
             layout: (group?.layout ?? bookmark.layout ?? .vertical).rawValue,
-            favicon: liveTabs.first?.flatMap { $0.liveFaviconData ?? $0.cachedFaviconData } ?? bookmark.cachedFaviconData)
+            favicon: liveTabs.first?.flatMap { $0.liveFaviconData ?? $0.cachedFaviconData } ?? bookmark.cachedFaviconData,
+            icons: icons)
         // The store answers the new row's ID at once; Undo records it.
         let ticket = localStore.bookmarkStore.submit(.createBookmark(
             content, at: bookmarkDestination(forParentGuid: parent.guid), index: index))

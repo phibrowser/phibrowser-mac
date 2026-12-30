@@ -5,17 +5,19 @@ import Foundation
 
 /// Pinning or unpinning one live tab; one undoes the other. A re-pin makes a
 /// new pinned record, the same as pinning by hand.
-/// The address and title a pinned record saves, which can differ from the
-/// page the tab shows now.
+/// The address, title and icon a pinned record saves, which can differ from
+/// the page the tab shows now.
 struct PinnedRecordFields {
     let guid: String?
     let url: String?
     let title: String
+    let icon: String?
 
     init(_ record: Tab) {
         guid = record.guidInLocalDB
         url = record.url
         title = record.storedTitle ?? record.title
+        icon = record.customIcon
     }
 }
 

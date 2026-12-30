@@ -171,7 +171,13 @@ struct DataCoreBookmarkForest: Equatable {
             extraPanes: secondaryUrl == nil ? [] : DataCoreBookmarkExtraPanes.panes(of: row),
             layout: text(row.hasLayout, row.layout),
             lastSeen: row.hasLastSeenMs ? Date(timeIntervalSince1970: Double(row.lastSeenMs) / 1000) : nil,
-            favicon: favicon, createdDate: row.created, updatedDate: row.updatedMs == 0 ? nil : row.updated)
+            favicon: favicon, createdDate: row.created, updatedDate: row.updatedMs == 0 ? nil : row.updated,
+            folderColor: text(row.hasFolderColor, row.folderColor), icons: row.folder ? BookmarkIcons() : icons(of: row))
+    }
+
+    static func icons(of row: Phi_Host_V1_BookmarkRow) -> BookmarkIcons {
+        let icons = row.customIcons
+        return BookmarkIcons(panes: icons.panes, split: icons.split)
     }
 
     /// The folder a write names inside `tree`: nil for the root (the root
@@ -301,6 +307,19 @@ enum DataCoreBookmarkCommands {
             return imported
         }
         return AccountSession.importBookmarks(rows, destination: destination, index: index(chunk.index))
+    }
+
+    /// The icons that an edit states for `row`, or nil when it states none.
+    /// The core takes a folder's icon and color together.
+    static func icons(_ edit: BookmarkEdit, of row: BookmarkRecord) -> Phi_Host_V1_SetRowIcons.OneOf_Icons? {
+        if row.isFolder, let color = edit.folderColor {
+            let icon = edit.icon ?? row.icon
+            return .folder(icon: icon == "default" || icon.isEmpty ? nil : icon, color: color)
+        }
+        if !row.isFolder, let icons = edit.icons {
+            return .bookmark(panes: icons.panes, split: icons.split)
+        }
+        return nil
     }
 
     /// The command of an edit of `row`, or nil when it changes nothing that

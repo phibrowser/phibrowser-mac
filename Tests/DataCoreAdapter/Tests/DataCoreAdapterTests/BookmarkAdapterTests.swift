@@ -268,6 +268,75 @@ final class BookmarkAdapterTests: XCTestCase {
         await harness.close()
     }
 
+    func testAFolderKeepsItsIconAndColorApart() async throws {
+        let harness = try await Harness()
+        let adapter = harness.adapter
+        let folder = await harness.folder("F")
+        func edit(_ edit: BookmarkEdit) async -> BookmarkWriteAnswer {
+            await adapter.perform(.edit(id: folder, owner: harness.owner, edit))
+        }
+        _ = await edit(BookmarkEdit(icon: "star"))
+        let colored = await edit(BookmarkEdit(folderColor: .some("#F25E6B")))
+        XCTAssertTrue(colored.isTaken, "\(colored)")
+        XCTAssertEqual(harness.tree.record(folder)?.icon, "star")
+        XCTAssertEqual(harness.tree.record(folder)?.folderColor, "#F25E6B")
+        _ = await edit(BookmarkEdit(icon: "github"))
+        XCTAssertEqual(harness.tree.record(folder)?.folderColor, "#F25E6B")
+        _ = await edit(BookmarkEdit(folderColor: .some(nil)))
+        XCTAssertEqual(harness.tree.record(folder)?.icon, "github")
+        XCTAssertNil(harness.tree.record(folder)?.folderColor)
+        let both = await edit(BookmarkEdit(icon: "star", folderColor: .some("#123456")))
+        XCTAssertTrue(both.isTaken, "\(both)")
+        XCTAssertEqual(harness.tree.record(folder)?.icon, "star")
+        XCTAssertEqual(harness.tree.record(folder)?.folderColor, "#123456")
+        let invalid = await edit(BookmarkEdit(folderColor: .some("red")))
+        XCTAssertFalse(invalid.isTaken)
+        await harness.close()
+    }
+
+    func testABookmarkNeverShowsWithoutTheIconsItIsCreatedWith() async throws {
+        let harness = try await Harness()
+        let adapter = harness.adapter
+        let icons = BookmarkIcons(panes: ["emoji:1", nil, "emoji:3"], split: "emoji:4")
+        var shown: [BookmarkIcons] = []
+        let following = adapter.treeUpdates(of: harness.owner).sink { delivery in
+            if case .tree(let tree) = delivery { shown += tree.rows.filter { !$0.isFolder }.map(\.icons) }
+        }
+        defer { following.cancel() }
+        let content = BookmarkContent(url: "https://one.example", title: "One", secondaryUrl: "https://two.example",
+                                      extraPanes: [SplitBookmarkExtraPane(url: "https://three.example/", title: nil)],
+                                      icons: icons)
+        let created = await adapter.perform(.createBookmark(content, at: harness.root, index: nil))
+        XCTAssertTrue(created.isTaken, "\(created)")
+        let folder = await adapter.perform(.createFolderWithBookmarks(title: "F", at: harness.root, index: nil,
+                                                                      bookmarks: [content]))
+        XCTAssertTrue(folder.isTaken, "\(folder)")
+        XCTAssertEqual(harness.tree.record(folder.ids[1])?.icons, icons)
+        XCTAssertFalse(shown.isEmpty)
+        XCTAssertTrue(shown.allSatisfy { $0 == icons }, "\(shown)")
+        await harness.close()
+    }
+
+    func testIconsFollowThePagesOfAnEditUnlessItStatesThem() async throws {
+        let harness = try await Harness()
+        let adapter = harness.adapter
+        let created = await adapter.perform(.createBookmark(
+            BookmarkContent(url: "https://one.example/", title: "One", secondaryUrl: "https://two.example/",
+                            icons: BookmarkIcons(panes: ["emoji:1", "emoji:2"], split: "emoji:3")),
+            at: harness.root, index: nil))
+        let id = try XCTUnwrap(created.ids.first)
+        let swapped = await adapter.perform(.edit(id: id, owner: harness.owner, BookmarkEdit(
+            url: "https://two.example/", secondaryUrl: .some("https://one.example/"))))
+        XCTAssertTrue(swapped.isTaken, "\(swapped)")
+        XCTAssertEqual(harness.tree.record(id)?.icons,
+                       BookmarkIcons(panes: ["emoji:2", "emoji:1"], split: "emoji:3"))
+        let stated = await adapter.perform(.edit(id: id, owner: harness.owner, BookmarkEdit(
+            url: "https://four.example/", icons: BookmarkIcons(panes: ["emoji:4"]))))
+        XCTAssertTrue(stated.isTaken, "\(stated)")
+        XCTAssertEqual(harness.tree.record(id)?.icons, BookmarkIcons(panes: ["emoji:4"]))
+        await harness.close()
+    }
+
     func testAMoveTranslatesTheAppIndexAndAMissingFolderIsRefused() async throws {
         let harness = try await Harness()
         let adapter = harness.adapter

@@ -126,24 +126,16 @@ extension BrowserState {
             guard let url = tab.url, !url.isEmpty else {
                 throw CrossWindowPinnedDropError.invalidURL(tab.guid)
             }
-            return PinContent(url: url, title: tab.title)
+            return PinContent(url: url, title: tab.title, icon: tab.customIcon)
         }
         // The IDs come with the submission; they are bound once the unit is
         // durable, so a refused drop leaves the tabs as they are.
         let answer = await targetState.pinStore.perform(.create(
-            PinUnitContent(panes, layout: splitGroup?.layout.rawValue),
+            PinUnitContent(panes, layout: splitGroup?.layout.rawValue, splitIcon: splitGroup?.icon),
             at: targetState.pinPlace, position: .index(destinationIndex)))
         if case .refused(let refusal) = answer.outcome { throw refusal }
         guard answer.ids.count == transferTabs.count else {
             throw CrossWindowPinnedDropError.tabNotFound(tabId)
-        }
-        // The dev line carries each tab's custom icon inside its legacy
-        // creation write; the core's creation writes none, so the icons follow
-        // the durable unit (`carryPinIcons`).
-        for (id, icon) in zip(answer.ids, transferTabs.map(\.customIcon)) {
-            if let icon {
-                targetState.pinStore.submit(.setIcon(id: id, at: targetState.pinPlace, icon: icon))
-            }
         }
 
         applyCrossWindowPinnedIdentifiers(

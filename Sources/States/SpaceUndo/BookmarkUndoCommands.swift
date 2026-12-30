@@ -13,6 +13,8 @@ struct BookmarkSnapshot {
     let splitExtraPanes: [SplitBookmarkExtraPane]
     let layout: SplitLayout?
     let folderIconName: String
+    let folderColor: String?
+    let icons: BookmarkIcons
     let favicon: Data?
     let isFolder: Bool
     let children: [BookmarkSnapshot]
@@ -27,6 +29,8 @@ struct BookmarkSnapshot {
         splitExtraPanes = bookmark.splitExtraPanes
         layout = bookmark.layout
         folderIconName = bookmark.folderIconName
+        folderColor = bookmark.folderColor
+        icons = bookmark.icons
         favicon = bookmark.cachedFaviconData
         isFolder = bookmark.isFolder
         children = bookmark.children.map(BookmarkSnapshot.init)
@@ -202,14 +206,16 @@ final class BookmarkPresenceUndoCommand: SpaceUndoCommand {
                                                     secondaryTitle: snapshot.secondaryTitle,
                                                     extraPanes: snapshot.splitExtraPanes,
                                                     layout: snapshot.layout?.rawValue,
-                                                    favicon: snapshot.favicon),
+                                                    favicon: snapshot.favicon, icons: snapshot.icons),
                                     at: destination, index: index)
         }
         guard let guid = store.bookmarkStore.submit(write).ids.first else { return nil }
         history?.alias(snapshot.guid, to: guid)
         if snapshot.isFolder {
-            if snapshot.folderIconName != "default" {
-                store.bookmarkStore.submit(.edit(id: guid, owner: owner, BookmarkEdit(icon: snapshot.folderIconName)))
+            if snapshot.folderIconName != "default" || snapshot.folderColor != nil {
+                store.bookmarkStore.submit(.edit(id: guid, owner: owner,
+                                                 BookmarkEdit(icon: snapshot.folderIconName,
+                                                              folderColor: .some(snapshot.folderColor))))
             }
             for (childIndex, child) in snapshot.children.enumerated() {
                 create(child, parentGuid: guid, index: childIndex, store: store, owner: owner, history: history)
@@ -219,7 +225,7 @@ final class BookmarkPresenceUndoCommand: SpaceUndoCommand {
     }
 }
 
-/// A rename or a folder icon change. Undo applies only while the bookmark
+/// A rename, or a folder icon or color change. Undo applies only while the bookmark
 /// still shows the value the edit left.
 @MainActor
 final class BookmarkEditUndoCommand: SpaceUndoCommand {
@@ -227,6 +233,8 @@ final class BookmarkEditUndoCommand: SpaceUndoCommand {
         case title
         case url
         case folderIcon
+        /// An empty value follows the theme.
+        case folderColor
     }
 
     static var editActionName: String {
@@ -255,6 +263,8 @@ final class BookmarkEditUndoCommand: SpaceUndoCommand {
             return Self.editActionName
         case .folderIcon:
             return NSLocalizedString("spaceUndo.action.changeFolderIcon", value: "Change Icon", comment: "Edit menu - Undo/Redo action name after changing a bookmark folder's icon")
+        case .folderColor:
+            return NSLocalizedString("spaceUndo.action.changeFolderColor", value: "Change Color", comment: "Edit menu - Undo/Redo action name after changing or resetting a bookmark folder's color")
         }
     }
 
@@ -280,7 +290,46 @@ final class BookmarkEditUndoCommand: SpaceUndoCommand {
         case .folderIcon:
             guard bookmark.folderIconName == expected else { return .invalid }
             manager.updateFolderIcon(guid: guid, iconName: value)
+        case .folderColor:
+            guard bookmark.folderColor ?? "" == expected else { return .invalid }
+            manager.updateFolderColor(guid: guid, color: value.isEmpty ? nil : value)
         }
+        return .applied
+    }
+}
+
+/// Changing a custom icon of a bookmark, for one of its pages or for its whole split.
+@MainActor
+final class BookmarkIconUndoCommand: SpaceUndoCommand {
+    private let guid: String
+    private let from: BookmarkIcons
+    private let to: BookmarkIcons
+
+    init(guid: String, from: BookmarkIcons, to: BookmarkIcons) {
+        self.guid = guid
+        self.from = from
+        self.to = to
+    }
+
+    var actionName: String {
+        NSLocalizedString("spaceUndo.action.changeBookmarkIcon", value: "Change Icon",
+                          comment: "Edit menu - Undo/Redo action name after changing the icon of a bookmark")
+    }
+
+    func undo(in context: SpaceUndoContext) async -> SpaceUndoOutcome {
+        apply(from, replacing: to, in: context)
+    }
+
+    func redo(in context: SpaceUndoContext) async -> SpaceUndoOutcome {
+        apply(to, replacing: from, in: context)
+    }
+
+    private func apply(_ icons: BookmarkIcons, replacing expected: BookmarkIcons,
+                       in context: SpaceUndoContext) -> SpaceUndoOutcome {
+        guard let manager = context.bookmarkManager else { return .failed }
+        let guid = SpaceUndoCenter.shared.ids.resolve(guid)
+        guard let bookmark = manager.bookmark(withGuid: guid), bookmark.icons == expected else { return .invalid }
+        manager.updateIcons(guid: guid, to: icons)
         return .applied
     }
 }

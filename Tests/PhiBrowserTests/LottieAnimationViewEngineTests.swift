@@ -40,6 +40,7 @@ final class LottieAnimationViewEngineTests: XCTestCase {
         for usesStaticSnapshotIcon in [true, false] {
             let icon = BookmarkFolderIconView()
             icon.render(icon: .standard,
+                        color: nil,
                         isExpanded: false,
                         usesStaticSnapshotIcon: usesStaticSnapshotIcon,
                         theme: nil,

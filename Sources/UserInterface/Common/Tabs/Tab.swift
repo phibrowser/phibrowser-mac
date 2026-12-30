@@ -234,6 +234,9 @@ class Tab: WebContentRepresentable {
             webContentWrapper?.updateTabCustomIcon(customIcon ?? "")
         }
     }
+    /// The icon a pinned record's whole split shows in place of its panes.
+    /// Every member carries it.
+    @Published var pinnedSplitIcon: String?
     var iconPopover: NSPopover?
     var profileId: String?
     /// Whether a profile-scoped repository result can update this tab's
@@ -1269,6 +1272,7 @@ extension Tab {
         self.allowsProfileScopedFaviconPersistence = pin.owner.profileId?.isEmpty == false
         self.storedTitle = pin.title
         self.customIcon = pin.icon
+        self.pinnedSplitIcon = pin.splitIcon
         self.pinnedLineageId = pin.lineageId
         self.pinnedUrl = pin.url
         self.pinnedCreatedDate = pin.createdDate

@@ -104,7 +104,8 @@ class BookmarkSectionController: NSObject {
                                     url: url,
                                     to: targetFolder,
                                     targetIndex: index,
-                                    faviconData: tab.liveFaviconData ?? tab.cachedFaviconData)
+                                    faviconData: tab.liveFaviconData ?? tab.cachedFaviconData,
+                                    icon: tab.customIcon)
     }
     
     func deleteBookmark(_ bookmark: Bookmark) {

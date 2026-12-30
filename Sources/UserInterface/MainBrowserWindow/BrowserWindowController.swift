@@ -627,7 +627,8 @@ extension BrowserWindowController {
         if !alreadyBookmarked {
             state.bookmarkManager.addBookmark(title: tab.title,
                                               url: url,
-                                              faviconData: tab.liveFaviconData ?? tab.cachedFaviconData)
+                                              faviconData: tab.liveFaviconData ?? tab.cachedFaviconData,
+                                              icon: tab.customIcon)
         }
         showBookmarkSavedToast(alreadyBookmarked: alreadyBookmarked) { manager in
             manager.findBookmark(byURL: url)

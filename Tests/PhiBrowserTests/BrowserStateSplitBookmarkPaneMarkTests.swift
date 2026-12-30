@@ -170,7 +170,7 @@ final class BrowserStateSplitBookmarkPaneMarkTests: XCTestCase {
         let (state, _) = try makeBoundSplit()
         let pendingGuid = SplitPendingGuid.swapSlot.mint()
         state.pendingSplitSlotSwapByCustomGuid[pendingGuid] = PendingSplitSlotSwap(splitId: "split-1",
-                                                                                   slotIndex: 1)
+                                                                                   slotIndex: 1, icon: nil)
         let incoming = PageColorTestWebContentWrapper(urlString: "https://incoming.example")
 
         state.handleNewTabFromChromium(Tab(guid: 53, url: "https://incoming.example", isActive: false,

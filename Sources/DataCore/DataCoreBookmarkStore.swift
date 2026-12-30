@@ -306,19 +306,41 @@ final class DataCoreBookmarkStore: BookmarkStore, @unchecked Sendable {
         if let creation = queued.creation {
             // Planned against another store: never sent to this one.
             guard creation.store == mount.store else { return Answer(outcome: .refused(.storeUnavailable)) }
-            return await create(queued.write, creation, session: mount.session)
+            let icons = Self.icons(of: queued.write, ids: queued.ticket.ids)
+            guard !icons.isEmpty else { return await create(queued.write, creation, session: mount.session) }
+            return await holding(mount.model) {
+                var answer = await create(queued.write, creation, session: mount.session)
+                guard answer.outcome == .taken else { return answer }
+                for (id, icons) in icons {
+                    let set = await setIcons(id, .bookmark(panes: icons.panes, split: icons.split), session: mount.session)
+                    answer.revision = set.revision ?? answer.revision
+                }
+                return answer
+            }
         }
         await catchUp(mount.model)
         let owners = configuration.owners
         switch queued.write {
         case .edit(let id, let owner, let edit):
-            return await checked(mount.model) { forest in
-                guard let row = forest.records[id], row.owner == owner else { return .refuse(.notFound) }
-                var dropped = false
-                let fill = DataCoreBookmarkCommands.edit(edit, of: row, owner: owners.spaceOwner(owner),
-                                                         dropped: &dropped)
-                if dropped { self.configuration.note("[DataCoreBookmarkStore] panes after the fourth of an edit were dropped") }
-                return fill.map { .send($0) } ?? .nothing
+            var icons: Phi_Host_V1_SetRowIcons.OneOf_Icons?
+            func send() async -> Answer {
+                await checked(mount.model) { forest in
+                    guard let row = forest.records[id], row.owner == owner else { return .refuse(.notFound) }
+                    var dropped = false
+                    let fill = DataCoreBookmarkCommands.edit(edit, of: row, owner: owners.spaceOwner(owner),
+                                                             dropped: &dropped)
+                    if dropped { self.configuration.note("[DataCoreBookmarkStore] panes after the fourth of an edit were dropped") }
+                    icons = DataCoreBookmarkCommands.icons(edit, of: row)
+                    return fill.map { .send($0) } ?? .nothing
+                }
+            }
+            guard edit.icons != nil || edit.folderColor != nil else { return await send() }
+            return await holding(mount.model) {
+                let answer = await send()
+                guard answer.outcome == .taken, let icons else { return answer }
+                var set = await setIcons(id, icons, session: mount.session)
+                set.revision = set.revision ?? answer.revision
+                return set
             }
 
         case .move(let id, let owner, let parent, let index):
@@ -449,6 +471,46 @@ final class DataCoreBookmarkStore: BookmarkStore, @unchecked Sendable {
         }
     }
 
+    /// Runs a write and the icons it states, which the core takes as a second
+    /// write, and delivers both at once: a row never shows without its icons.
+    @MainActor
+    private func holding(_ model: DataCoreReadModel, _ writes: () async -> Answer) async -> Answer {
+        mirror.hold()
+        defer { mirror.release() }
+        let answer = await writes()
+        if let revision = answer.revision {
+            mirror.written = max(mirror.written, revision)
+            await catchUp(model)
+        }
+        return answer
+    }
+
+    /// The icons that a creation states, by the new bookmark's ID.
+    private static func icons(of write: BookmarkWrite, ids: [String]) -> [(id: String, icons: BookmarkIcons)] {
+        let created: [(String, BookmarkContent)]
+        switch write {
+        case .createBookmark(let content, _, _): created = Array(zip(ids, [content]))
+        case .createFolderWithBookmarks(_, _, _, let bookmarks): created = Array(zip(ids.dropFirst(), bookmarks))
+        default: return []
+        }
+        return created.compactMap { $1.icons.isEmpty ? nil : ($0, $1.icons) }
+    }
+
+    @MainActor
+    private func setIcons(_ id: String, _ icons: Phi_Host_V1_SetRowIcons.OneOf_Icons,
+                          session: AccountSession) async -> Answer {
+        do {
+            let set = try await session.setRowIcons(row: id, icons)
+            switch set.outcome {
+            case .set: return Answer(outcome: .taken, revision: set.revision)
+            case .unchanged: return Answer(outcome: .taken)
+            default: return Answer(outcome: .refused(DataCoreBookmarkAnswers.refusal(set.rejection.code)))
+            }
+        } catch {
+            return Answer(outcome: .refused(.failed(String(describing: error))))
+        }
+    }
+
     /// Sends a creation under its one operation, without an expected
     /// revision: what it creates does not depend on what the model holds,
     /// and another operation would name other IDs than its ticket holds.
@@ -574,6 +636,7 @@ final class DataCoreBookmarkMirror {
     private var generation = 0
     private var reading = false
     private var again = false
+    private var holds = 0
     /// The primary image of each bookmark under the row's revision, its
     /// image tag: an edit of the row moves it, and the row is read again.
     private var cache: [String: (revision: Int64, image: Data?)] = [:]
@@ -586,6 +649,16 @@ final class DataCoreBookmarkMirror {
     /// Delivers the loaded forest again; nothing while not loaded.
     func republish() {
         if let current = forest.value { republished.send(current) }
+    }
+
+    /// Delivers nothing until `release`.
+    func hold() {
+        holds += 1
+    }
+
+    func release() {
+        holds -= 1
+        refresh()
     }
 
     /// Waits until a forest of at least `revision` was built, at most
@@ -621,7 +694,7 @@ final class DataCoreBookmarkMirror {
     /// Reads the images of the rows whose revision is not cached, then
     /// delivers the forest; a snapshot that comes meanwhile is taken after.
     private func refresh() {
-        guard let model else { return }
+        guard let model, holds == 0 else { return }
         if reading {
             again = true
             return
@@ -631,7 +704,7 @@ final class DataCoreBookmarkMirror {
         Task { @MainActor [weak self] in
             while let self, generation == self.generation {
                 self.again = false
-                if let snapshot = model.bookmarks {
+                if self.holds == 0, let snapshot = model.bookmarks {
                     let revision = model.loadedRevision(.bookmarks) ?? 0
                     await self.readImages(snapshot, session: model.session, generation: generation)
                     guard generation == self.generation else { return }

@@ -5637,6 +5637,8 @@ extension SidebarTabListViewController: NSMenuDelegate {
                TabMultiSelectionMenu.populateIfNeeded(menu, browserState: browserState) {
                 return
             }
+            let cell = outlineView.view(atColumn: 0, row: clickedRow, makeIfNecessary: false)
+            bookmark.contextMenuAnchorView = (cell as? SidebarIconAnchoring)?.iconAnchorView
             bookmark.makeContextMenu(on: menu, source: .sidebar)
         } else {
             item.makeContextMenu(on: menu)

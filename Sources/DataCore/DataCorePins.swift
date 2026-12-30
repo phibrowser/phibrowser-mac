@@ -127,7 +127,8 @@ struct DataCorePinForest: Equatable {
                   splitPaneIds: row.panes, layout: row.hasLayout && !row.layout.isEmpty ? row.layout : nil,
                   lastSeen: row.hasLastSeenMs ? Date(timeIntervalSince1970: Double(row.lastSeenMs) / 1000) : nil,
                   icon: DataCorePinIcons.icon(of: row), favicon: favicon, lineageId: nil,
-                  createdDate: row.created, overrideTitle: row.hasOverrideTitle ? row.overrideTitle : nil)
+                  createdDate: row.created, overrideTitle: row.hasOverrideTitle ? row.overrideTitle : nil,
+                  splitIcon: row.customSplitIcon)
     }
 }
 
@@ -390,8 +391,8 @@ final class DataCorePinSearchSource: @unchecked Sendable {
         /// Two to four panes for a split, in sidebar order; empty otherwise.
         let panes: [(title: String, url: String)]
         let lastSeen: Date?
-        /// The solo Pin's device-local icon (`PinRecord.icon`); nil for a
-        /// split, as the dev line offers none for a pinned split (`af07637b`).
+        /// The solo Pin's device-local icon (`PinRecord.icon`), or the split's
+        /// (`PinRecord.splitIcon`).
         var icon: String? = nil
 
         static func == (lhs: Candidate, rhs: Candidate) -> Bool {
@@ -432,7 +433,8 @@ final class DataCorePinSearchSource: @unchecked Sendable {
             }
             let panes = unit.map { (title: $0.searchTitle, url: $0.url) }
             return Candidate(id: first.id, title: panes.map(\.title).joined(separator: " | "), url: first.url,
-                             panes: panes, lastSeen: unit.compactMap(\.lastSeen).max())
+                             panes: panes, lastSeen: unit.compactMap(\.lastSeen).max(),
+                             icon: unit.lazy.compactMap(\.splitIcon).first)
         }
     }
 }

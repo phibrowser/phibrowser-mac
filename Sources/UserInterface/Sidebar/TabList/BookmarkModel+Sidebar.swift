@@ -118,17 +118,17 @@ extension Bookmark: ContextMenuRepresentable {
                 menu.addItem(rename)
 
                 if isFolder {
-                    let changeIcon = NSMenuItem(
+                    let editAppearance = NSMenuItem(
                         title: NSLocalizedString(
-                            "sidebar.bookmarkContextMenu.changeIconAction",
-                            value: "Change Icon...",
-                            comment: "Bookmark folder context menu - Opens the folder icon picker"
+                            "sidebar.bookmarkContextMenu.editFolderAppearanceAction",
+                            value: "Edit Appearance...",
+                            comment: "Bookmark folder context menu - Opens the folder icon and color picker"
                         ),
-                        action: #selector(changeFolderIcon),
+                        action: #selector(editFolderAppearance),
                         keyEquivalent: ""
                     )
-                    changeIcon.target = self
-                    menu.addItem(changeIcon)
+                    editAppearance.target = self
+                    menu.addItem(editAppearance)
                     menu.addItem(.separator())
                 }
             }
@@ -142,6 +142,10 @@ extension Bookmark: ContextMenuRepresentable {
             }
         }
         
+        if !isFolder {
+            menu.addItem(makeChangeIconItem())
+        }
+
         let duplicate = NSMenuItem(title: NSLocalizedString("sidebar.bookmarkContextMenu.duplicateAction", value: "Duplicate", comment: "Bookmark context menu - Adds a copy of the bookmark or folder right below it"),
                                    action: #selector(duplicateBookmark),
                                    keyEquivalent: "")
@@ -441,16 +445,52 @@ extension Bookmark: ContextMenuRepresentable {
     }
 
     @MainActor
-    @objc private func changeFolderIcon() {
+    private func makeChangeIconItem() -> NSMenuItem {
+        if !splitPanes.isEmpty {
+            return SplitIconMenu.makeItem(paneCount: splitPanes.count, layout: layout ?? .vertical,
+                                          target: self, action: #selector(changeIcon(_:)))
+        }
+        let item = NSMenuItem(
+            title: NSLocalizedString("sidebar.bookmarkContextMenu.changeIcon", value: "Change Icon…",
+                comment: "Bookmark context menu - Open the emoji and icon picker for a bookmark"),
+            action: #selector(changeIcon(_:)), keyEquivalent: "")
+        item.target = self
+        item.tag = 1
+        return item
+    }
+
+    /// The tag is a `SplitIconMenu.Target`; a single bookmark is its first page.
+    @MainActor
+    @objc private func changeIcon(_ sender: NSMenuItem) {
+        guard let window = contextMenuWindowController?.window,
+              let manager = contextMenuState?.bookmarkManager else { return }
+        let target = SplitIconMenu.Target(tag: sender.tag)
+        let selected: String?
+        switch target {
+        case .split: selected = icons.split
+        case .pane(let slot): selected = icons.pane(slot)
+        }
+        IconPickerPopover.show(
+            selected: selected, in: window, anchorView: contextMenuAnchorView
+        ) { [weak self, weak manager] icon in
+            guard let self, let manager, let bookmark = manager.bookmark(withGuid: self.guid) else { return }
+            var icons = bookmark.icons
+            switch target {
+            case .split: icons.split = icon
+            case .pane(let slot): icons.setPane(slot, to: icon)
+            }
+            manager.updateIcons(guid: bookmark.guid, to: icons)
+        }
+    }
+
+    @MainActor
+    @objc private func editFolderAppearance() {
         guard isFolder else { return }
         // Defer until the context menu has dismissed so AppKit does not
         // compete with the SwiftUI popover for transient-window ownership.
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
-            NotificationCenter.default.post(
-                name: .bookmarkFolderIconPickerRequested,
-                object: self
-            )
+            NotificationCenter.default.post(name: .bookmarkFolderAppearancePickerRequested, object: self)
         }
     }
 

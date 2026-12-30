@@ -40,6 +40,9 @@ private final class BookmarkCellViewState {
     /// Panes after the second of a split bookmark of three or four panes.
     /// Static icons: only the first two panes show live tab controls.
     var extraPaneFavicons: [BookmarkExtraPaneFavicon] = []
+    var icons = BookmarkIcons()
+    /// The one icon a split bookmark shows in place of its pages.
+    var splitIcon: String? { showsSecondaryFavicon ? icons.split : nil }
     /// A Peek opened from this bookmark's bound tab is alive (visible or
     /// hidden behind another tab) — drives the trailing peek indicator.
     var showsPeek = false
@@ -48,6 +51,8 @@ private final class BookmarkCellViewState {
     var isFolder = false
     var isFolderExpanded = false
     var folderIcon = BookmarkFolderIcon.standard
+    /// Nil follows the theme.
+    var folderColor: BookmarkFolderColor?
     var usesStaticFolderSnapshotIcon = false
     var isActive = false
     var isOpened = false
@@ -136,7 +141,8 @@ extension NSTextField {
     }
 }
 
-class BookmarkCellView: SidebarCellView, TabPreviewInteractionCancelling {
+class BookmarkCellView: SidebarCellView, TabPreviewInteractionCancelling, SidebarIconAnchoring {
+    var iconAnchorView: NSView? { rowView?.iconAnchorView }
     /// Identifier stamped on every sidebar bookmark row's content view.
     static let accessibilityIdentifier = "sidebarBookmark"
 
@@ -200,7 +206,7 @@ class BookmarkCellView: SidebarCellView, TabPreviewInteractionCancelling {
         siteActivityWatch.bind(url: nil, browserState: nil) { _ in }
         viewState.siteActivity = nil
         peekTabViewModel.prepareForReuse()
-        rowView.closeFolderIconPicker()
+        rowView.closeFolderAppearancePicker()
         resetState()
     }
 
@@ -262,6 +268,9 @@ class BookmarkCellView: SidebarCellView, TabPreviewInteractionCancelling {
             },
             onSelectFolderIcon: { [weak self] icon in
                 self?.selectFolderIcon(icon)
+            },
+            onSelectFolderColor: { [weak self] color in
+                self?.selectFolderColor(color)
             }
         )
         rowView.frame = bounds
@@ -371,6 +380,7 @@ class BookmarkCellView: SidebarCellView, TabPreviewInteractionCancelling {
         viewState.secondaryFaviconRevision &+= 1
         viewState.showsSecondaryFavicon = false
         viewState.extraPaneFavicons = []
+        viewState.icons = BookmarkIcons()
         extraFaviconLoadHandles.forEach { $0.cancel() }
         extraFaviconLoadHandles = []
         viewState.showsPeek = false
@@ -379,6 +389,7 @@ class BookmarkCellView: SidebarCellView, TabPreviewInteractionCancelling {
         viewState.isFolder = false
         viewState.isFolderExpanded = false
         viewState.folderIcon = .standard
+        viewState.folderColor = nil
         viewState.usesStaticFolderSnapshotIcon = false
         viewState.isActive = false
         viewState.isOpened = false
@@ -400,7 +411,7 @@ class BookmarkCellView: SidebarCellView, TabPreviewInteractionCancelling {
     private func updateEditFieldLayout() {
         // Match the row chrome; `edgesSpacing` is the outer row inset.
         let icon = SidebarBookmarkRowContentView.iconMetrics(isFolder: viewState.isFolder)
-        let secondaryFaviconOffset: CGFloat = viewState.showsSecondaryFavicon
+        let secondaryFaviconOffset: CGFloat = viewState.showsSecondaryFavicon && viewState.splitIcon == nil
             ? (SidebarBookmarkRowContentView.faviconSlotSize + icon.titleGap)
                 * CGFloat(1 + viewState.extraPaneFavicons.count)
             : 0
@@ -443,6 +454,7 @@ class BookmarkCellView: SidebarCellView, TabPreviewInteractionCancelling {
         viewState.isDropTargetHighlighted = false
 
         viewState.isFolder = bookmark.isFolder
+        viewState.icons = bookmark.icons
         viewState.isActive = bookmark.isActive
         viewState.isEditing = bookmark.isEditing
         viewState.isMultiSelected = resolvedBrowserState?.multiSelection.containsBookmark(bookmark.guid) == true
@@ -580,17 +592,34 @@ class BookmarkCellView: SidebarCellView, TabPreviewInteractionCancelling {
             }
             .store(in: &cancellables)
 
+        bookmark.$icons
+            .removeDuplicates()
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] icons in
+                self?.viewState.icons = icons
+                self?.updateEditFieldLayout()
+            }
+            .store(in: &cancellables)
+
+        bookmark.$folderColor
+            .removeDuplicates()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] color in
+                self?.viewState.folderColor = BookmarkFolderColor(storedValue: color)
+            }
+            .store(in: &cancellables)
+
         NotificationCenter.default.publisher(
-            for: .bookmarkFolderIconPickerRequested,
+            for: .bookmarkFolderAppearancePickerRequested,
             object: bookmark
         )
         .receive(on: DispatchQueue.main)
         .sink { [weak self, weak bookmark] _ in
-            guard let self,
-                  let bookmark,
-                  bookmark.isFolder,
+            guard let self, let bookmark, bookmark.isFolder,
                   self.configuredBookmark === bookmark else { return }
-            self.rowView.showFolderIconPicker()
+            self.folderPreview.invalidate()
+            self.rowView.showFolderAppearancePicker()
         }
         .store(in: &cancellables)
 
@@ -801,12 +830,18 @@ class BookmarkCellView: SidebarCellView, TabPreviewInteractionCancelling {
         guard bookmark.isFolder else { return }
         viewState.isFolderExpanded = bookmark.isExpanded
         viewState.folderIcon = BookmarkFolderIcon.resolve(bookmark.folderIconName)
+        viewState.folderColor = BookmarkFolderColor(storedValue: bookmark.folderColor)
     }
 
     private func selectFolderIcon(_ icon: BookmarkFolderIcon) {
         guard let bookmark = resolvedBookmark, bookmark.isFolder else { return }
         if let onSelectFolderIcon { onSelectFolderIcon(bookmark, icon) }
         else { resolvedBrowserState?.bookmarkManager.updateFolderIcon(guid: bookmark.guid, iconName: icon.rawValue) }
+    }
+
+    private func selectFolderColor(_ color: BookmarkFolderColor?) {
+        guard let bookmark = resolvedBookmark, bookmark.isFolder else { return }
+        resolvedBrowserState?.bookmarkManager.updateFolderColor(guid: bookmark.guid, color: color?.storedValue)
     }
 
     private func applyTitleAndSplitState(bookmark: Bookmark,
@@ -1067,6 +1102,7 @@ final class SidebarBookmarkRowContentView: NSView {
     private let onClose: () -> Void
     private let onClosePeek: () -> Void
     private let onSelectFolderIcon: (BookmarkFolderIcon) -> Void
+    private let onSelectFolderColor: (BookmarkFolderColor?) -> Void
 
     /// Scaled as a whole while the row is pressed.
     private let contentView = SideTabContainerView()
@@ -1074,6 +1110,7 @@ final class SidebarBookmarkRowContentView: NSView {
     private let openIndicatorView = SideTabPassthroughView()
     private let folderIconView = BookmarkFolderIconView()
     private let primaryFaviconButton = BookmarkFaviconButton()
+    var iconAnchorView: NSView { primaryFaviconButton }
     private let primaryMuteButton = SideTabIconButton()
     private let secondaryFaviconButton = BookmarkFaviconButton()
     private let secondaryMuteButton = SideTabIconButton()
@@ -1097,9 +1134,10 @@ final class SidebarBookmarkRowContentView: NSView {
     private var primaryHoverAction: BookmarkFaviconHoverAction?
     private var secondaryHoverAction: BookmarkFaviconHoverAction?
     private var isHintShown = false
-    private var folderIconPopover: NSPopover?
-    private var folderIconPicker: NSHostingController<BookmarkFolderIconPicker>?
-    private var pickerSelection: BookmarkFolderIcon?
+    private var folderAppearancePopover: NSPopover?
+    private var folderAppearancePicker: NSHostingController<BookmarkFolderAppearancePicker>?
+    private var pickerIcon: BookmarkFolderIcon?
+    private var pickerColor: BookmarkFolderColor?
 
     private lazy var highlightShadow: NSShadow = {
         let shadow = NSShadow()
@@ -1117,7 +1155,8 @@ final class SidebarBookmarkRowContentView: NSView {
          onClosePeek: @escaping () -> Void,
          onNavigatePrimaryToOriginalURL: @escaping (Bool) -> Void,
          onNavigateSecondaryToOriginalURL: @escaping (Bool) -> Void,
-         onSelectFolderIcon: @escaping (BookmarkFolderIcon) -> Void) {
+         onSelectFolderIcon: @escaping (BookmarkFolderIcon) -> Void,
+         onSelectFolderColor: @escaping (BookmarkFolderColor?) -> Void) {
         self.state = state
         self.primaryTabViewModel = primaryTabViewModel
         self.secondaryTabViewModel = secondaryTabViewModel
@@ -1125,6 +1164,7 @@ final class SidebarBookmarkRowContentView: NSView {
         self.onClose = onClose
         self.onClosePeek = onClosePeek
         self.onSelectFolderIcon = onSelectFolderIcon
+        self.onSelectFolderColor = onSelectFolderColor
         super.init(frame: .zero)
         primaryFaviconButton.onNavigate = onNavigatePrimaryToOriginalURL
         secondaryFaviconButton.onNavigate = onNavigateSecondaryToOriginalURL
@@ -1144,15 +1184,16 @@ final class SidebarBookmarkRowContentView: NSView {
         folderIconView.showNextStateWithoutAnimation()
     }
 
-    func showFolderIconPicker() {
-        guard state.isFolder, window != nil else { return }
-        let popover = folderIconPopover ?? makeFolderIconPopover()
-        updateFolderIconPicker()
+    func showFolderAppearancePicker() {
+        guard state.isFolder, let window else { return }
+        let popover = folderAppearancePopover ?? makeFolderAppearancePopover()
+        updateFolderAppearancePicker()
+        HoverShield.cover(window, until: popover)
         popover.show(relativeTo: folderIconView.bounds, of: folderIconView, preferredEdge: .minY)
     }
 
-    func closeFolderIconPicker() {
-        folderIconPopover?.close()
+    func closeFolderAppearancePicker() {
+        folderAppearancePopover?.close()
     }
 
     private func setupViews() {
@@ -1318,20 +1359,22 @@ final class SidebarBookmarkRowContentView: NSView {
             folderIconView.frame = slotRect
             folderIconView.render(
                 icon: state.folderIcon,
+                color: state.folderColor,
                 isExpanded: state.isFolderExpanded,
                 usesStaticSnapshotIcon: state.usesStaticFolderSnapshotIcon,
                 theme: theme,
                 appearance: phiAppearance
             )
-            if folderIconPopover?.isShown == true {
-                updateFolderIconPicker()
+            if folderAppearancePopover?.isShown == true {
+                updateFolderAppearancePicker()
             }
         } else {
             renderFavicon(primaryFaviconButton, in: slotRect,
                           image: state.primaryFaviconImage,
+                          customIcon: state.splitIcon ?? state.icons.pane(0),
                           pageURL: state.primaryPageURL,
                           revision: state.primaryFaviconRevision,
-                          liveModel: state.primaryTabIsLive ? primaryTabViewModel : nil,
+                          liveModel: state.primaryTabIsLive && state.splitIcon == nil ? primaryTabViewModel : nil,
                           showsSharedDot: isSplit,
                           hoverFill: hoverFill)
         }
@@ -1341,24 +1384,27 @@ final class SidebarBookmarkRowContentView: NSView {
         x = layoutMuteButton(primaryMuteButton, model: primaryTabViewModel,
                              isLive: state.primaryTabIsLive, x: x, midY: midY, spacing: spacing)
 
-        let showsSecondary = state.showsSecondaryFavicon
-        secondaryFaviconButton.isHidden = !showsSecondary
-        if showsSecondary {
+        let showsPages = isSplit && state.splitIcon == nil
+        secondaryFaviconButton.isHidden = !showsPages
+        if showsPages {
             let rect = faviconSlot(x: x, midY: midY)
             renderFavicon(secondaryFaviconButton, in: rect,
                           image: state.secondaryFaviconImage,
+                          customIcon: state.icons.pane(1),
                           pageURL: state.secondaryPageURL,
                           revision: state.secondaryFaviconRevision,
                           liveModel: state.secondaryTabIsLive ? secondaryTabViewModel : nil,
                           showsSharedDot: true,
                           hoverFill: hoverFill)
             x = rect.maxX + spacing
+        }
+        if isSplit {
             x = layoutMuteButton(secondaryMuteButton, model: secondaryTabViewModel,
                                  isLive: state.secondaryTabIsLive, x: x, midY: midY, spacing: spacing)
         } else {
             secondaryMuteButton.isHidden = true
         }
-        x = layoutExtraFavicons(showsSecondary ? state.extraPaneFavicons : [], x: x, midY: midY, spacing: spacing)
+        x = layoutExtraFavicons(showsPages ? state.extraPaneFavicons : [], x: x, midY: midY, spacing: spacing)
 
         var titleMaxX = rowRect.maxX - Self.trailingInset
         // While a peek is attached, the row's only close affordance is the
@@ -1455,6 +1501,7 @@ final class SidebarBookmarkRowContentView: NSView {
     private func renderFavicon(_ button: BookmarkFaviconButton,
                                in slotRect: NSRect,
                                image: NSImage?,
+                               customIcon: String?,
                                pageURL: String?,
                                revision: Int,
                                liveModel: TabViewModel?,
@@ -1462,7 +1509,7 @@ final class SidebarBookmarkRowContentView: NSView {
                                hoverFill: NSColor) {
         let outset = (Self.buttonSize - InterfaceTextSize.Base.Icon.favicon) / 2
         button.frame = slotRect.insetBy(dx: -outset, dy: -outset)
-        button.render(image: image, pageURL: pageURL, revision: revision, liveModel: liveModel,
+        button.render(image: image, customIcon: customIcon, pageURL: pageURL, revision: revision, liveModel: liveModel,
                       showsSharedDot: showsSharedDot,
                       dimmingEnabled: dimmingEnabled, theme: theme, appearance: phiAppearance)
         button.hoverFillColor = button.canNavigate ? hoverFill : .clear
@@ -1558,7 +1605,8 @@ final class SidebarBookmarkRowContentView: NSView {
             let rect = faviconSlot(x: x, midY: midY)
             view.isHidden = false
             view.frame = rect
-            view.render(image: pane.image, pageURL: pane.pageURL, revision: pane.revision)
+            view.render(image: pane.image, pageURL: pane.pageURL, revision: pane.revision,
+                        customIcon: state.icons.pane(index + 2))
             x = rect.maxX + spacing
         }
         return x
@@ -1644,29 +1692,33 @@ final class SidebarBookmarkRowContentView: NSView {
         NSRect(x: x, y: midY - Self.buttonSize / 2, width: Self.buttonSize, height: Self.buttonSize)
     }
 
-    // MARK: Folder icon picker
+    // MARK: Folder appearance picker
 
-    private func makeFolderIconPopover() -> NSPopover {
-        let picker = NSHostingController(rootView: makeFolderIconPickerContent())
+    private func makeFolderAppearancePopover() -> NSPopover {
+        let picker = NSHostingController(rootView: makeFolderAppearancePickerContent())
         picker.sizingOptions = .preferredContentSize
         let popover = NSPopover()
         popover.behavior = .transient
         popover.contentViewController = picker
-        folderIconPicker = picker
-        folderIconPopover = popover
+        folderAppearancePicker = picker
+        folderAppearancePopover = popover
         return popover
     }
 
-    private func updateFolderIconPicker() {
-        guard pickerSelection != state.folderIcon else { return }
-        folderIconPicker?.rootView = makeFolderIconPickerContent()
+    private func updateFolderAppearancePicker() {
+        guard pickerIcon != state.folderIcon || pickerColor != state.folderColor else { return }
+        folderAppearancePicker?.rootView = makeFolderAppearancePickerContent()
     }
 
-    private func makeFolderIconPickerContent() -> BookmarkFolderIconPicker {
-        pickerSelection = state.folderIcon
-        return BookmarkFolderIconPicker(selected: state.folderIcon) { [weak self] icon in
-            self?.onSelectFolderIcon(icon)
-        }
+    private func makeFolderAppearancePickerContent() -> BookmarkFolderAppearancePicker {
+        pickerIcon = state.folderIcon
+        pickerColor = state.folderColor
+        return BookmarkFolderAppearancePicker(
+            icon: state.folderIcon,
+            color: state.folderColor,
+            onSelectIcon: { [weak self] in self?.onSelectFolderIcon($0) },
+            onSelectColor: { [weak self] in self?.onSelectFolderColor($0) }
+        )
     }
 }
 
@@ -1714,6 +1766,7 @@ private final class BookmarkFaviconButton: SideTabIconButton {
     /// - Parameter liveModel: The pane's live tab, or nil to show the saved
     ///   page's icon.
     func render(image: NSImage?,
+                customIcon: String?,
                 pageURL: String?,
                 revision: Int,
                 liveModel: TabViewModel?,
@@ -1728,7 +1781,7 @@ private final class BookmarkFaviconButton: SideTabIconButton {
             faviconView.render(model: liveModel, dimmingEnabled: dimmingEnabled,
                                theme: theme, appearance: appearance, showsSharedDot: showsSharedDot)
         } else {
-            faviconView.render(image: image, pageURL: pageURL, revision: revision)
+            faviconView.render(image: image, pageURL: pageURL, revision: revision, customIcon: customIcon)
         }
         let canNavigate = liveModel.map { Self.hasNavigatedAway(originalURL: pageURL, currentURL: $0.url) } ?? false
         if canNavigate != self.canNavigate {

@@ -4,6 +4,7 @@
 // found in the LICENSE file.
 
 import Cocoa
+import Combine
 
 /// A native two-column bookmark row used by the bookmark manager outline.
 final class BookmarkManagerCellView: NSTableCellView, NSTextFieldDelegate {
@@ -29,6 +30,7 @@ final class BookmarkManagerCellView: NSTableCellView, NSTextFieldDelegate {
     private var originalEditingValue = ""
     private var commitHandler: ((String) -> Bool)?
     private var isEditingValue = false
+    private var iconsObservation: AnyCancellable?
     private var editingGeneration = 0
 
     override init(frame frameRect: NSRect) {
@@ -49,6 +51,7 @@ final class BookmarkManagerCellView: NSTableCellView, NSTextFieldDelegate {
         super.prepareForReuse()
         stopEditingWithoutCommit()
         cancelFaviconLoads()
+        iconsObservation = nil
         representedBookmarkGuid = nil
         representedScope = nil
         configuredEditableValue = nil
@@ -81,7 +84,7 @@ final class BookmarkManagerCellView: NSTableCellView, NSTextFieldDelegate {
         commitHandler = onCommit
 
         let isSplit = bookmark.secondaryUrl?.isEmpty == false
-        splitMarkerView.image = NSImage(
+        splitMarkerView.image = IconPickerSelection.image(for: bookmark.splitIcon, size: 16) ?? NSImage(
             systemSymbolName: Self.splitMarkerSymbolName(for: bookmark.layout),
             accessibilityDescription: nil
         )
@@ -101,6 +104,13 @@ final class BookmarkManagerCellView: NSTableCellView, NSTextFieldDelegate {
             field.toolTip = field.isHidden ? nil : field.stringValue
         }
         updateEditingAppearance(isEditing: false)
+        iconsObservation = column == .website ? bookmark.$icons
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self, weak bookmark] _ in
+                guard let self, let bookmark, !self.isEditingValue else { return }
+                self.configure(bookmark: bookmark, scope: scope, column: column, onCommit: onCommit)
+            } : nil
     }
 
     func beginEditing() {
@@ -270,6 +280,9 @@ final class BookmarkManagerCellView: NSTableCellView, NSTextFieldDelegate {
             if bookmark.isFolder {
                 icon.image = NSImage(systemSymbolName: "folder", accessibilityDescription: nil)
                 icon.contentTintColor = .secondaryLabelColor
+            } else if let image = IconPickerSelection.image(for: bookmark.icons.pane(index), size: 16) {
+                icon.contentTintColor = nil
+                icon.image = image
             } else {
                 icon.contentTintColor = nil
                 loadFavicon(

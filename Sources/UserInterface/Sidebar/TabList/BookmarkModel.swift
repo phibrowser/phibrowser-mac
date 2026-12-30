@@ -29,6 +29,14 @@ class Bookmark: WebContentRepresentable {
     @Published var layout: SplitLayout?
     /// Stable icon resource identifier persisted by `TabDataModel.icon`.
     @Published var folderIconName: String
+    /// The folder's saved color; nil follows the theme.
+    @Published var folderColor: String?
+    /// Custom icons of a bookmark's pages and split; empty for a folder.
+    @Published var icons: BookmarkIcons
+    /// The one icon a split bookmark shows in place of its pages.
+    var splitIcon: String? { splitPanes.isEmpty ? nil : icons.split }
+    /// The view the context menu was opened on; the icon picker attaches to it.
+    weak var contextMenuAnchorView: NSView?
     @Published var faviconUrl: String?
     @Published private(set) var cachedFaviconData: Data?
     @Published private(set) var liveFaviconData: Data?
@@ -70,6 +78,8 @@ class Bookmark: WebContentRepresentable {
          profileId: String? = nil,
          faviconData: Data? = nil,
          folderIconName: String = "default",
+         folderColor: String? = nil,
+         icons: BookmarkIcons = BookmarkIcons(),
          lastSeen: Date? = nil,
          createdDate: Date? = nil,
          updatedDate: Date? = nil,
@@ -84,6 +94,8 @@ class Bookmark: WebContentRepresentable {
         self.layout = layout
         self.cachedFaviconData = faviconData
         self.folderIconName = folderIconName
+        self.folderColor = folderColor
+        self.icons = icons
         self.lastSeen = lastSeen
         self.createdDate = createdDate
         self.updatedDate = updatedDate
@@ -554,6 +566,12 @@ class BookmarkManager: ObservableObject {
                 if existing.layout != bookmark.layout {
                     existing.layout = bookmark.layout
                 }
+                if existing.folderColor != bookmark.folderColor {
+                    existing.folderColor = bookmark.folderColor
+                }
+                if existing.icons != bookmark.icons {
+                    existing.icons = bookmark.icons
+                }
                 existing.applyStoredFaviconData(bookmark.cachedFaviconData)
             }
             bookmark.children.forEach(traverse)
@@ -574,6 +592,27 @@ class BookmarkManager: ObservableObject {
         bookmarkStore?.submit(.edit(id: guid, owner: owner, BookmarkEdit(icon: iconName)))
     }
 
+    func updateFolderColor(guid: String, color: String?) {
+        guard let bookmark = bookmarkIndex[guid], bookmark.isFolder else { return }
+        guard bookmark.folderColor != color else { return }
+        let oldColor = bookmark.folderColor
+        recordUndo {
+            BookmarkEditUndoCommand(field: .folderColor, guid: guid, oldValue: oldColor ?? "",
+                                    newValue: color ?? "", spaceId: $0)
+        }
+        bookmark.folderColor = color
+        bookmarkStore?.submit(.edit(id: guid, owner: owner, BookmarkEdit(folderColor: .some(color))))
+    }
+
+    func updateIcons(guid: String, to icons: BookmarkIcons) {
+        guard let bookmark = bookmarkIndex[guid], !bookmark.isFolder, bookmark.icons != icons else { return }
+        let oldIcons = bookmark.icons
+        recordUndo { _ in BookmarkIconUndoCommand(guid: guid, from: oldIcons, to: icons) }
+        bookmark.icons = icons
+        bookmarkStore?.submit(.edit(id: guid, owner: owner, BookmarkEdit(icons: icons)))
+        browserState?.applyBookmarkIconsToOpenTabs(bookmark)
+    }
+
     func updateSplitLayout(guid: String, layout: SplitLayout) {
         guard let bookmark = bookmarkIndex[guid],
               bookmark.secondaryUrl?.isEmpty == false,
@@ -589,7 +628,7 @@ class BookmarkManager: ObservableObject {
         /// The pane currently saved at this index.
         case saved(Int)
         /// A page that was not saved in the bookmark before.
-        case page(url: String, title: String)
+        case page(url: String, title: String, icon: String?)
     }
 
     /// Replaces the saved panes of a split-view bookmark with `panes`, two
@@ -614,16 +653,21 @@ class BookmarkManager: ObservableObject {
             return
         }
         var updated: [(url: String, title: String)] = []
+        var icons: [String?] = []
         for pane in panes {
             switch pane {
             case .saved(let index):
                 guard saved.indices.contains(index) else { return }
                 updated.append(saved[index])
-            case .page(let url, let title):
+                icons.append(bookmark.icons.pane(index))
+            case .page(let url, let title, let icon):
                 updated.append((url, title.isEmpty ? url : title))
+                icons.append(icon)
             }
         }
-        guard updated.map(\.url) != saved.map(\.url) || updated.map(\.title) != saved.map(\.title) else {
+        let updatedIcons = BookmarkIcons(panes: icons, split: bookmark.icons.split)
+        guard updated.map(\.url) != saved.map(\.url) || updated.map(\.title) != saved.map(\.title)
+                || updatedIcons != bookmark.icons else {
             return
         }
         let title = updated[0].title
@@ -639,11 +683,12 @@ class BookmarkManager: ObservableObject {
         bookmark.secondaryUrl = updated[1].url
         bookmark.secondaryTitle = secondaryTitle
         bookmark.splitExtraPanes = extraPanes
+        bookmark.icons = updatedIcons
         bookmarkStore?.submit(.edit(id: guid, owner: owner,
                                     BookmarkEdit(title: title, url: updated[0].url,
                                                  secondaryUrl: .some(updated[1].url),
                                                  secondaryTitle: .some(secondaryTitle),
-                                                 extraPanes: extraPanes)))
+                                                 extraPanes: extraPanes, icons: updatedIcons)))
     }
 
     func updateBookmark(guid: String,
@@ -750,12 +795,14 @@ class BookmarkManager: ObservableObject {
                      url: String,
                      to parent: Bookmark? = nil,
                      targetIndex: Int? = nil,
-                     faviconData: Data? = nil) {
+                     faviconData: Data? = nil,
+                     icon: String? = nil) {
         addBookmark(title: title,
                     url: url,
                     toParentGuid: parent?.guid,
                     targetIndex: targetIndex,
-                    faviconData: faviconData)
+                    faviconData: faviconData,
+                    icon: icon)
     }
 
     /// Adds a bookmark under a parent referenced by guid. Use when the parent
@@ -764,10 +811,12 @@ class BookmarkManager: ObservableObject {
                      url: String,
                      toParentGuid parentGuid: String?,
                      targetIndex: Int? = nil,
-                     faviconData: Data? = nil) {
+                     faviconData: Data? = nil,
+                     icon: String? = nil) {
         guard let store = bookmarkStore else { return }
         let content = BookmarkContent(url: url, title: title,
-                                      favicon: faviconDataForNewBookmark(url: url, explicitData: faviconData))
+                                      favicon: faviconDataForNewBookmark(url: url, explicitData: faviconData),
+                                      icons: BookmarkIcons(panes: [icon]))
         let destination = self.destination(forParentGuid: parentGuid)
         whenFolderExists(parentGuid) { [weak self] in
             // The store answers the new row's ID at once; Undo records it.
@@ -831,11 +880,13 @@ class BookmarkManager: ObservableObject {
                               bookmarkTitle: String?,
                               bookmarkURL: String,
                               bookmarkFaviconData: Data? = nil,
+                              bookmarkIcon: String? = nil,
                               completion: @escaping (Bool, String) -> Void) {
         guard let store = bookmarkStore else { return }
         let content = BookmarkContent(url: bookmarkURL, title: bookmarkTitle,
                                       favicon: faviconDataForNewBookmark(url: bookmarkURL,
-                                                                         explicitData: bookmarkFaviconData))
+                                                                         explicitData: bookmarkFaviconData),
+                                      icons: BookmarkIcons(panes: [bookmarkIcon]))
         let ticket = store.submit(.createFolderWithBookmarks(title: title,
                                                              at: destination(forParentGuid: parent?.guid),
                                                              index: nil, bookmarks: [content]))
@@ -1013,6 +1064,7 @@ class BookmarkManager: ObservableObject {
                 guid: bookmark.guid,
                 title: bookmark.title,
                 folderIconName: bookmark.folderIconName,
+                folderColor: bookmark.folderColor,
                 isFolder: true
             )
             for child in folderChildren {
@@ -1098,6 +1150,8 @@ extension Bookmark {
                   profileId: record.owner.profileId,
                   faviconData: record.favicon,
                   folderIconName: record.icon,
+                  folderColor: record.folderColor,
+                  icons: record.icons,
                   lastSeen: isFolder ? nil : record.lastSeen,
                   createdDate: record.createdDate,
                   updatedDate: record.updatedDate,
@@ -1115,6 +1169,8 @@ extension Bookmark {
             : record.layout.flatMap(SplitLayout.init(rawValue:)) ?? .vertical
         cachedFaviconData = record.favicon
         folderIconName = record.icon
+        folderColor = record.folderColor
+        icons = record.icons
         lastSeen = isFolder ? nil : record.lastSeen
         createdDate = record.createdDate
         updatedDate = record.updatedDate

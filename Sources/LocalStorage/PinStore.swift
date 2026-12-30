@@ -103,6 +103,9 @@ struct PinRecord: Equatable, Sendable {
     /// which the Pin grid shows. Only a Pin of an imported legacy store has
     /// one (ABI 1.70).
     var overrideTitle: String?
+    /// The icon the user picked for the Pin's whole split on this device; nil
+    /// shows the panes. Not synced (ABI 1.74).
+    var splitIcon: String?
 
     var searchTitle: String {
         overrideTitle.flatMap { $0.isEmpty ? nil : $0 } ?? title
@@ -224,22 +227,27 @@ enum PinPosition: Hashable, Sendable {
 }
 
 /// One pane of a new Pin. `url` is what a tab shows or a user typed; the
-/// store parses it.
+/// store parses it. `icon` is the pane's custom icon.
 struct PinContent: Equatable, Sendable {
     var url: String
     var title: String
+    var icon: String?
 }
 
 /// A new unit: one pane, or a split of two to four panes with its layout
-/// (decision A: the core takes splits of two to four panes).
+/// (decision A: the core takes splits of two to four panes) and its icon.
 struct PinUnitContent: Equatable, Sendable {
     var panes: [PinContent]
     var layout: String?
+    var splitIcon: String?
 
-    init(_ panes: [PinContent], layout: String? = nil) {
+    init(_ panes: [PinContent], layout: String? = nil, splitIcon: String? = nil) {
         self.panes = panes
         self.layout = layout
+        self.splitIcon = splitIcon
     }
+
+    var hasIcons: Bool { splitIcon != nil || panes.contains { $0.icon != nil } }
 
     static let maximumPanes = 4
 }
@@ -272,8 +280,8 @@ struct PinScopeState: Equatable, Sendable {
 /// A write, one for each core command that it becomes in step P2. Writes are
 /// submitted in order and run in that order.
 enum PinWrite: Equatable, Sendable {
-    /// `CreatePins`: one unit of one to four panes. Answers one ID for each
-    /// pane, in order, at submission.
+    /// `CreatePins`: one unit of one to four panes, then the icons it states.
+    /// Answers one ID for each pane, in order, at submission.
     case create(PinUnitContent, at: PinPlace, position: PinPosition)
     /// `EditPin`. A nil place names the row exactly in the active scope (the
     /// agent API); a place resolves a row that a scope application replaced
@@ -297,8 +305,9 @@ enum PinWrite: Equatable, Sendable {
     /// Answers the moved unit's old IDs (`affected`).
     case transfer(id: String, from: PinPlace, to: PinPlace, index: Int, members: [String]?,
                   indexIncludesSource: Bool)
-    /// `SetPinSplit`: the rows form one split in this order with the layout.
-    case setSplit(ids: [String], layout: String)
+    /// `SetPinSplit`: the rows form one split in this order with the layout,
+    /// shown with `icon` (nil shows the panes).
+    case setSplit(ids: [String], layout: String, icon: String? = nil)
     /// `SetPinSplit(unsplit)`.
     case clearSplit(ids: [String])
     /// `SetPinSplit` with the members as they are and a new layout.
@@ -311,6 +320,9 @@ enum PinWrite: Equatable, Sendable {
     /// member yet: in P2 a device-local write of the Pin row, shaped like
     /// `MarkRowSeen` (open point 52 of the core's M5 plan).
     case setIcon(id: String, at: PinPlace, icon: String)
+    /// The icon the user picked on this device for the whole split that a Pin
+    /// is in; nil shows the panes. The work `SetRowIcons`.
+    case setSplitIcon(id: String, at: PinPlace, icon: String?)
     /// The work `SetRowImages`. `expectedURL` limits the write to a row whose
     /// URL is still that page; `onlyIfMissing` to a row without an image.
     case setImage(id: String, image: Data, expectedURL: String?, onlyIfMissing: Bool)
@@ -330,8 +342,8 @@ enum PinWrite: Equatable, Sendable {
     /// out. The legacy store still writes such an entry's second page alone,
     /// as the runner's row-by-row writes did; the core skips the entry.
     case importPins([PinImportEntry], owners: [PinPlace])
-    /// `ConvertBookmarksToPins` of one bookmark from the sidebar. Answers the
-    /// Pins' IDs at submission. Until P2 (decision F): the core's bookmark
+    /// `ConvertBookmarksToPins` of one bookmark from the sidebar, which carries
+    /// the bookmark's icons. Answers the Pins' IDs at submission. Until P2 (decision F): the core's bookmark
     /// deletion, then the unit at `position`, the deletion undone when the unit
     /// is not written.
     case pinBookmark(id: String, owner: BookmarkOwner, PinUnitContent, at: PinPlace, position: PinPosition)
@@ -341,8 +353,8 @@ enum PinWrite: Equatable, Sendable {
     /// the Pins are not written.
     case convertBookmarksToPins(ids: [String], from: BookmarkOwner, to: PinPlace, index: Int)
     /// `ConvertPinToBookmark` from the sidebar: the bookmark is created with
-    /// the app's content (the live favicon), then the named Pins go (a solo
-    /// Pin, or every pane of a split). Answers the bookmark's ID at
+    /// the app's content (the live favicon) and the Pins' icons, then the named
+    /// Pins go (a solo Pin, or every pane of a split). Answers the bookmark's ID at
     /// submission. Until P2 (decision F): the core's creation first, deleted
     /// again when the Pins' removal is not taken.
     case saveAsBookmark(pinIds: [String], at: PinPlace, BookmarkContent, to: BookmarkDestination, index: Int?)

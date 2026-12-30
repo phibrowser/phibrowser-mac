@@ -200,8 +200,8 @@ extension Notification.Name {
     static let moveTabToBookmarks = Notification.Name("moveTabToBookmarks")
     /// Notification posted when a bookmark enters inline edit mode. `object` is the bookmark.
     static let bookmarkStartEditing = Notification.Name("bookmarkStartEditing")
-    /// Notification posted when a sidebar folder requests its icon picker. `object` is the bookmark.
-    static let bookmarkFolderIconPickerRequested = Notification.Name("bookmarkFolderIconPickerRequested")
+    /// Notification posted when a sidebar folder requests its icon and color picker. `object` is the bookmark.
+    static let bookmarkFolderAppearancePickerRequested = Notification.Name("bookmarkFolderAppearancePickerRequested")
 }
 
 // MARK: - Pasteboard Types

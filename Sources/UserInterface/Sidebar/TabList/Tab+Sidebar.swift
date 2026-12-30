@@ -433,7 +433,13 @@ extension Tab: ContextMenuRepresentable {
         }
 
         if isPinned {
-            if !isPinnedSplitCell, browserStateForMenu?.canChangeIcon(self) == true {
+            if let membership = splitMembership, let dbGuids = membership.pinnedDBGuids {
+                items.append(SplitIconMenu.makeItem(
+                    paneCount: membership.paneCount,
+                    layout: membership.liveGroup?.layout
+                        ?? browserStateForMenu?.pinnedSplitLayout(dbGuids: dbGuids) ?? .vertical,
+                    target: self, action: #selector(changePinnedSplitIcon(_:))))
+            } else if browserStateForMenu?.canChangeIcon(self) == true {
                 items.append(makeChangeIconItem(splitId: nil))
             }
             let editItem = NSMenuItem(title: NSLocalizedString("sidebar.pinnedTabContextMenu.editAction", value: "Edit...", comment: "Pinned tab context menu - Edit pinned tab menu item"), action: #selector(editPinnedTab), keyEquivalent: "")
@@ -575,6 +581,25 @@ extension Tab: ContextMenuRepresentable {
         }
     }
 
+    @MainActor
+    @objc private func changePinnedSplitIcon(_ sender: NSMenuItem) {
+        guard let state = contextMenuState,
+              let membership = state.splitMembership(forCellTab: self),
+              let dbGuids = membership.pinnedDBGuids else { return }
+        switch SplitIconMenu.Target(tag: sender.tag) {
+        case .split:
+            showIconPicker(selected: state.pinnedSplitIcon(dbGuids: dbGuids)) { state, icon in
+                state.setPinnedSplitIcon(dbGuids: dbGuids, to: icon)
+            }
+        case .pane(let slot):
+            guard slot < membership.paneCount else { return }
+            let pane = membership.panes[slot]
+            showIconPicker(selected: state.customIcon(of: pane)) { state, icon in
+                state.setTabIcon(pane, to: icon)
+            }
+        }
+    }
+
     /// `representedObject` is the split id for a pane of a split.
     @MainActor
     @objc private func resetNameAndIcon(_ sender: NSMenuItem) {
@@ -590,42 +615,11 @@ extension Tab: ContextMenuRepresentable {
     @MainActor
     private func showIconPicker(selected: String?, onChange: @escaping (BrowserState, String?) -> Void) {
         guard let window = contextMenuWindowController?.window,
-              let anchor = window.contentView,
               let state = contextMenuState else { return }
-        let targetView = contextMenuAnchorView.flatMap { $0.window === window ? $0 : nil } ?? anchor
-        let rect: NSRect
-        if targetView === anchor {
-            let point = anchor.convert(window.mouseLocationOutsideOfEventStream, from: nil)
-            rect = NSRect(x: point.x, y: point.y, width: 1, height: 1)
-        } else {
-            rect = targetView.bounds
-        }
-        let popover = NSPopover()
-        popover.behavior = .transient
-        popover.contentSize = NSSize(width: 262, height: IconPicker.preferredHeight)
-        popover.contentViewController = NSHostingController(rootView: IconPicker(
-            selected: selected.flatMap { IconPickerSelection.fromStorageValue($0) },
-            showsGroups: true,
-            onReset: { [weak state, weak popover] in
-                if let state { onChange(state, nil) }
-                popover?.performClose(nil)
-            }
-        ) { [weak state, weak popover] selection in
-            if let state { onChange(state, selection.storageValue) }
-            popover?.performClose(nil)
-        })
-        iconPopover?.performClose(nil)
-        iconPopover = popover
-        RunLoop.main.perform(inModes: [.default]) { [weak self, weak targetView, weak popover] in
-            guard self?.iconPopover === popover,
-                  let targetView, let popover else { return }
-            // Keeps the window under the picker from reacting to hover; see
-            // `HoverShield`.
-            if let window = targetView.window {
-                HoverShield.cover(window, until: popover)
-            }
-            // Above the anchor, whichever way its coordinates run.
-            popover.show(relativeTo: rect, of: targetView, preferredEdge: targetView.isFlipped ? .minY : .maxY)
+        iconPopover = IconPickerPopover.show(
+            selected: selected, in: window, anchorView: contextMenuAnchorView
+        ) { [weak state] icon in
+            if let state { onChange(state, icon) }
         }
     }
 
@@ -649,14 +643,16 @@ extension Tab: ContextMenuRepresentable {
         contextMenuState?.bookmarkManager.addBookmark(title: title,
                                                                                                                     url: URLProcessor.processUserInput(url ?? ""),
                                                                                                                     to: folder,
-                                                                                                                    faviconData: liveFaviconData ?? cachedFaviconData)
+                                                                                                                    faviconData: liveFaviconData ?? cachedFaviconData,
+                                                                                                                            icon: customIcon)
     }
 
     @objc private func addTabToRootBookmarks() {
         contextMenuState?.bookmarkManager.addBookmark(title: title,
                                                                                                                     url: URLProcessor.processUserInput(url ?? ""),
                                                                                                                     to: nil,
-                                                                                                                    faviconData: liveFaviconData ?? cachedFaviconData)
+                                                                                                                    faviconData: liveFaviconData ?? cachedFaviconData,
+                                                                                                                            icon: customIcon)
     }
     
     @MainActor
@@ -668,6 +664,7 @@ extension Tab: ContextMenuRepresentable {
         let tabTitle = title
         let tabURL = URLProcessor.processUserInput(url ?? "")
         let tabFaviconData = liveFaviconData ?? cachedFaviconData
+        let tabIcon = customIcon
 
         EditPinnedTabPresenter.presentModal(
             mode: .newFolder,
@@ -679,7 +676,8 @@ extension Tab: ContextMenuRepresentable {
                 to: nil,
                 bookmarkTitle: tabTitle,
                 bookmarkURL: tabURL,
-                bookmarkFaviconData: tabFaviconData
+                bookmarkFaviconData: tabFaviconData,
+                bookmarkIcon: tabIcon
             ) { _, _ in }
         }
     }

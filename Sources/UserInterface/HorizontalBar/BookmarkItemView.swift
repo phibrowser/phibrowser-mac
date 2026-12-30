@@ -174,6 +174,20 @@ class BookmarkItemView: NSView {
             }
             .store(in: &cancellables)
 
+        bookmark.$icons
+            .removeDuplicates()
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                guard let self else { return }
+                self.updateFavicon(bookmark: self.bookmark, pageUrl: self.bookmark.url)
+                self.applySplitState(bookmark: self.bookmark,
+                                     primaryTitle: self.bookmark.title,
+                                     secondaryUrl: self.bookmark.secondaryUrl,
+                                     secondaryTitle: self.bookmark.secondaryTitle)
+            }
+            .store(in: &cancellables)
+
         // A Split Bookmark's second icon lives in the Profile's favicon
         // database, not on the row. The favicon backfill hands its answer for
         // that page to the repository, which names the page (see
@@ -214,6 +228,11 @@ class BookmarkItemView: NSView {
         faviconLoadHandle?.cancel()
         faviconLoadHandle = nil
 
+        if let icon = IconPickerSelection.image(for: bookmark.splitIcon ?? bookmark.icons.pane(0), size: faviconSize) {
+            faviconImageView.image = icon
+            return
+        }
+
         faviconLoadHandle = BookmarkFaviconLoader.loadPrimaryFavicon(for: bookmark,
                                                                      pageURLString: pageUrl) { [weak self] image in
             self?.faviconImageView.image = image
@@ -239,9 +258,10 @@ class BookmarkItemView: NSView {
             invalidateIntrinsicContentSize()
             return
         }
-        setSecondaryFavicon(visible: true)
+        let showsPages = bookmark.splitIcon == nil
+        setSecondaryFavicon(visible: showsPages)
         loadSecondaryFavicon(bookmark: bookmark, pageUrl: secondaryUrl)
-        applyExtraPanes(bookmark: bookmark, panes: bookmark.splitExtraPanes)
+        applyExtraPanes(bookmark: bookmark, panes: showsPages ? bookmark.splitExtraPanes : [])
         let resolvedSecondary = Self.displayName(forSecondaryTitle: secondaryTitle, url: secondaryUrl)
         let extraNames = bookmark.splitExtraPanes
             .map { Self.displayName(forSecondaryTitle: $0.title, url: $0.url) }
@@ -284,6 +304,10 @@ class BookmarkItemView: NSView {
                 view.image = nil
                 continue
             }
+            if let icon = IconPickerSelection.image(for: bookmark.icons.pane(index + 2), size: faviconSize) {
+                view.image = icon
+                continue
+            }
             let handle = BookmarkFaviconLoader.loadFavicon(profileId: bookmark.profileId,
                                                            pageURLString: panes[index].url) { [weak view] result in
                 view?.image = result.image
@@ -295,6 +319,10 @@ class BookmarkItemView: NSView {
     private func loadSecondaryFavicon(bookmark: Bookmark, pageUrl: String) {
         secondaryFaviconLoadHandle?.cancel()
         secondaryFaviconLoadHandle = nil
+        if let icon = IconPickerSelection.image(for: bookmark.icons.pane(1), size: faviconSize) {
+            secondaryFaviconImageView.image = icon
+            return
+        }
         secondaryFaviconLoadHandle = BookmarkFaviconLoader.loadFavicon(profileId: bookmark.profileId,
                                                                        pageURLString: pageUrl) { [weak self] result in
             self?.secondaryFaviconImageView.image = result.image
@@ -454,6 +482,7 @@ class BookmarkItemView: NSView {
 
     override func menu(for event: NSEvent) -> NSMenu? {
         let menu = NSMenu()
+        bookmark.contextMenuAnchorView = self
         bookmark.makeContextMenu(on: menu, source: .bookmarkBar)
         return menu.items.isEmpty ? nil : menu
     }

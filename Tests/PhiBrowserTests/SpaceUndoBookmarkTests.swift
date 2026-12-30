@@ -90,6 +90,7 @@ final class SpaceUndoBookmarkTests: XCTestCase {
         manager.addBookmark(title: "Nested 1", url: "https://n1.example", to: folder)
         manager.addBookmark(title: "Nested 2", url: "https://n2.example", to: folder)
         manager.updateFolderIcon(guid: folderId, iconName: "star")
+        manager.updateFolderColor(guid: folderId, color: "#F25E6B")
         await settle()
         manager.removeBookmark(try XCTUnwrap(manager.bookmark(withGuid: folderId)))
         await settle()
@@ -106,8 +107,23 @@ final class SpaceUndoBookmarkTests: XCTestCase {
         let restored = try XCTUnwrap(manager.rootFolder.children.first { $0.title == "Folder" })
         XCTAssertEqual(restored.children.map(\.title), ["Nested 1", "Nested 2"])
         XCTAssertEqual(restored.folderIconName, "star")
+        XCTAssertEqual(restored.folderColor, "#F25E6B")
         await redo()
         XCTAssertEqual(titles, ["Before", "After"])
+    }
+
+    func testDeletedFolderWithOnlyAColorComesBackWithIt() async throws {
+        let folderId = try addFolder("Folder")
+        await settle()
+        manager.updateFolderColor(guid: folderId, color: "#F25E6B")
+        await settle()
+        manager.removeBookmark(try XCTUnwrap(manager.bookmark(withGuid: folderId)))
+        await settle()
+        XCTAssertEqual(titles, [])
+
+        await undo()
+        let restored = try XCTUnwrap(manager.rootFolder.children.first { $0.title == "Folder" })
+        XCTAssertEqual(restored.folderColor, "#F25E6B")
     }
 
     func testRenameUndoesAndRedoesAndFollowsARecreatedBookmark() async throws {
@@ -300,6 +316,45 @@ final class SpaceUndoBookmarkTests: XCTestCase {
         XCTAssertEqual(manager.bookmark(withGuid: iconFolderId)?.folderIconName, "default")
         await redo()
         XCTAssertEqual(manager.bookmark(withGuid: iconFolderId)?.folderIconName, "star")
+    }
+
+    func testFolderColorChangeAndResetUndo() async throws {
+        let folderId = try addFolder("Folder")
+        await settle()
+        func stored() -> String? { store.bookmarkStore.record(id: folderId)?.folderColor }
+
+        manager.updateFolderColor(guid: folderId, color: "#F25E6B")
+        await settle()
+        XCTAssertEqual(stored(), "#F25E6B")
+        manager.updateFolderColor(guid: folderId, color: nil)
+        await settle()
+        XCTAssertNil(stored())
+        XCTAssertEqual(SpaceUndoCenter.shared.menuTitle(redo: false, in: undoWindow), "Undo Change Color")
+
+        await undo()
+        XCTAssertEqual(manager.bookmark(withGuid: folderId)?.folderColor, "#F25E6B")
+        XCTAssertEqual(stored(), "#F25E6B")
+        await undo()
+        XCTAssertNil(manager.bookmark(withGuid: folderId)?.folderColor)
+        await redo()
+        XCTAssertEqual(stored(), "#F25E6B")
+    }
+
+    func testFolderColorReachesTheFoldersOtherModelsAndItsCopy() async throws {
+        let folderId = try addFolder("Folder")
+        await settle()
+        let other = BookmarkManager(store: store, scope: BookmarkManagementScope(
+            accountId: store.account.userID, profileId: state.profileId, spaceId: state.spaceId))
+        await settle()
+        let otherFolder = try XCTUnwrap(other.bookmark(withGuid: folderId))
+
+        manager.updateFolderColor(guid: folderId, color: "#6CBAD9")
+        await settle()
+        XCTAssertEqual(otherFolder.folderColor, "#6CBAD9")
+
+        state.duplicateBookmark(guid: folderId)
+        await settle()
+        XCTAssertEqual(manager.rootFolder.children.map(\.folderColor), ["#6CBAD9", "#6CBAD9"])
     }
 
     @discardableResult

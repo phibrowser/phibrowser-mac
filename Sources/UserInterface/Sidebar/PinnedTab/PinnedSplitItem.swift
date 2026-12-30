@@ -299,6 +299,17 @@ class PinnedSplitItem: NSCollectionViewItem, NSMenuDelegate {
 
         shownPanes.forEach { subscribeFaviconUpdates(for: $0) }
 
+        shownPanes.first?.$pinnedSplitIcon
+            .removeDuplicates()
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                guard let self else { return }
+                self.applyPaneLayout(separatesDashedOutlines: self.everyFaviconShowsDashedOutline)
+                self.panes.forEach { self.refreshFavicon(for: $0) }
+            }
+            .store(in: &cancellables)
+
         Publishers.MergeMany(shownPanes.map(\.$isActive))
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
@@ -306,6 +317,12 @@ class PinnedSplitItem: NSCollectionViewItem, NSMenuDelegate {
                 self.isSelected = self.panes.contains(where: \.isActive)
             }
             .store(in: &cancellables)
+    }
+
+    /// The icon that stands for the whole split, shown in the first slot.
+    private var splitIconImage: NSImage? {
+        IconPickerSelection.image(for: panes.first?.pinnedSplitIcon,
+                                  size: PaneMetrics.forPaneCount(1).faviconSize)
     }
 
     private var everyFaviconShowsDashedOutline: Bool {
@@ -317,9 +334,9 @@ class PinnedSplitItem: NSCollectionViewItem, NSMenuDelegate {
         }
     }
 
-    /// Centers the used favicons in the cell and hides the rest.
+    /// Centers the used favicons, or the split's own icon, and hides the rest.
     private func applyPaneLayout(separatesDashedOutlines: Bool) {
-        let count = panes.count
+        let count = splitIconImage == nil ? panes.count : 1
         let metrics = PaneMetrics.forPaneCount(count)
         let spacing = separatesDashedOutlines ? metrics.separatedCenterSpacing : metrics.centerSpacing
         for (index, slot) in slots.enumerated() {
@@ -472,6 +489,11 @@ class PinnedSplitItem: NSCollectionViewItem, NSMenuDelegate {
         slot.clearFaviconHandle()
         let imageView = slot.iconView!
 
+        if slot === slots.first, let splitIconImage {
+            imageView.image = splitIconImage
+            return
+        }
+
         if let icon = tab.customIcon,
            let image = IconPickerSelection.fromStorageValue(icon)?
             .image(size: PaneMetrics.forPaneCount(panes.count).faviconSize) {
@@ -517,6 +539,7 @@ class PinnedSplitItem: NSCollectionViewItem, NSMenuDelegate {
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         splitTabPreviewRegistration.cancelForInteraction()
+        panes.first?.contextMenuAnchorView = view
         if let populateContextMenu { populateContextMenu(menu) }
         else { panes.first?.makeContextMenu(on: menu) }
     }

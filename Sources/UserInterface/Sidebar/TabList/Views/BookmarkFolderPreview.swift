@@ -993,9 +993,14 @@ final class BookmarkFolderPreviewCell: NSTableCellView {
         let lastSeen = item.bookmark.lastSeen
         lastOpenedLabel.stringValue = lastSeen.map { BookmarkFolderPreviewLastOpened.text(for: $0) } ?? ""
         lastOpenedLabel.isHidden = lastSeen == nil
-        iconView.image = Self.placeholderIcon(for: item)
-        faviconLoad = faviconLoader(item) { [weak self] image in
-            self?.iconView.image = image
+        if let icon = IconPickerSelection.image(for: item.bookmark.icons.pane(item.paneIndex),
+                                                size: BookmarkFolderPreviewLayout.faviconSize) {
+            iconView.image = icon
+        } else {
+            iconView.image = Self.placeholderIcon(for: item)
+            faviconLoad = faviconLoader(item) { [weak self] image in
+                self?.iconView.image = image
+            }
         }
         needsLayout = true
     }

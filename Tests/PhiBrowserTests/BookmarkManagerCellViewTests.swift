@@ -30,6 +30,22 @@ final class BookmarkManagerCellViewTests: XCTestCase {
         )
     }
 
+    func testRowFollowsAnIconChange() async throws {
+        let cell = BookmarkManagerCellView(frame: NSRect(x: 0, y: 0, width: 320, height: 29))
+        let bookmark = Bookmark(title: "Page", url: "https://page.example", icons: BookmarkIcons(panes: ["emoji:1F600"]))
+        cell.configure(bookmark: bookmark, scope: scope, column: .website, onCommit: nil)
+        func shown() -> Data? {
+            cell.subviews.compactMap { $0 as? NSImageView }.first { !$0.isHidden && $0.image != nil }?
+                .image?.tiffRepresentation
+        }
+        let before = try XCTUnwrap(shown())
+
+        bookmark.icons = BookmarkIcons(panes: ["emoji:1F680"])
+        try await Task.sleep(nanoseconds: 100_000_000)
+
+        XCTAssertNotEqual(try XCTUnwrap(shown()), before)
+    }
+
     func testSplitPanesDisplayAllLanesAndClearThemOnReuse() {
         let cell = BookmarkManagerCellView(frame: NSRect(x: 0, y: 0, width: 320, height: 116))
         for count in [2, 3, 4, 2] {

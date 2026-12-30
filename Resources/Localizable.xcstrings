@@ -123812,6 +123812,30 @@
         }
       }
     },
+    "sidebar.bookmarkCell.folderColor.changeAction" : {
+      "comment" : "Bookmark folder color picker - Accessibility label and help text of a color swatch",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Change Folder Color"
+          }
+        }
+      }
+    },
+    "sidebar.bookmarkCell.folderColor.resetAction" : {
+      "comment" : "Bookmark folder color picker - Accessibility label and help text of the option that removes the folder's own color so it follows the theme again",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Reset to Theme Color"
+          }
+        }
+      }
+    },
     "sidebar.bookmarkCell.folderIcon.changeAction" : {
       "comment" : "Bookmark folder icon picker - Accessibility label and help text for choosing a folder icon",
       "extractionState" : "extracted_with_value",
@@ -124230,62 +124254,14 @@
         }
       }
     },
-    "sidebar.bookmarkContextMenu.changeIconAction" : {
-      "comment" : "Bookmark folder context menu - Opens the folder icon picker",
+    "sidebar.bookmarkContextMenu.changeIcon" : {
+      "comment" : "Bookmark context menu - Open the emoji and icon picker for a bookmark",
       "extractionState" : "extracted_with_value",
       "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Symbol ändern..."
-          }
-        },
         "en" : {
           "stringUnit" : {
             "state" : "new",
-            "value" : "Change Icon..."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Cambiar icono..."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Changer l'icône..."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "アイコンを変更..."
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "아이콘 변경..."
-          }
-        },
-        "nl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Wijzig symbool..."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "更改图标..."
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "更改圖示..."
+            "value" : "Change Icon…"
           }
         }
       }
@@ -124886,6 +124862,18 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "編輯…"
+          }
+        }
+      }
+    },
+    "sidebar.bookmarkContextMenu.editFolderAppearanceAction" : {
+      "comment" : "Bookmark folder context menu - Opens the folder icon and color picker",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Edit Appearance..."
           }
         }
       }
@@ -129660,6 +129648,90 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "第 %1$ld 頁，共 %2$ld 頁"
+          }
+        }
+      }
+    },
+    "sidebar.splitContextMenu.changeBottomPageIcon" : {
+      "comment" : "Change Icon submenu of a stacked split - Open the icon picker for the bottom page",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Bottom Page…"
+          }
+        }
+      }
+    },
+    "sidebar.splitContextMenu.changeIconSubmenu" : {
+      "comment" : "Pinned split and split bookmark context menu - Submenu to pick the icon of the whole split or of one page",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Change Icon"
+          }
+        }
+      }
+    },
+    "sidebar.splitContextMenu.changeLeftPageIcon" : {
+      "comment" : "Change Icon submenu of a side-by-side split - Open the icon picker for the left page",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Left Page…"
+          }
+        }
+      }
+    },
+    "sidebar.splitContextMenu.changePageIconAtPosition" : {
+      "comment" : "Change Icon submenu of a split with three or four pages - Open the icon picker for one page; %d is its position from the left (or top when stacked), starting at 1",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Page %d…"
+          }
+        }
+      }
+    },
+    "sidebar.splitContextMenu.changeRightPageIcon" : {
+      "comment" : "Change Icon submenu of a side-by-side split - Open the icon picker for the right page",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Right Page…"
+          }
+        }
+      }
+    },
+    "sidebar.splitContextMenu.changeTopPageIcon" : {
+      "comment" : "Change Icon submenu of a stacked split - Open the icon picker for the top page",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Top Page…"
+          }
+        }
+      }
+    },
+    "sidebar.splitContextMenu.changeWholeSplitIcon" : {
+      "comment" : "Change Icon submenu of a split - Open the icon picker for the one icon that stands for the whole split",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Whole Split…"
           }
         }
       }
@@ -137939,6 +138011,30 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "加入群組"
+          }
+        }
+      }
+    },
+    "spaceUndo.action.changeBookmarkIcon" : {
+      "comment" : "Edit menu - Undo/Redo action name after changing the icon of a bookmark",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Change Icon"
+          }
+        }
+      }
+    },
+    "spaceUndo.action.changeFolderColor" : {
+      "comment" : "Edit menu - Undo/Redo action name after changing or resetting a bookmark folder's color",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Change Color"
           }
         }
       }

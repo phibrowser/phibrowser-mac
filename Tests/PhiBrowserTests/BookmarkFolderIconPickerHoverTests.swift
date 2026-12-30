@@ -7,7 +7,7 @@ import AppKit
 import XCTest
 @testable import Phi
 
-/// While a folder's icon picker is open, a clear window over the browser
+/// While a folder's appearance picker is open, a clear window over the browser
 /// window takes the pointer, so nothing under the picker reacts to hover and a
 /// folder preview can't open over the picker and close it.
 @MainActor

@@ -72,6 +72,17 @@ import SwiftUI
 }
 
 extension PhiChromiumCoordinator: PhiChromiumBridgeDelegate {
+    #if ATHENA_CANARY_TRIAL
+    // Chromium needs the hold decision synchronously, before it closes any
+    // windows. AppController owns the update and completes the original quit.
+    @objc(holdForPairedUpdate:)
+    func hold(forPairedUpdate completion: @escaping (Bool) -> Void) -> Bool {
+        MainActor.assumeIsolated {
+            AppController.shared?.holdForPairedUpdate(completion) ?? false
+        }
+    }
+    #endif
+
     func shouldEnablePhiExtensions() -> Bool {
         #if ATHENA_CANARY_TRIAL
         PhiPreferences.AthenaSettings.browserAIEnabled

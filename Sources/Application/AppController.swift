@@ -415,6 +415,7 @@ extension ApplicationState {
     #if ATHENA_CANARY_TRIAL
     @MainActor var pairedUpdate = PairedUpdateState.idle
     @MainActor private var pendingPairedQuit: Task<Void, Never>?
+    @MainActor private var pairedQuitReplies: [(Bool) -> Void] = []
     private static let resumeAthenaKey = "PhiResumeAthenaAfterPairedUpdate"
 
     @MainActor
@@ -428,22 +429,29 @@ extension ApplicationState {
         }
     }
 
-    // Chromium can quit without calling applicationShouldTerminate. Hold
-    // the original request before forwarding it into the browser.
+    // Chromium and AppKit can each be waiting for the same companion to
+    // quit. Every hold needs a reply, including during cancellation.
     @MainActor @objc(holdForPairedUpdate:)
     func holdForPairedUpdate(_ completion: @escaping (Bool) -> Void) -> Bool {
-        guard pairedUpdate == .staged else { return pairedUpdate == .draining }
+        guard pairedUpdate == .staged || pendingPairedQuit != nil else { return false }
+        pairedQuitReplies.append(completion)
+        guard pendingPairedQuit == nil else { return true }
         pairedUpdate = pairedUpdate.next(.terminate)
-        trialAthenaSessionGeneration += 1
-        trialAthenaPreparation?.cancel()
-        let previous = trialAthenaOperation
         pendingPairedQuit = Task { @MainActor in
-            defer { pendingPairedQuit = nil }
             var stopped = false
             do {
-                await previous?.value
                 try Task.checkCancellation()
-                stopped = try await stopTrialAthena()
+                trialAthenaSessionGeneration += 1
+                trialAthenaPreparation?.cancel()
+                await trialAthenaOperation?.value
+                try Task.checkCancellation()
+                // Check the update again after identity verification. Once
+                // terminate() is sent, cancellation cannot take it back. Let
+                // that wait finish so we know whether to restart Athena.
+                stopped = try await Task { @MainActor in
+                    try await stopTrialAthena(shouldStop: { pairedUpdate == .draining })
+                }.value
+                try Task.checkCancellation()
                 let identifiers = [AthenaCanaryInstaller.identifier,
                                    AthenaPairIdentity.pageGuestIdentifier]
                 let deadline = ContinuousClock.now + .seconds(10)
@@ -461,16 +469,35 @@ extension ApplicationState {
                 }
                 pairedUpdate = pairedUpdate.next(.drained)
                 AppLogInfo("Paired update: companion and its hosts have exited")
-                completion(true)
             } catch {
                 pairedUpdate = pairedUpdate.next(.refused)
-                AppLogWarn("Paired update: companion quit did not complete")
-                completion(false)
                 if stopped { requestTrialAthena(.resumeAfterUpdate) }
-                reportTrialAthenaQuitFailure()
+                if !Task.isCancelled {
+                    AppLogWarn("Paired update: companion quit did not complete")
+                    reportTrialAthenaQuitFailure()
+                }
             }
+            // Chromium can synchronously retry from a reply.
+            let ready = pairedUpdate == .released
+            let replies = pairedQuitReplies
+            pairedQuitReplies.removeAll()
+            pendingPairedQuit = nil
+            for reply in replies { reply(ready) }
         }
         return true
+    }
+
+    @MainActor
+    func holdAppKitForPairedUpdate(_ reply: @escaping (Bool) -> Void) -> Bool {
+        holdForPairedUpdate { [self] ready in
+            // AppKit has already frozen layout persistence. A refusal before
+            // Chromium announces the quit gets no browser cancellation notice.
+            if !ready {
+                confirmedAthenaQuit = false
+                SpaceManager.shared.clearTerminating()
+            }
+            reply(ready)
+        }
     }
 
     private var trialAthenaOperation: Task<Void, Never>?
@@ -660,7 +687,8 @@ extension ApplicationState {
     }
 
     @MainActor
-    private func stopTrialAthena(olderThan build: UInt64? = nil) async throws -> Bool {
+    private func stopTrialAthena(olderThan build: UInt64? = nil,
+                                 shouldStop: () -> Bool = { true }) async throws -> Bool {
         let id = AthenaCanaryInstaller.identifier
         let candidates = Set(AthenaCanaryInstaller.candidateURLs.map { $0.resolvingSymlinksInPath() })
         var stopped = false
@@ -683,6 +711,7 @@ extension ApplicationState {
                 continue
             }
             try Task.checkCancellation()
+            guard shouldStop() else { return stopped }
             guard app.terminate() || app.isTerminated else { throw CocoaError(.userCancelled) }
             let deadline = ContinuousClock.now + .seconds(65)
             while !app.isTerminated && ContinuousClock.now < deadline {
@@ -885,7 +914,9 @@ extension ApplicationState {
             return .terminateLater
         }
         #if ATHENA_CANARY_TRIAL
-        if MainActor.assumeIsolated({ holdForPairedUpdate { sender.reply(toApplicationShouldTerminate: $0) } }) { return .terminateLater }
+        if MainActor.assumeIsolated({ holdAppKitForPairedUpdate(sender.reply(toApplicationShouldTerminate:)) }) {
+            return .terminateLater
+        }
         #endif
         return .terminateNow
     }
@@ -907,7 +938,7 @@ extension ApplicationState {
         guard Self.inFlightBookmarkExportWrites == 0 else { return }
         Self.bookmarkExportTerminationPending = false
         #if ATHENA_CANARY_TRIAL
-        if holdForPairedUpdate({ NSApp.reply(toApplicationShouldTerminate: $0) }) { return }
+        if holdAppKitForPairedUpdate(NSApp.reply(toApplicationShouldTerminate:)) { return }
         #endif
         NSApp.reply(toApplicationShouldTerminate: true)
     }

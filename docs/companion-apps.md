@@ -802,7 +802,15 @@ reopen restores a regular window and leaves private sidebar hosts alone.
 The warning excludes Page Guest
 documents because they have their own process and lifecycle. A paired update
 drains Athena first and skips the ordinary quit warning, so the companion and
-its Framework restart together.
+its Framework restart together. Before closing any windows, Chromium asks
+its bridge delegate, `PhiChromiumCoordinator`, to hold the quit. The coordinator
+forwards the request synchronously to `AppController`, which owns the update.
+Chromium can exit without calling AppKit's `applicationShouldTerminate`.
+When both paths request a quit, they share one attempt to stop Athena.
+Each held request receives a reply. A refusal or timeout keeps the windows
+open, resumes layout persistence and lets the user try again. If the update
+is cancelled after Athena accepted the quit, Phi waits for the exit before
+asking Athena to resume.
 
 For isolated signed QA builds with `ATHENA_LIVE_QA`, the verified parent
 can append `--user-data-dir=/absolute/AthenaPage-…/profile` to the

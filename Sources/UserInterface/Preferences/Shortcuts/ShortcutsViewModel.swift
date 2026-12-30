@@ -116,7 +116,7 @@ class ShortcutsViewModel: ObservableObject {
         searchEntries.removeAll(keepingCapacity: true)
         for item in sections.flatMap(\.items) {
             let keys = item.shortcutKey.map {
-                [$0, shortcutDisplayKey(for: item.command, key: $0)]
+                [$0, Shortcuts.displayKey(for: item.command, key: $0)]
             } ?? []
             searchEntries[.command(item.command.rawValue)] = ShortcutSearchEntry(
                 keywords: [item.name] + item.searchKeywords, keys: keys + item.aliases
@@ -315,7 +315,7 @@ class ShortcutsViewModel: ObservableObject {
         return ShortcutItem(
             id: command, command: command, name: displayName(for: command),
             shortcutKey: key, shortcutDisplay: shortcutDisplay(for: command, key: key),
-            shortcutKeycapTokens: key.map { shortcutDisplayKey(for: command, key: $0).keycapTokens } ?? [],
+            shortcutKeycapTokens: key.map { Shortcuts.displayKey(for: command, key: $0).keycapTokens } ?? [],
             isOverridden: Shortcuts.isOverridden(command),
             conflictingCommandNames: conflicts
                 .filter { $0 != .system }.map { displayName(for: $0) },
@@ -337,37 +337,9 @@ class ShortcutsViewModel: ObservableObject {
             )
         }
 
-        return shortcutDisplayKey(for: command, key: key).displayString
+        return Shortcuts.displayKey(for: command, key: key).displayString
     }
 
-    private func shortcutDisplayKey(for command: CommandWrapper, key: ShortcutsKey) -> ShortcutsKey {
-        // AppKit reports the shifted characters for these default events, so
-        // execution stores "{" and "}". Keep the settings label in the
-        // familiar physical-key notation without changing global key identity.
-        guard key == Shortcuts.DefaultShortcuts[command] else {
-            return key
-        }
-        switch command {
-        case .IDC_SELECT_PREVIOUS_TAB:
-            return ShortcutsKey(
-                characters: "[",
-                modifiers: key.modifiers
-            )
-        case .IDC_SELECT_NEXT_TAB:
-            return ShortcutsKey(
-                characters: "]",
-                modifiers: key.modifiers
-            )
-        case .PHI_SPLIT_WITH_NEW_TAB:
-            return ShortcutsKey(
-                characters: "=",
-                modifiers: key.modifiers
-            )
-        default:
-            return key
-        }
-    }
-    
     private func findConflictingCommands(for command: CommandWrapper) -> [ShortcutBinding.Owner] {
         let owners = Set(inventory.bindings(for: command.rawValue).flatMap { binding in
             inventory.conflicts(for: command.rawValue, key: binding.key,

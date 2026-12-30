@@ -379,6 +379,60 @@ extension Shortcuts {
         return DefaultShortcuts[command]
     }
     
+    static func displayString(for command: CommandWrapper) -> String? {
+        effectiveKey(for: command).map { displayKey(for: command, key: $0).displayString }
+    }
+
+    /// The key that runs `command` now. Some defaults, such as Clear Browsing
+    /// Data's, exist only in Chromium's menu.
+    static func effectiveKey(for command: CommandWrapper) -> ShortcutsKey? {
+        if let key = key(for: command) { return key }
+        guard !isShortcutDisabled(for: command.rawValue), !isOverridden(command),
+              let item = NSApp.mainMenu.flatMap({ menuItem(for: command, in: $0) }),
+              !item.keyEquivalent.isEmpty else { return nil }
+        return ShortcutsKey(menuKeyEquivalent: item.keyEquivalent,
+                            modifiers: item.keyEquivalentModifierMask)
+    }
+
+    private static func menuItem(for command: CommandWrapper, in menu: NSMenu) -> NSMenuItem? {
+        for item in menu.items {
+            if let submenu = item.submenu {
+                if let match = menuItem(for: command, in: submenu) { return match }
+            } else if item.tag == command.rawValue {
+                return item
+            }
+        }
+        return nil
+    }
+
+    static func displayKey(for command: CommandWrapper, key: ShortcutsKey) -> ShortcutsKey {
+        // AppKit reports the shifted characters for these default events, so
+        // execution stores "{" and "}". Keep the label in the
+        // familiar physical-key notation without changing global key identity.
+        guard key == DefaultShortcuts[command] else {
+            return key
+        }
+        switch command {
+        case .IDC_SELECT_PREVIOUS_TAB:
+            return ShortcutsKey(
+                characters: "[",
+                modifiers: key.modifiers
+            )
+        case .IDC_SELECT_NEXT_TAB:
+            return ShortcutsKey(
+                characters: "]",
+                modifiers: key.modifiers
+            )
+        case .PHI_SPLIT_WITH_NEW_TAB:
+            return ShortcutsKey(
+                characters: "=",
+                modifiers: key.modifiers
+            )
+        default:
+            return key
+        }
+    }
+
     static func overrideState(for commandId: Int) -> ShortcutOverride? {
         let override = configuration.overrides[commandId]
         if let command = CommandWrapper(rawValue: commandId) {

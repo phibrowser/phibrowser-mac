@@ -35,6 +35,16 @@ private final class OmniBoxContainerRootView: NSView {
 }
 
 final class OmniBoxContainerViewController: NSViewController {
+    /// Closes the omnibox and nothing else, whatever it is bound to.
+    private static let dismissalKey = ShortcutsKey(characters: "w", modifiers: .command)
+
+    /// Whether the omnibox handles `key` itself, so that no command bound to it
+    /// runs while the omnibox is open.
+    static func reserves(_ key: ShortcutsKey) -> Bool {
+        key == dismissalKey || key.characters == "\u{1b}"
+            || key.modifiers.contains(.command) && ["\r", "\u{3}"].contains(key.characters)
+    }
+
     private(set) var omniBoxController: OmniBoxViewController?
     private var cancellables = Set<AnyCancellable>()
     
@@ -821,8 +831,17 @@ final class OmniBoxContainerViewController: NSViewController {
             return nil
         }
 
-        if isCommandKeyPressed && event.charactersIgnoringModifiers == "w" {
+        let keys = ShortcutsKey.eventKeys(for: event)
+        if keys?.matches(Self.dismissalKey) == true || keys?.matches(Shortcuts.key(for: .IDC_CLOSE_TAB)) == true {
             hideOmniBox()
+            return nil
+        }
+
+        if !isDetachedFromHostWindow, omniBoxController?.isComposingText != true,
+           let action = browserState?.omniboxShortcutAction(for: event) {
+            hideOmniBox()
+            // After a Peek or Reader beneath has taken the keyboard back.
+            DispatchQueue.main.async(execute: action)
             return nil
         }
         

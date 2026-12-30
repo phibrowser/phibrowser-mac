@@ -92,7 +92,7 @@ class OmniBoxSuggestionCellView: NSTableCellView {
         let view = SwitchToTabView()
         view.wantsLayer = true
         view.addsSplit = switchToTabAddsSplit
-        if let entityHint { view.text = entityHint }
+        if let trailingHint { view.text = trailingHint }
         return view
     }()
     
@@ -121,14 +121,15 @@ class OmniBoxSuggestionCellView: NSTableCellView {
         fatalError("init(coder:) has not been implemented")
     }
 
-    private var entityHint: String? {
+    /// Text at the row's end, whatever the hint for open tabs says.
+    var trailingHint: String? {
         switch suggestion?.v2Kind {
         case "pin":
             return NSLocalizedString("addressBar.suggestions.holdCommandToSwitchToPinHint", value: "Hold ⌘ to switch to Pin →", comment: "Omnibox suggestion - Trailing hint on a pinned tab result; choosing it with Command held opens or focuses that pin, without it opens the page in a new tab")
         case "bookmark":
             return NSLocalizedString("addressBar.suggestions.holdCommandToSwitchToBookmarkHint", value: "Hold ⌘ to switch to Bookmark →", comment: "Omnibox suggestion - Trailing hint on a bookmark result; choosing it with Command held opens or focuses that bookmark, without it opens the page in a new tab")
         default:
-            return nil
+            return suggestion?.shortcut
         }
     }
 
@@ -193,7 +194,7 @@ class OmniBoxSuggestionCellView: NSTableCellView {
         // updateTrailingConstraints activates one of them.
         switchToTabView.snp.prepareConstraints { make in
             self.switchTabTrailingConstraintToCloseButton = make.trailing.equalTo(deleteButton.snp.leading).offset(-5).constraint
-            self.switchTabTrailingConstraintToSuperView = make.trailing.equalToSuperview().offset(-5).constraint
+            self.switchTabTrailingConstraintToSuperView = make.trailing.equalToSuperview().offset(-12).constraint
         }
 
         subtitleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -209,7 +210,8 @@ class OmniBoxSuggestionCellView: NSTableCellView {
             self.subTitleTrailingConstraintToSwitchTabView = make.trailing.equalTo(switchToTabView.snp.leading).offset(-5).constraint
         }
         
-        updateAppearance()
+        // Emits the current state at once, then on every theme or appearance change.
+        _ = phi.subscribe { [weak self] _, _ in self?.updateAppearance() }
     }
     
     private func updateConstraint(canDelete: Bool, canSwitch: Bool, hovered: Bool) {
@@ -310,7 +312,7 @@ class OmniBoxSuggestionCellView: NSTableCellView {
         hoverableBg.phi.hoveredColor = accent.opacity(0.16).mapper
         let rowView = superview as? NSTableRowView
         let isSelected = rowView?.isSelected ?? false
-        let canShowSwitchToTab = entityHint != nil || (showsSwitchToTabHint
+        let canShowSwitchToTab = trailingHint != nil || (showsSwitchToTabHint
             && (suggestion?.hasTabMatch ?? false))
         hoverableBg.isSelected = isSelected
         updateConstraint(
@@ -318,11 +320,12 @@ class OmniBoxSuggestionCellView: NSTableCellView {
             canSwitch: canShowSwitchToTab,
             hovered: isHovered
         )
-        if canShowSwitchToTab {
-            switchToTabView.setEmphasized(isSelected || isHovered)
-        }
-        
         let isLightMode = (currentAppearance == .light)
+        if canShowSwitchToTab {
+            // Only the selected fill is strong enough for white text.
+            switchToTabView.textColor = isSelected && isLightMode ? .white.withAlphaComponent(0.85)
+                : isSelected || isHovered ? .labelColor : .secondaryLabelColor
+        }
         
         let isBuiltInIcon: Bool = {
             guard let suggestion, suggestion.openTabIcon == nil else { return false }
@@ -486,14 +489,8 @@ class SwitchToTabView: NSView {
         ceil(label.intrinsicContentSize.width)
     }
 
-    func setEmphasized(_ emphasized: Bool) {
-        let isLightMode = (currentAppearance == .light)
-        if isLightMode && emphasized {
-            label.textColor = NSColor.white.withAlphaComponent(0.85)
-        } else if emphasized {
-            label.textColor = .labelColor
-        } else {
-            label.textColor = .secondaryLabelColor
-        }
+    var textColor: NSColor? {
+        get { label.textColor }
+        set { label.textColor = newValue }
     }
 }

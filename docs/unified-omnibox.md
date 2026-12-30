@@ -399,6 +399,17 @@ current state are sent, each with its use count and whether it may be the
 default. Chromium rejects a catalog of more than 256 commands, so the last Spaces
 past that are found in command mode only.
 
+A command row in the Mac Omnibox ends with the shortcut that runs it, custom
+ones included (`BrowserState.omniboxShortcut(ofCommand:)`). A Space shows the
+one for its position in the strip. The NTP shows no shortcuts.
+
+While the Omnibox is open, the shortcut of an available command closes it and
+then runs the command, whichever row is selected; so do Find and Bookmark tab on
+a web page (`BrowserState.omniboxShortcutAction(for:)`). The key event goes no
+further. Cmd+W and the shortcut of Close tab only close the Omnibox, so Close tab
+shows no shortcut. Other keys are left alone, and so are all shortcuts while an
+input method is composing.
+
 A command is never inline. In the Mac Omnibox it can be the default (see
 Composition); Organize tabs with AI, Clear all tabs, Close window and the Spaces,
 whose names can be any search word, must be picked. Close tab does what Cmd+W does, so a split saved as a pin or bookmark

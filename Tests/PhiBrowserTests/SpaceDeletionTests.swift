@@ -252,6 +252,7 @@ final class SpaceDeletionTests: XCTestCase {
         XCTAssertEqual(item.title, "Switch to Space \(LocalStore.defaultSpaceId)")
         XCTAssertEqual(item.iconName, "circle")
         XCTAssertEqual(state.omniboxCommands(matching: "default").map(\.id), [id], "A Space is found by its name")
+        XCTAssertEqual(state.omniboxShortcut(ofCommand: id), Shortcuts.key(for: .PHI_SELECT_SPACE_0)?.displayString)
         let entry = try XCTUnwrap(state.omniboxCommandCatalog().entities.last)
         XCTAssertEqual(entry.commandID, id)
         XCTAssertFalse(entry.canBeDefault, "Searching for a Space's name must not switch to it")

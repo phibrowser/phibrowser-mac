@@ -617,7 +617,7 @@ class OmniBoxViewModel: ObservableObject {
             return
         }
         if isCommandMode {
-            if let command = state.selectedSuggestion?.command { runCommand(command) }
+            if let commandID = state.selectedSuggestion?.commandID { runCommand(commandID) }
             return
         }
         if deferV2EnterIfNeeded(for: state.selectedSuggestion, commandKeyPressed: commandKeyPressed) {
@@ -746,8 +746,8 @@ class OmniBoxViewModel: ObservableObject {
         state.selectedIndex = state.suggestions.isEmpty ? -1 : 0
     }
 
-    private func runCommand(_ command: OmniboxCommand) {
-        guard browserState.scheduleOmniboxCommand(command.rawValue) else {
+    private func runCommand(_ commandID: String) {
+        guard browserState.scheduleOmniboxCommand(commandID) else {
             NSSound.beep()
             return
         }
@@ -756,8 +756,8 @@ class OmniBoxViewModel: ObservableObject {
 
     private func handleNavigationAction(for suggeston: OmniBoxSuggestion, commandKeyPressed: Bool = false,
                                         picked: Bool = false) {
-        if let command = suggeston.command {
-            runCommand(command)
+        if let commandID = suggeston.commandID {
+            runCommand(commandID)
             return
         }
         if let engine = suggeston.keywordSearchEngine, suggeston.url.isEmpty {

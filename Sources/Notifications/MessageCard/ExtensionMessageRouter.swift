@@ -239,11 +239,12 @@ final class ExtensionMessageRouter {
                   let request = try? JSONDecoder().decode([String: String].self, from: Data(context.payload.utf8)),
                   let icon = request["icon"], icon.utf8.count <= 128 else { return "{}" }
             return MainActor.assumeIsolated {
-                let url = icon.hasPrefix(OmniboxCommand.sidecarIconPrefix)
-                    ? OmniboxCommand(rawValue: String(icon.dropFirst(OmniboxCommand.sidecarIconPrefix.count)))?
-                        .symbolPNGDataURL()
-                    : IconPickerSelection.fromStorageValue(icon)?.pngDataURL()
-                guard let url else { return "{}" }
+                if icon.hasPrefix(OmniboxCommand.sidecarIconPrefix) {
+                    let commandID = String(icon.dropFirst(OmniboxCommand.sidecarIconPrefix.count))
+                    return OmniboxCommandItem.iconName(ofCommand: commandID)
+                        .flatMap(OmniboxCommandItem.sidecarIconReply(iconName:)) ?? "{}"
+                }
+                guard let url = IconPickerSelection.fromStorageValue(icon)?.pngDataURL() else { return "{}" }
                 return #"{"dataUrl":"\#(url)"}"#
             }
         }

@@ -66206,6 +66206,18 @@
         }
       }
     },
+    "omnibox.command.switchToSpace" : {
+      "comment" : "Omnibox commands - Switches to the Space with the given name",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Switch to Space %@"
+          }
+        }
+      }
+    },
     "omnibox.command.toggleChat" : {
       "comment" : "Omnibox commands - Shows or hides the chat panel",
       "extractionState" : "manual",

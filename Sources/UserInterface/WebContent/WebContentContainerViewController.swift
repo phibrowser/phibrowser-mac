@@ -271,8 +271,7 @@ class WebContentContainerViewController: NSViewController {
     private weak var sharedBookmarkBarHostController: WebContentViewController?
 
     var addressBarAnchorView: NSView? {
-        // In placeholder mode the shell owns the anchor — needed for the
-        // omnibox popup when invoked via cmd+L.
+        // In placeholder mode the shell owns the anchor.
         if let shell = placeholderShell {
             return shell.addressBarAnchorView
         }

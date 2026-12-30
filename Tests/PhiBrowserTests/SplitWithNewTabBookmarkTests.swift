@@ -77,6 +77,7 @@ final class SplitWithNewTabBookmarkTests: XCTestCase {
     func testRemoveSplitCommandRequiresAnUnpinnedLiveSplitAndKeepsTabs() throws {
         let (state, source, _) = try makeFixture()
         XCTAssertFalse(state.canPerformOmniboxCommand(.removeSplitView))
+        XCTAssertFalse(state.canPerformOmniboxCommand(.closeSplitPane))
         let partner = Tab(guid: 101, url: "https://partner.example", isActive: false, index: 1)
         state.tabs.append(partner)
         state.splits = [SplitGroup(id: "command-split", tabIds: [source.guid, partner.guid],
@@ -84,8 +85,10 @@ final class SplitWithNewTabBookmarkTests: XCTestCase {
         XCTAssertTrue(state.canPerformOmniboxCommand(.removeSplitView))
         state.focusingTab = partner
         XCTAssertTrue(state.canPerformOmniboxCommand(.removeSplitView))
+        XCTAssertTrue(state.canPerformOmniboxCommand(.closeSplitPane))
         state.splits[0].isPinned = true
         XCTAssertFalse(state.canPerformOmniboxCommand(.removeSplitView))
+        XCTAssertFalse(state.canPerformOmniboxCommand(.closeSplitPane), "A saved split closes whole")
         state.splits[0].isPinned = false
 
         state.handleSplitRemoved(splitId: "command-split")
@@ -130,7 +133,7 @@ final class SplitWithNewTabBookmarkTests: XCTestCase {
         XCTAssertEqual(result.bookmarks.status, .unavailable)
         XCTAssertTrue(result.bookmarks.entities.isEmpty)
         XCTAssertEqual(result.pins.status, .unavailable)
-        XCTAssertNil(result.learning)
+        XCTAssertEqual(result.learning?.count, 0)
     }
 
     func testGroupedTabOffersCommandsWithoutSavedRowsBeforeAndAfterSplitting() throws {
@@ -153,7 +156,7 @@ final class SplitWithNewTabBookmarkTests: XCTestCase {
             XCTAssertTrue(result.bookmarks.entities.isEmpty)
             XCTAssertEqual(result.pins.status, .unavailable)
             XCTAssertTrue(result.pins.entities.isEmpty)
-            XCTAssertNil(result.learning)
+            XCTAssertEqual(result.learning?.count, 0)
             return Set(try XCTUnwrap(result.commands).entities.map(\.commandID))
         }
 

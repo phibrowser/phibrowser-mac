@@ -389,14 +389,16 @@ The Mac Omnibox offers Phi commands
 ([BrowserState+OmniboxCommand.swift](../Sources/States/BrowserState+OmniboxCommand.swift)):
 Manage extensions, the split commands (add, vertical, left, top, remove), the
 appearance and layout switches, and actions from Settings > Shortcuts such as
-Copy URL, Reopen closed tab and Open History, which run the shortcut's own
+Copy URL, Reload page, Next tab and Open History, which run the shortcut's own
 action (`OmniboxCommand.shortcut`). Each has a localized title and English
 keywords, so it matches in any language. Only commands that can run in the
 current state are sent, each with its use count and whether it may be the
 default.
 
 A command is never inline. In the Mac Omnibox it can be the default (see
-Composition); Organize tabs with AI and Clear all tabs must be picked. Selecting
+Composition); Organize tabs with AI, Clear all tabs and Close window must be
+picked. Close tab does what Cmd+W does, so a split saved as a pin or bookmark
+closes whole; Close split pane is offered only in other splits. Selecting
 a command closes the Omnibox; Phi validates it again and runs it on a later
 main-actor turn. The NTP offers the same commands, ranked the same way; they
 act on the NTP tab, so commands for a page are not among them. A command

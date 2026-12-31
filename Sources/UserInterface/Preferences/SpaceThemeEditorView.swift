@@ -893,14 +893,17 @@ struct SpaceThemeEditorView: View {
         (swatchCount + swatchesPerPage - 1) / swatchesPerPage
     }
 
+    /// Brand, pastel, muted, and grayscale colors. Bookmark folders offer them too.
+    static let solidPresetColors = [
+        0xF2EAE4, 0xF29BBB, 0xA6729D, 0xF25E6B, 0xFF3C19, 0xF8D558, 0x34E895, 0x6CBAD9, 0x666789,
+        0xFEFBFA, 0xFFE9F3, 0xF1D1EC, 0xFFCBD1, 0xFFE0D3, 0xFFF9E5, 0xDEFDEB, 0xDCF3FC, 0xC5C6E5,
+        0x4E3A5A, 0x693558, 0x8F4042, 0xB16D40, 0xD7B35D, 0xCDCCA4, 0x7AA982, 0x226149, 0x26456B,
+        0xFFFFFF, 0xE6E6E6, 0xCCCCCC, 0xB2B2B2, 0x808080, 0x666666, 0x333333, 0x1A1A1A, 0x000000
+    ]
+
     private static let recommendedPalettes: [ThemePalette] = {
-        // Brand, pastel, muted, and grayscale colors, followed by gradients.
-        let solids = [
-            0xF2EAE4, 0xF29BBB, 0xA6729D, 0xF25E6B, 0xFF3C19, 0xF8D558, 0x34E895, 0x6CBAD9, 0x666789,
-            0xFEFBFA, 0xFFE9F3, 0xF1D1EC, 0xFFCBD1, 0xFFE0D3, 0xFFF9E5, 0xDEFDEB, 0xDCF3FC, 0xC5C6E5,
-            0x4E3A5A, 0x693558, 0x8F4042, 0xB16D40, 0xD7B35D, 0xCDCCA4, 0x7AA982, 0x226149, 0x26456B,
-            0xFFFFFF, 0xE6E6E6, 0xCCCCCC, 0xB2B2B2, 0x808080, 0x666666, 0x333333, 0x1A1A1A, 0x000000
-        ].map { makePreset($0, harmony: .single) }
+        // The solid colors, followed by gradients.
+        let solids = solidPresetColors.map { makePreset($0, harmony: .single) }
         let gradients = [
             makePreset(0xD58B78, harmony: .analogous),
             makePreset(0x65A9AF, harmony: .analogous),

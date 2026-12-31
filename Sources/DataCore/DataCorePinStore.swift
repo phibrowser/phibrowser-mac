@@ -384,7 +384,21 @@ final class DataCorePinStore: PinStore, @unchecked Sendable {
         }
         if let creation = queued.creation {
             guard creation.store == mount.store else { return Answer(outcome: .refused(.storeUnavailable)) }
-            return await create(queued, creation, mount: mount)
+            guard case .create(let unit, _, _) = queued.write, unit.hasIcons else {
+                return await create(queued, creation, mount: mount)
+            }
+            return await holding(mount.model) {
+                var answer = await create(queued, creation, mount: mount)
+                guard answer.outcome == .taken else { return answer }
+                for (id, pane) in zip(queued.ticket.ids, unit.panes) {
+                    guard let icon = pane.icon else { continue }
+                    answer.revision = await setIcon(id, icon, session: mount.session).revision ?? answer.revision
+                }
+                if let icon = unit.splitIcon, let first = queued.ticket.ids.first {
+                    answer.revision = await setSplitIcon(first, icon, session: mount.session).revision ?? answer.revision
+                }
+                return answer
+            }
         }
         await catchUp(mount.model)
         let owners = configuration.owners
@@ -452,9 +466,14 @@ final class DataCorePinStore: PinStore, @unchecked Sendable {
             }
             return answer.plain
 
-        case .setSplit(let ids, let layout):
+        case .setSplit(let ids, let layout, let icon):
             guard ids.count >= 2 else { return Answer(outcome: .refused(.failed("a split needs two panes"))) }
-            return await split(mount.model, ids: ids, layout: layout)
+            return await holding(mount.model) {
+                var answer = await split(mount.model, ids: ids, layout: layout)
+                guard answer.outcome == .taken else { return answer }
+                answer.revision = await setSplitIcon(ids[0], icon, session: mount.session).revision ?? answer.revision
+                return answer
+            }
 
         case .setSplitLayout(let ids, let layout):
             return await scoped(mount.model) { forest in
@@ -520,16 +539,13 @@ final class DataCorePinStore: PinStore, @unchecked Sendable {
             guard let snapshot = mount.model.pins else { return Answer(outcome: .refused(.storeUnavailable)) }
             let forest = DataCorePinForest.build(snapshot, owners: configuration.owners)
             guard forest.list(at: place).contains(id) else { return Answer(outcome: .refused(.notFound)) }
-            do {
-                let set = try await mount.session.setPinIcon(pin: id, icon: DataCorePinIcons.stored(icon))
-                switch set.outcome {
-                case .set: return Answer(outcome: .taken, revision: set.revision)
-                case .unchanged: return Answer(outcome: .taken)
-                default: return Answer(outcome: .refused(DataCorePinAnswers.refusal(set.rejection.code)))
-                }
-            } catch {
-                return Answer(outcome: .refused(.failed(String(describing: error))))
-            }
+            return await setIcon(id, icon, session: mount.session)
+
+        case .setSplitIcon(let id, let place, let icon):
+            guard let snapshot = mount.model.pins else { return Answer(outcome: .refused(.storeUnavailable)) }
+            let forest = DataCorePinForest.build(snapshot, owners: configuration.owners)
+            guard forest.list(at: place).contains(id) else { return Answer(outcome: .refused(.notFound)) }
+            return await setSplitIcon(id, icon, session: mount.session)
 
         case .changeScope(let scope):
             return await scoped(mount.model, waitsForScope: false) { forest in
@@ -555,6 +571,49 @@ final class DataCorePinStore: PinStore, @unchecked Sendable {
 
         case .create, .importPins, .pinBookmark, .convertBookmarksToPins, .saveAsBookmark, .convertPinToBookmark:
             return Answer(outcome: .refused(.storeUnavailable))
+        }
+    }
+
+    /// Runs a write and the icons it states, which the core takes as a second
+    /// write, and delivers both at once: a row never shows without its icons.
+    @MainActor
+    private func holding(_ model: DataCoreReadModel, _ writes: () async -> Answer) async -> Answer {
+        mirror.hold()
+        defer { mirror.release() }
+        let answer = await writes()
+        if let revision = answer.revision {
+            mirror.written = max(mirror.written, revision)
+            await catchUp(model)
+        }
+        return answer
+    }
+
+    @MainActor
+    private func setIcon(_ id: String, _ icon: String, session: AccountSession) async -> Answer {
+        do {
+            let set = try await session.setPinIcon(pin: id, icon: DataCorePinIcons.stored(icon))
+            switch set.outcome {
+            case .set: return Answer(outcome: .taken, revision: set.revision)
+            case .unchanged: return Answer(outcome: .taken)
+            default: return Answer(outcome: .refused(DataCorePinAnswers.refusal(set.rejection.code)))
+            }
+        } catch {
+            return Answer(outcome: .refused(.failed(String(describing: error))))
+        }
+    }
+
+    /// `id` is any member of the split.
+    @MainActor
+    private func setSplitIcon(_ id: String, _ icon: String?, session: AccountSession) async -> Answer {
+        do {
+            let set = try await session.setRowIcons(row: id, .pinSplit(icon: icon))
+            switch set.outcome {
+            case .set: return Answer(outcome: .taken, revision: set.revision)
+            case .unchanged: return Answer(outcome: .taken)
+            default: return Answer(outcome: .refused(DataCorePinAnswers.refusal(set.rejection.code)))
+            }
+        } catch {
+            return Answer(outcome: .refused(.failed(String(describing: error))))
         }
     }
 
@@ -847,6 +906,7 @@ final class DataCorePinMirror {
     private var generation = 0
     private var reading = false
     private var again = false
+    private var holds = 0
     private var cache: [String: (revision: Int64, image: Data?)] = [:]
     /// The new IDs of conversions by their revision, until a delivery of a
     /// new scope takes them.
@@ -872,6 +932,16 @@ final class DataCorePinMirror {
 
     func recordRemap(_ remap: PinIdRemap, revision: Int64) {
         remaps.append((revision, remap))
+    }
+
+    /// Delivers nothing until `release`.
+    func hold() {
+        holds += 1
+    }
+
+    func release() {
+        holds -= 1
+        refresh()
     }
 
     func delivered(atLeast revision: Int64, within limit: Duration) async {
@@ -918,7 +988,7 @@ final class DataCorePinMirror {
     }
 
     private func refresh() {
-        guard let model else { return }
+        guard let model, holds == 0 else { return }
         if reading {
             again = true
             return
@@ -928,7 +998,7 @@ final class DataCorePinMirror {
         Task { @MainActor [weak self] in
             while let self, generation == self.generation {
                 self.again = false
-                if let snapshot = model.pins {
+                if self.holds == 0, let snapshot = model.pins {
                     let revision = model.loadedRevision(.pins) ?? 0
                     if self.delivery.value == nil {
                         // The first list of a mount goes out before its images

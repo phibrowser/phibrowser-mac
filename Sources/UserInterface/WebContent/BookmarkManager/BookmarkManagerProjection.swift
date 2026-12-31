@@ -33,6 +33,7 @@ struct BookmarkManagerProjection {
         let faviconURL: String?
         let cachedFaviconData: Data?
         let liveFaviconData: Data?
+        let icons: BookmarkIcons
         let isFolder: Bool
         let childCount: Int
 
@@ -45,6 +46,7 @@ struct BookmarkManagerProjection {
             faviconURL = bookmark.faviconUrl
             cachedFaviconData = bookmark.cachedFaviconData
             liveFaviconData = bookmark.liveFaviconData
+            icons = bookmark.icons
             isFolder = bookmark.isFolder
             childCount = bookmark.children.count
         }

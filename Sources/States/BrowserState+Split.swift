@@ -415,11 +415,12 @@ extension BrowserState {
             return
         }
         let layout = pinnedSplitLayout(dbGuids: dbGuids)
+        let splitIcon = pinnedSplitIcon(dbGuids: dbGuids)
         clearPinnedSplitInMemory(dbGuids: dbGuids)
         // The whole unit, in one write.
         pinStore.submit(.delete(ids: dbGuids, at: pinPlace))
         openURLsAsSplit(urls, insertionIndex: insertionIndex, layout: layout,
-                        paneIcons: records.map(\.customIcon))
+                        paneIcons: records.map(\.customIcon), splitIcon: splitIcon)
     }
 
     /// True when one of the tabs in the split is currently the focusing tab.
@@ -579,6 +580,10 @@ extension BrowserState {
             updateNormalTabs()
         }
 
+        if let splitIcon = pendingSplitIconByCreateId.removeValue(forKey: splitId) {
+            applySplitIcon(splitIcon, to: splitId)
+        }
+
         // Closed-split drop relocation: a split opened from a closed bookmark
         // or unopened pinned pair was materialized at the strip's end (its
         // panes are bridge-created tabs with no insert hint). Now that the
@@ -607,6 +612,9 @@ extension BrowserState {
         if !boundBookmarkGuids.isEmpty {
             for bookmarkGuid in boundBookmarkGuids {
                 syncSplitBookmarkOpenedState(bookmarkGuid: bookmarkGuid)
+                if let bookmark = bookmarkManager.bookmark(withGuid: bookmarkGuid) {
+                    applyBookmarkIconsToOpenTabs(bookmark)
+                }
             }
             updateNormalTabs()
         } else if wereOpeningBehindBookmark {
@@ -776,6 +784,12 @@ extension BrowserState {
         if isReorder || isReplace {
             saveRepresentedSplitPanes(splits[index], previousTabIds: previous.tabIds)
         }
+        // After the save, so a replaced or reordered pane keeps its own icon.
+        for (bookmarkGuid, boundSplitId) in splitBookmarkBindings where boundSplitId == splitId {
+            if let bookmark = bookmarkManager.bookmark(withGuid: bookmarkGuid) {
+                applyBookmarkIconsToOpenTabs(bookmark)
+            }
+        }
         // The accompanying `TabMoved` event lands first via `reorderTabs` →
         // `updateNormalTabs` → `enforceSplitAdjacency`, which runs against
         // the stale order on this SplitGroup and undoes the strip reorder
@@ -845,6 +859,7 @@ extension BrowserState {
         // claim the split is open.
         pendingSplitAdditionalPaneURLsById.removeValue(forKey: splitId)
         pendingSplitAdditionalPaneIconsById.removeValue(forKey: splitId)
+        pendingSplitIconByCreateId.removeValue(forKey: splitId)
         let clearedBookmarkGuids = splitBookmarkBindings
             .filter { $0.value == splitId }
             .map { $0.key }
@@ -984,7 +999,7 @@ extension BrowserState {
             } else if let tab = tabs.first(where: { $0.guid == tabId }),
                       let url = tab.url, !url.isEmpty {
                 // A pane that replaced another is saved as the page it shows.
-                panes.append(.page(url: url, title: tab.title))
+                panes.append(.page(url: url, title: tab.title, icon: tab.customIcon))
             } else {
                 return
             }
@@ -1045,7 +1060,8 @@ extension BrowserState {
             pinStore.submit(.move(ids: moving, at: pinPlace, position: .after(anchor)))
         }
         if orderedDBs.count >= 2 {
-            persistPinnedSplit(dbGuids: orderedDBs, layout: group.layout)
+            persistPinnedSplit(dbGuids: orderedDBs, layout: group.layout,
+                               icon: pinnedSplitIcon(dbGuids: orderedDBs))
         } else {
             clearPinnedSplit(dbGuids: orderedDBs)
         }
@@ -1300,18 +1316,18 @@ extension BrowserState {
         // and each pane binds its ID in this turn.
         let layout = splits[groupIndex].layout
         let ticket = pinStore.submit(.create(
-            PinUnitContent(panes.map { PinContent(url: $0.url ?? "", title: $0.title) }, layout: layout.rawValue),
+            PinUnitContent(panes.map { PinContent(url: $0.url ?? "", title: $0.title, icon: $0.customIcon) },
+                           layout: layout.rawValue, splitIcon: splits[groupIndex].icon),
             at: pinPlace, position: .after(anchorGuid)))
         let dbGuids = ticket.ids
         guard dbGuids.count == panes.count else { return nil }
-        carryPinIcons(panes.map(\.customIcon), to: ticket)
         for (pane, db) in zip(panes, dbGuids) {
             bindNewPinIdentifier(db, to: pane)
             pane.isPinned = true
         }
         updateNormalTabs()
 
-        patchPinnedSplitInMemory(dbGuids: dbGuids, layout: layout)
+        patchPinnedSplitInMemory(dbGuids: dbGuids, layout: layout, icon: splits[groupIndex].icon)
         recordSplitPin(group, as: dbGuids, after: anchorGuid, normalIndex: normalIndex)
         return dbGuids
     }
@@ -1354,10 +1370,10 @@ extension BrowserState {
     /// persisted membership on its next emission and the merged cell renders
     /// correctly from then on. Callers should not rely on the in-memory patch
     /// landing.
-    func persistPinnedSplit(dbGuids: [String], layout: SplitLayout) {
+    func persistPinnedSplit(dbGuids: [String], layout: SplitLayout, icon: String?) {
         guard dbGuids.count >= 2, dbGuids.allSatisfy({ !$0.isEmpty }) else { return }
-        pinStore.submit(.setSplit(ids: dbGuids, layout: layout.rawValue))
-        patchPinnedSplitInMemory(dbGuids: dbGuids, layout: layout)
+        pinStore.submit(.setSplit(ids: dbGuids, layout: layout.rawValue, icon: icon))
+        patchPinnedSplitInMemory(dbGuids: dbGuids, layout: layout, icon: icon)
     }
 
     /// The in-memory half of `persistPinnedSplit`, and of every write of this
@@ -1365,7 +1381,7 @@ extension BrowserState {
     /// `pinBookmark`, `deletePanes` that relinks the rest): it also records the
     /// write as in flight (`pinnedSplitWritesInFlight`), so the reconcile keeps
     /// the open split until the store shows it.
-    func patchPinnedSplitInMemory(dbGuids: [String], layout: SplitLayout) {
+    func patchPinnedSplitInMemory(dbGuids: [String], layout: SplitLayout, icon: String?) {
         guard dbGuids.count >= 2 else { return }
         markPinnedSplitWritesInFlight(dbGuids: dbGuids, members: dbGuids, layout: layout)
         for (index, db) in dbGuids.enumerated() {
@@ -1373,6 +1389,7 @@ extension BrowserState {
             record.splitPartnerGuid = dbGuids.count == 2 ? dbGuids[1 - index] : nil
             record.splitPaneGuids = dbGuids.count == 2 ? [] : dbGuids
             record.splitLayout = layout
+            record.pinnedSplitIcon = icon
         }
     }
 
@@ -1390,6 +1407,7 @@ extension BrowserState {
             guard let record = pinnedTabs.first(where: { $0.guidInLocalDB == db }) else { continue }
             record.splitPartnerGuid = nil
             record.splitPaneGuids = []
+            record.pinnedSplitIcon = nil
         }
     }
 
@@ -1397,6 +1415,12 @@ extension BrowserState {
         dbGuids.lazy.compactMap { db in
             self.pinnedTabs.first(where: { $0.guidInLocalDB == db })?.splitLayout
         }.first ?? .vertical
+    }
+
+    func pinnedSplitIcon(dbGuids: [String]) -> String? {
+        dbGuids.lazy.compactMap { db in
+            self.pinnedTabs.first(where: { $0.guidInLocalDB == db })?.pinnedSplitIcon
+        }.first
     }
 
     func updatePinnedSplitLayout(dbGuids: [String], layout: SplitLayout) {
@@ -1490,10 +1514,14 @@ extension BrowserState {
                    let stored = storedLayouts.first, stored != group.layout {
                     adoptStoredPinnedSplitLayout(group.id, layout: stored)
                 }
+                if Set(liveDBs).isSubset(of: storedLinks) {
+                    let storedIcon = pinnedSplitIcon(dbGuids: dbGuids)
+                    if group.icon != storedIcon { applySplitIcon(storedIcon, to: group.id) }
+                }
                 continue
             }
             if !isLinked || !Set(liveDBs).isSubset(of: persisted) {
-                persistPinnedSplit(dbGuids: dbGuids, layout: group.layout)
+                persistPinnedSplit(dbGuids: dbGuids, layout: group.layout, icon: group.icon)
             } else if records.contains(where: { $0.splitLayout != group.layout }) {
                 updatePinnedSplitLayout(dbGuids: dbGuids, layout: group.layout)
             }
@@ -1698,7 +1726,8 @@ extension BrowserState {
         movePinnedTabOut(pinnedGuid: pinnedGuid, to: 0)
         // Recreate an unopened pinned record at the original slot: a new Pin
         // with the committed URL and title, persisted as a closed pinned entry.
-        pinStore.submit(.create(PinUnitContent([PinContent(url: placeholderURL, title: placeholderTitle)]),
+        pinStore.submit(.create(PinUnitContent([PinContent(url: placeholderURL, title: placeholderTitle,
+                                                           icon: pinnedRecord.customIcon)]),
                                 at: pinPlace, position: .after(afterGuid)))
     }
 
@@ -1779,10 +1808,12 @@ extension BrowserState {
               let firstIndex = pinnedTabs.firstIndex(where: { $0.guidInLocalDB == dbGuids[0] }) else { return }
         let records = dbGuids.compactMap { db in pinnedTabs.first(where: { $0.guidInLocalDB == db }) }
         // The committed pinned URL, not wherever the pane has navigated since.
-        let placeholders = records.map { record -> (url: String, title: String) in
+        let splitIcon = pinnedSplitIcon(dbGuids: dbGuids)
+        let placeholders = records.map { record -> (url: String, title: String, icon: String?) in
             let live = livePanes.first(where: { $0.guidInLocalDB == record.guidInLocalDB })
             return (url: record.pinnedUrl ?? record.url ?? live?.url ?? "",
-                    title: record.storedTitle ?? (record.title.isEmpty ? live?.title ?? "" : record.title))
+                    title: record.storedTitle ?? (record.title.isEmpty ? live?.title ?? "" : record.title),
+                    icon: record.customIcon)
         }
         guard records.count == dbGuids.count, placeholders.allSatisfy({ !$0.url.isEmpty }) else { return }
         // Captured before the unpin removes these records and shifts indices.
@@ -1802,10 +1833,10 @@ extension BrowserState {
 
         // The closed split: one unit with the layout, answered IDs at once.
         let ticket = pinStore.submit(.create(
-            PinUnitContent(placeholders.map { PinContent(url: $0.url, title: $0.title) },
-                           layout: group.layout.rawValue),
+            PinUnitContent(placeholders.map { PinContent(url: $0.url, title: $0.title, icon: $0.icon) },
+                           layout: group.layout.rawValue, splitIcon: splitIcon),
             at: pinPlace, position: .after(anchor)))
-        patchPinnedSplitInMemory(dbGuids: ticket.ids, layout: group.layout)
+        patchPinnedSplitInMemory(dbGuids: ticket.ids, layout: group.layout, icon: splitIcon)
     }
 
     /// Forms a split between a bookmark and `partnerTabId`. If the
@@ -2033,7 +2064,8 @@ extension BrowserState {
                            insertionIndex: Int? = nil,
                            closePartnerOnTimeout: Bool = false,
                            layout: SplitLayout = .vertical,
-                           paneIcons: [String?] = []) -> Bool {
+                           paneIcons: [String?] = [],
+                           splitIcon: String? = nil) -> Bool {
         guard splitGroup(forTabId: partnerTabId) == nil else { return false }
         // Splits never live in the pinned strip. If the partner is currently
         // pinned, demote it to the normal list first and leave a fresh
@@ -2049,7 +2081,8 @@ extension BrowserState {
                                 boundBookmarkGuid: boundBookmarkGuid,
                                 insertionIndex: insertionIndex,
                                 closePartnerOnTimeout: closePartnerOnTimeout,
-                                paneIcons: paneIcons),
+                                paneIcons: paneIcons,
+                                splitIcon: splitIcon),
             navigateURL: partnerNavigateURL)
     }
 
@@ -2304,6 +2337,9 @@ extension BrowserState {
                let splitId = createdSplitId {
                 pendingSplitMoveToNormalIndexByCreateId[splitId] = insertionIndex
             }
+            if let splitIcon = pending.splitIcon, let splitId = createdSplitId {
+                pendingSplitIconByCreateId[splitId] = splitIcon
+            }
             // A wider closed split: the remaining panes join as soon as
             // Chromium has echoed the split back (`handleSplitCreated`).
             if !pending.additionalPaneURLs.isEmpty, let splitId = createdSplitId {
@@ -2355,12 +2391,13 @@ extension BrowserState {
     /// which have no live tab id to swap directly. Creating the tab on `url`
     /// (instead of NTP plus a deferred navigate) is throttle-safe — see the
     /// initial-load note in `openNewTabPendingSplit`.
-    func openTabAsPaneReplacement(splitId: String, slotIndex: Int, url: String) {
+    func openTabAsPaneReplacement(splitId: String, slotIndex: Int, url: String, icon: String?) {
         guard splitGroup(forId: splitId) != nil, !url.isEmpty else { return }
         let pendingGuid = SplitPendingGuid.swapSlot.mint()
         pendingSplitSlotSwapByCustomGuid[pendingGuid] = PendingSplitSlotSwap(
             splitId: splitId,
-            slotIndex: slotIndex
+            slotIndex: slotIndex,
+            icon: icon
         )
         // Open in the background: focusing the new tab would flash it
         // full-screen over the split before the swap pulls it into the pane.
@@ -2399,6 +2436,7 @@ extension BrowserState {
         // (pane closed, window torn off). Re-validate before swapping.
         guard let group = splitGroup(forId: pending.splitId),
               pending.slotIndex < group.paneCount else { return }
+        if let icon = pending.icon { tab.customIcon = icon }
         // Close the evicted pane if it's an empty new-tab page; otherwise keep
         // it as a standalone tab.
         let keepEvicted = splitPaneReplacementKeepsEvicted(splitId: pending.splitId,
@@ -2442,7 +2480,8 @@ extension BrowserState {
                          groupToken: String? = nil,
                          insertionIndex: Int? = nil,
                          layout: SplitLayout = .vertical,
-                         paneIcons: [String?] = []) {
+                         paneIcons: [String?] = [],
+                         splitIcon: String? = nil) {
         guard urls.count >= 2 else { return }
         let pendingGuid = SplitPendingGuid.primary.mint()
         pendingPrimarySplitTargetByGuid[pendingGuid] = PendingPrimarySplit(
@@ -2452,7 +2491,8 @@ extension BrowserState {
             groupToken: groupToken,
             insertionIndex: insertionIndex,
             layout: layout,
-            paneIcons: paneIcons
+            paneIcons: paneIcons,
+            splitIcon: splitIcon
         )
         createTab(urls[0], customGuid: pendingGuid, focusAfterCreate: true)
         schedulePendingPrimarySplitCleanup(pendingGuid: pendingGuid)
@@ -2529,7 +2569,8 @@ extension BrowserState {
                                           boundBookmarkGuid: pending.boundBookmarkGuid,
                                           insertionIndex: pending.insertionIndex,
                                           layout: pending.layout,
-                                          paneIcons: Array(pending.paneIcons.dropFirst()))
+                                          paneIcons: Array(pending.paneIcons.dropFirst()),
+                                          splitIcon: pending.splitIcon)
         if !requested {
             listPanesNoLongerOpeningBehindBookmark([tab.guid])
         }
@@ -2624,6 +2665,8 @@ struct PendingSplitPartner {
     /// Icons of the arriving pane and the panes after it, in slot order; nil
     /// shows the favicon. Set when a closed pinned split reopens.
     var paneIcons: [String?] = []
+    /// Icon of the whole split once it is up.
+    var splitIcon: String? = nil
 
     /// The live tabs the arriving pane joins: the partner, or every pane of
     /// the split. They are marked as pending partners so they do not bounce
@@ -2647,6 +2690,7 @@ struct PendingSplitPartner {
 struct PendingSplitSlotSwap {
     let splitId: String
     let slotIndex: Int
+    let icon: String?
 }
 
 /// Stored alongside a pending "open URL as primary pane" request. The
@@ -2674,4 +2718,6 @@ struct PendingPrimarySplit {
     /// Icons of every pane in slot order; nil shows the favicon. Set when a
     /// closed pinned split reopens.
     var paneIcons: [String?] = []
+    /// Icon of the whole split once it is up.
+    var splitIcon: String? = nil
 }

@@ -804,10 +804,20 @@ final class TabItemView: NSView {
 
     /// Shows a named split's pane count and name over its panes, with one
     /// close button for the whole split; a compact cell shows the count
-    /// alone. Returns where the name starts, nil while no name shows.
+    /// alone. A pinned split shows only its icon, when it has one. Returns
+    /// where the name starts, nil while no name shows.
     private func layoutSplitName(mode: LayoutMode) -> CGFloat? {
         paneCountBadge.isHidden = true
         splitNameLabel.isHidden = true
+        if mode == .pinned, isMergedSplitCell, paneCountBadge.showsIcon {
+            faviconHostingView.isHidden = true
+            for pane in mergedPanes {
+                pane.faviconHostingView.isHidden = true
+            }
+            paneCountBadge.isHidden = false
+            paneCountBadge.frame = centeredFrame(for: SplitPaneCountBadge.size)
+            return nil
+        }
         guard showsSplitName, mode != .pinned else { return nil }
         let metrics = TabStripMetrics.Content.self
         for view in [faviconHostingView, openIndicatorHostingView, muteButtonHostingView,
@@ -1246,6 +1256,18 @@ final class TabItemView: NSView {
             titleEditor.bind(tab, in: browserState, host: self, onEditingChanged: onTitleEditingChanged)
         } else {
             titleEditor.reset()
+        }
+        if let tab = data.sourceTab, data.isPinned, !data.mergedSplitPanes.isEmpty {
+            paneCountBadge.icon = tab.pinnedSplitIcon
+            tab.$pinnedSplitIcon
+                .removeDuplicates()
+                .dropFirst()
+                .receive(on: DispatchQueue.main)
+                .sink { [weak self] icon in
+                    self?.paneCountBadge.icon = icon
+                    self?.layoutContent()
+                }
+                .store(in: &cancellables)
         }
         if let tab = data.sourceTab {
             viewModel.configure(with: tab, in: browserState)

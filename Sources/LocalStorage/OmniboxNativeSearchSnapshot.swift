@@ -256,8 +256,7 @@ enum OmniboxNativeSnapshotReader {
     /// rules (`entity`, `pinnedSplit`): a unit once, by its first member in
     /// sidebar order, every page an http or https page with a host, else left
     /// out; a split's panes titled by the Pin or else by the host.
-    /// A solo Pin carries its custom icon as the dev line's reader does
-    /// (`af07637b`); a pinned split carries none.
+    /// `icon` is a solo Pin's custom icon, or a split's own.
     static func pinEntity(id: String, title: String, url: String, panes: [(title: String, url: String)],
                           lastSeen: Date?, icon: String? = nil) -> OmniboxNativeEntity? {
         guard !id.isEmpty, let first = URL(string: url), isEntityURL(first) else { return nil }
@@ -272,7 +271,8 @@ enum OmniboxNativeSnapshotReader {
         }
         return OmniboxNativeEntity(kind: .pin, entityID: id,
                                    title: split.map(\.title).joined(separator: OmniboxNativePane.titleSeparator),
-                                   url: first.absoluteString, lastSeen: lastSeen?.timeIntervalSince1970, panes: split)
+                                   url: first.absoluteString, lastSeen: lastSeen?.timeIntervalSince1970, panes: split,
+                                   customIcon: customIcon(icon))
     }
 
     /// One of the core's bookmarks as the omnibox offers it, by the legacy
@@ -300,7 +300,7 @@ enum OmniboxNativeSnapshotReader {
         return OmniboxNativeEntity(kind: .bookmark, entityID: row.id,
                                    title: panes.map(\.title).joined(separator: OmniboxNativePane.titleSeparator),
                                    url: url.absoluteString, lastSeen: lastSeen, panes: panes,
-                                   customIcon: customIcon(row.icon))
+                                   customIcon: customIcon(row.icons.split))
     }
 
     /// The icon the NTP may show for an entity: a picker value (`phi:` or
@@ -363,7 +363,7 @@ enum OmniboxNativeSnapshotReader {
         return OmniboxNativeEntity(kind: kind, entityID: row.guid,
             title: split.panes.map(\.title).joined(separator: OmniboxNativePane.titleSeparator),
             url: row.url.absoluteString, lastSeen: split.lastSeen?.timeIntervalSince1970,
-            panes: split.panes, customIcon: kind == .bookmark ? icon : nil)
+            panes: split.panes, customIcon: icon)
     }
 
     private struct Split {

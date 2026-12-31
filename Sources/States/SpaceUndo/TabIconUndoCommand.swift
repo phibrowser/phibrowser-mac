@@ -104,7 +104,7 @@ extension BrowserState {
 
     /// Shows the icon right away; Chromium stores it and echoes it back
     /// through `splitVisualsChanged`.
-    func applySplitIcon(_ icon: String?, to splitId: String) {
+    nonisolated func applySplitIcon(_ icon: String?, to splitId: String) {
         guard let index = splits.firstIndex(where: { $0.id == splitId }) else { return }
         splits[index].icon = icon
         ChromiumLauncher.sharedInstance().bridge?.updateSplitIcon(
@@ -116,12 +116,10 @@ extension BrowserState {
 
 @MainActor
 extension BrowserState {
-    /// The record of `tab` when it is a pinned tab outside a pinned split.
+    /// The record of `tab` when it is a pinned tab or a page of a pinned split.
     private func pinnedIconRecord(for tab: Tab) -> Tab? {
-        guard let guid = tab.guidInLocalDB,
-              let record = pinnedTabs.first(where: { $0.guidInLocalDB == guid }),
-              pinnedSplitDBGuids(forPinnedTab: record) == nil else { return nil }
-        return record
+        guard let guid = tab.guidInLocalDB else { return nil }
+        return pinnedTabs.first { $0.guidInLocalDB == guid }
     }
 
     func canChangeIcon(_ tab: Tab) -> Bool {
@@ -135,6 +133,11 @@ extension BrowserState {
 
     /// `nil` goes back to the favicon.
     func setTabIcon(_ tab: Tab, to icon: String?) {
+        // Comfortable lists the open tab of a bookmark, which shows the bookmark's icon.
+        if let guid = tab.guidInLocalDB, let bookmark = bookmarkManager.bookmark(withGuid: guid) {
+            bookmarkManager.updateIcons(guid: bookmark.guid, to: BookmarkIcons(panes: [icon]))
+            return
+        }
         let record = pinnedIconRecord(for: tab)
         guard record != nil || canRenameTitle(tab) else { return }
         let target = record ?? tab
@@ -161,6 +164,71 @@ extension BrowserState {
         record.customIcon = icon
         for tab in tabs where tab.guidInLocalDB == guid {
             tab.customIcon = icon
+        }
+    }
+}
+
+/// Changing the icon of a whole pinned split. Applies only while the icon is
+/// still the one this entry left.
+@MainActor
+final class PinnedSplitIconUndoCommand: SpaceUndoCommand {
+    private let pinnedGuid: String
+    private let from: String?
+    private let to: String?
+
+    /// The split is addressed by one of its records.
+    init(pinnedGuid: String, from: String?, to: String?) {
+        self.pinnedGuid = pinnedGuid
+        self.from = from
+        self.to = to
+    }
+
+    var actionName: String {
+        NSLocalizedString("spaceUndo.action.changeSplitIcon", value: "Change Split Icon",
+                          comment: "Edit menu - Undo/Redo action name after changing the icon of a split")
+    }
+
+    func undo(in context: SpaceUndoContext) async -> SpaceUndoOutcome {
+        apply(redo: false, in: context)
+    }
+
+    func redo(in context: SpaceUndoContext) async -> SpaceUndoOutcome {
+        apply(redo: true, in: context)
+    }
+
+    private func apply(redo: Bool, in context: SpaceUndoContext) -> SpaceUndoOutcome {
+        guard let state = context.browserState else { return .failed }
+        let guid = SpaceUndoCenter.shared.ids.resolve(pinnedGuid)
+        guard let record = state.pinnedTabs.first(where: { $0.guidInLocalDB == guid }),
+              let dbGuids = state.pinnedSplitDBGuids(forPinnedTab: record),
+              state.pinnedSplitIcon(dbGuids: dbGuids) == (redo ? from : to) else { return .invalid }
+        state.applyPinnedSplitIcon(redo ? to : from, dbGuids: dbGuids)
+        return .applied
+    }
+}
+
+@MainActor
+extension BrowserState {
+    /// `nil` goes back to showing the pages.
+    func setPinnedSplitIcon(dbGuids: [String], to icon: String?) {
+        let oldIcon = pinnedSplitIcon(dbGuids: dbGuids)
+        guard let first = dbGuids.first, oldIcon != icon else { return }
+        if recordsSpaceUndo {
+            SpaceUndoCenter.shared.record(
+                PinnedSplitIconUndoCommand(pinnedGuid: first, from: oldIcon, to: icon), in: self)
+        }
+        applyPinnedSplitIcon(icon, dbGuids: dbGuids)
+    }
+
+    func applyPinnedSplitIcon(_ icon: String?, dbGuids: [String]) {
+        guard let first = dbGuids.first else { return }
+        pinStore.submit(.setSplitIcon(id: first, at: pinPlace, icon: icon))
+        for record in pinnedTabs where record.guidInLocalDB.map(dbGuids.contains) == true {
+            record.pinnedSplitIcon = icon
+        }
+        let openTabIds = tabs.filter { $0.guidInLocalDB.map(dbGuids.contains) == true }.map(\.guid)
+        if let group = splits.first(where: { $0.isPinned && $0.tabIds.contains(where: openTabIds.contains) }) {
+            applySplitIcon(icon, to: group.id)
         }
     }
 }

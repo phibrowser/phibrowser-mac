@@ -172,7 +172,8 @@ final class PinnedPresenceUndoCommand: SpaceUndoCommand {
         guard let fields, let url = fields.url, !url.isEmpty else { return .invalid }
         let history = SpaceUndoCenter.shared.ids
         // The Pin facade answers the new Pin's ID at submission.
-        let ticket = state.pinStore.submit(.create(PinUnitContent([PinContent(url: url, title: fields.title)]),
+        let ticket = state.pinStore.submit(.create(PinUnitContent([PinContent(url: url, title: fields.title,
+                                                                              icon: fields.icon)]),
                                                    at: state.pinPlace,
                                                    position: .after(state.pinnedAnchorForUndo(anchorGuid, index: index))))
         guard let newGuid = ticket.ids.first else { return .failed }

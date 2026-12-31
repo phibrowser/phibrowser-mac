@@ -69,6 +69,8 @@ the transfer of a guest's store into the account at a sign-in (`TransferGuest` a
 beside it, "The guest's data at a sign-in"; this code does not compile against an older
 release), and an import that drops a deleted URL rule without a sync identity (ABI 1.72). A
 store that a guest's data was moved into does not open in a core before this release.
+The custom icons of bookmarks, folders and splits ("Icons and folder colors") need ABI 1.74,
+which is pinned from source until the core releases it.
 
 | Release before it | What it brought |
 | --- | --- |
@@ -3293,7 +3295,7 @@ before it runs answers `storeUnavailable`.
 | `createFolder` | `CreateFolder` | The planned ID at submission; taken, or refused |
 | `createBookmark` | `CreateBookmark`: `UrlInput.user_text`, `USE_URL` for an empty title, the second page with its title and layout (a layout without a second URL is dropped, as before), the favicon as the primary asset | As above; an invalid URL is `invalidURL` after the queue instead of at once |
 | `createFolderWithBookmarks` | `CreateFolderWithBookmarks` | The folder's and each bookmark's planned ID |
-| `edit` | `RenameBookmark` when only a non-empty title is left; otherwise `EditBookmark` (URL, second URL set or cleared, its title, the layout only for a row with a second URL after the edit, the icon); nothing left: nothing sent, taken | Taken; a row of another owner or gone is `notFound`, an unreadable URL `invalidURL` |
+| `edit` | `RenameBookmark` when only a non-empty title is left; otherwise `EditBookmark` (URL, second URL set or cleared, its title, the layout only for a row with a second URL after the edit, the icon); nothing left: nothing sent, taken. Then the icons and the folder color that the edit states ("Icons and folder colors") | Taken; a row of another owner or gone is `notFound`, an unreadable URL `invalidURL` |
 | `move` | `MoveBookmarks` of one row, its index translated (`BookmarkMoveIndex.beforeRemoval`: the app counts after the row left, the core before) | `notFound` for a missing folder (the legacy store fell back to the root), `root` for the root |
 | `moveSelection` | `MoveBookmarkSelection(SELECTION)`, a negative index as 0 | `notFound` for a missing folder (the core would fall back to the root; the adapter refuses as for every write) |
 | `moveToSpace` | `MoveBookmarkSelection(SPACE_BATCH)` with the source Space | `notFound` for a missing folder or a destination without a root |
@@ -3651,6 +3653,7 @@ account's (`AccountDataCore`, as `bookmarkStore`) with `LocalStore.defaultSpaceI
 | `pinBookmark`, `convertBookmarksToPins` | `ConvertBookmarksToPins` with each bookmark's statement from its row (`conversionStatement`: second pane and panes 3 and 4); more than 2,000 new Pins refused before sending | The Pins' planned IDs |
 | `saveAsBookmark`, `convertPinToBookmark` | `ConvertPinToBookmark`; the sidebar's live image is written on the new bookmark after it (`SetRowImages`) | The bookmark's planned ID; `affected`: the unit read at submission |
 | `spaceDeleted`, `spaceRebound`, `profileDeleted`, `profileRemovedForPairingReset` | None: `DeleteSpace` deletes a Space's Pins, `RebindSpace` moves its Space-scope Pins, an absent Profile keeps its Pins (unavailable; its deletion is R5), the pairing reset is `ReplaceLocalData` | Taken, nothing sent |
+| `setSplitIcon`, and the icons that `create` and `setSplit` state | The device-local works `setRowIcons` (ABI 1.74) and `setPinIcon` ("Icons and folder colors") | A Pin in no split: `failed`; otherwise as `setIcon` |
 | `setIcon` | Since P2 part 2 the work `setPinIcon` (ABI 1.37) of a Pin that the place shows; `"default"` resets (none) | A Pin that the place does not show: `notFound` before sending; the core's refusal by its code; an invalid value `failed` |
 
 The rules of the bookmark adapter hold: writes run in the order of submission, each after the
@@ -3960,8 +3963,8 @@ user needs of it is carried to the core path below.
 | Dev change | On this branch |
 | --- | --- |
 | The browser window controller split by window type (`49daae55`): `SpaceSessionController` is `SpaceSessionWindowController`, `SpaceSessionControllersManager` is `BrowserWindowControllersManager`, `ShellWindowController` is `ShellWindowCoordinator`, part of the actions moved into `BrowserWindowController.swift`, the sidebar is `sidebarPage`, `LibrarySpacesView` became `LibrarySpacesViewController` | Taken as dev has it. The branch's own code and tests that named the old types were renamed; the facade calls that this branch had in the moved actions stay facade calls (the bookmark editor's folder source, `addFolder`, `moveBookmark`, and the last-seen time of an opened bookmark, which is the facade's `markSeen`) |
-| A custom icon for a tab or a split, and the icon kept when a tab is pinned (`3ecf19f3`, `d9d43aef`, `7572e282`) | Ported. A tab's or a split's icon is Chromium's, as on dev. A Pin's icon is device-local data of the Pin row in the core (`PinWrite.setIcon`, ABI 1.37), and the core's creation and conversion commands write no icon, so the app sets it after the creation was taken: `BrowserState.carryPinIcons` waits for the creation ticket and then submits `.setIcon` for each new Pin that had an icon (a tab pinned, a bookmark pinned, a split pinned, a split made from a Pin, Pins moved to another window's Space). The undo of an icon change sets a Pin's icon the same way (`TabIconUndoCommand`). A Pin's icon does not sync, as before |
-| The omnibox shows custom titles and icons (`af07637b`) | Ported to the core's entities: a bookmark carries its icon, a solo Pin its device-local icon, a pinned split none, filtered as dev filters it (`OmniboxNativeSnapshotReader.customIcon`) |
+| A custom icon for a tab or a split, and the icon kept when a tab is pinned (`3ecf19f3`, `d9d43aef`, `7572e282`) | Ported. A tab's or a split's icon is Chromium's, as on dev. A Pin's icon is device-local data of the Pin row in the core (`PinWrite.setIcon`, ABI 1.37), and the core's creation and conversion commands write no icon, so the new Pins' content states it and the adapter sets it right after the creation ("Icons and folder colors"); a conversion carries the icons in the core since ABI 1.74. The undo of an icon change sets a Pin's icon the same way (`TabIconUndoCommand`). A Pin's icon does not sync, as before |
+| The omnibox shows custom titles and icons (`af07637b`) | Ported to the core's entities: a bookmark carries its icon, a solo Pin its device-local icon, a split bookmark and a pinned split the icon of the whole split, filtered as dev filters it (`OmniboxNativeSnapshotReader.customIcon`) |
 | A deleted Space's windows record nothing when they close (`4e63a26b`) | Ported. The user's deletion already passes `recordsNothing`; the two hides that the core asks for (`SpaceManager.takeWindowsOff`, a deletion's `hideSpace` and the replace of the device's data) pass it too. Dev's retention purge of a remotely deleted Space does not exist here: the core deletes for good |
 | Convert a Profile between the user and the agents (`3f2d4e71`), and a synced Profile that becomes an agent Profile by leaving the account (`368a3027`, PHI-2627) | Taken. Creating an agent Profile from Settings: the Profile is made on the device and marked before it is published, so the store keeps it device-only ("Device-only Profiles"); a user's Profile from Settings is still made through the core (`addProfile`). An agent Profile back to a user Profile: the mark is cleared and the store makes the Profile ordinary, so it enters the account by the core's rules (refused `profile_syncing` while it still leaves the account). A user's Profile to an agent Profile: since the core's `MakeProfileDeviceOnly` (ABI 1.71, an unreleased core commit pinned from source), the core marks a Profile that is not in the account, or takes one that is out of it after the user's confirmation (the dev line's card and alert; agents get `profile_synced`), and then the app marks it ("Converting a Profile between the user and the agents"). The switch `convertsUserProfilesToAgentProfiles` and the answer `agent_conversion_unavailable` are removed. Difference from dev: without a mounted store the conversion is refused (`profile_syncing`) where dev marked an unmapped Profile locally |
 | Start over without the old data on stable builds (`7065e3b4`) | Ported in a commit of its own after the merge commit, so that it can be reverted alone: `DataCoreSyncBackend.offersStartOver` is true in every build, as dev's `KeyEnvelopeAPIClient.resetRequestsAvailable` is ("Starting sync over", "Which builds"). Production has had the routes since 2026-12-09. This lifts, for builds that talk to production, the owner's decision of 2026-12-08 that kept asking to start over to test builds while production had no routes; Canary talks to staging and offered it before |
@@ -4067,6 +4070,20 @@ An existing user of the open-source build has a legacy store in the guest's dire
 core does not mount a directory with legacy data that it never claimed (`legacyData`), so
 such a user has no Phi data in this build until the M6 import, as an account with legacy
 data on the other builds.
+
+## Icons and folder colors
+
+A folder has an icon and a color, each page of a bookmark and each Pin an icon, and a split
+one more for the whole. The core keeps them as device-local data of the rows (ABI 1.74):
+they are not published, and no peer sees them.
+
+| Subject | Rule |
+| --- | --- |
+| Values | `BookmarkRecord.icon` and `folderColor` for a folder, `BookmarkRecord.icons` (`BookmarkIcons`) for a bookmark, `PinRecord.icon` and `splitIcon` for a Pin |
+| Writes | A new row states its icons in its content (`BookmarkContent.icons`, `PinContent.icon`, `PinUnitContent.splitIcon`); `BookmarkEdit.icons` and `folderColor`, `PinWrite.setIcon` and `setSplitIcon`, and the icon of `setSplit` change them |
+| One delivery | The core takes the icons as a second write after the command. The adapter holds its deliveries between the two (`holding`), so a window never sees a new row without its icons, which would clear them on the open tab |
+| What the core does itself | An icon follows its page when the pages change order, and goes with it; copies, transfers and scope changes keep the icons; a conversion between a bookmark and Pins carries them; a Pin that leaves its split loses the split's icon |
+| The legacy import | Carries none but a folder's and a Pin's icon: the legacy store never had the others in a release |
 
 ## Closes
 

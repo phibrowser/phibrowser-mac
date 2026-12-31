@@ -60,6 +60,37 @@ struct BookmarkDestination: Hashable, Sendable {
     let parent: BookmarkParent
 }
 
+/// Custom icons of a bookmark, as IconPicker storage values; nil shows the
+/// favicon. Device-local data of the row, which the core does not sync.
+struct BookmarkIcons: Equatable, Sendable {
+    /// One per page in slot order, without trailing nils.
+    private(set) var panes: [String?]
+    /// Stands for a whole split in place of its panes.
+    var split: String?
+
+    init(panes: [String?] = [], split: String? = nil) {
+        self.panes = panes
+        self.split = split
+        dropTrailingNils()
+    }
+
+    var isEmpty: Bool { panes.isEmpty && split == nil }
+
+    func pane(_ index: Int) -> String? {
+        panes.indices.contains(index) ? panes[index] : nil
+    }
+
+    mutating func setPane(_ index: Int, to icon: String?) {
+        while panes.count <= index { panes.append(nil) }
+        panes[index] = icon
+        dropTrailingNils()
+    }
+
+    private mutating func dropTrailingNils() {
+        while let last = panes.last, last == nil { panes.removeLast() }
+    }
+}
+
 /// What a new bookmark holds. `url` and the pane URLs are what a user typed or
 /// a tab shows; the store normalizes them. `layout` is the raw split layout.
 /// `favicon` is the primary pane's image (the core's local asset).
@@ -71,9 +102,11 @@ struct BookmarkContent: Equatable, Sendable {
     var extraPanes: [SplitBookmarkExtraPane]
     var layout: String?
     var favicon: Data?
+    var icons: BookmarkIcons
 
     init(url: String, title: String?, secondaryUrl: String? = nil, secondaryTitle: String? = nil,
-         extraPanes: [SplitBookmarkExtraPane] = [], layout: String? = nil, favicon: Data? = nil) {
+         extraPanes: [SplitBookmarkExtraPane] = [], layout: String? = nil, favicon: Data? = nil,
+         icons: BookmarkIcons = BookmarkIcons()) {
         self.url = url
         self.title = title
         self.secondaryUrl = secondaryUrl
@@ -81,6 +114,7 @@ struct BookmarkContent: Equatable, Sendable {
         self.extraPanes = extraPanes
         self.layout = layout
         self.favicon = favicon
+        self.icons = icons
     }
 }
 
@@ -88,6 +122,8 @@ struct BookmarkContent: Equatable, Sendable {
 /// ignored, as the app's editors always ignored it. `secondaryUrl` and
 /// `secondaryTitle` are `.none` to keep, `.some("")` to clear; clearing the
 /// second URL also clears its title. `layout` applies to a split bookmark only.
+/// `icon` and `folderColor` (`.some(nil)` clears it) apply to a folder, `icons`
+/// to a bookmark; without `icons`, each icon follows its page.
 struct BookmarkEdit: Equatable, Sendable {
     var title: String?
     var url: String?
@@ -96,10 +132,13 @@ struct BookmarkEdit: Equatable, Sendable {
     var extraPanes: [SplitBookmarkExtraPane]?
     var layout: String?
     var icon: String?
+    var folderColor: String??
+    var icons: BookmarkIcons?
 
     init(title: String? = nil, url: String? = nil, secondaryUrl: String?? = nil,
          secondaryTitle: String?? = nil, extraPanes: [SplitBookmarkExtraPane]? = nil,
-         layout: String? = nil, icon: String? = nil) {
+         layout: String? = nil, icon: String? = nil, folderColor: String?? = nil,
+         icons: BookmarkIcons? = nil) {
         self.title = title
         self.url = url
         self.secondaryUrl = secondaryUrl
@@ -107,6 +146,8 @@ struct BookmarkEdit: Equatable, Sendable {
         self.extraPanes = extraPanes
         self.layout = layout
         self.icon = icon
+        self.folderColor = folderColor
+        self.icons = icons
     }
 }
 
@@ -137,6 +178,10 @@ struct BookmarkRecord: Equatable, Sendable {
     /// carry both since ABI 1.35); the HTML export writes them.
     let createdDate: Date?
     let updatedDate: Date?
+    /// The folder's color as "#RRGGBB"; nil follows the theme.
+    var folderColor: String?
+    /// The custom icons of a bookmark; empty for a folder, whose icon is `icon`.
+    var icons = BookmarkIcons()
 
     /// The title the app shows: the override when it is not empty.
     var displayTitle: String {
@@ -286,7 +331,8 @@ extension BookmarkRecord {
                        title: title, overrideTitle: overrideTitle, url: url, icon: icon,
                        secondaryUrl: secondaryUrl, secondaryTitle: secondaryTitle, extraPanes: extraPanes,
                        layout: layout, lastSeen: lastSeen, favicon: favicon,
-                       createdDate: createdDate, updatedDate: updatedDate)
+                       createdDate: createdDate, updatedDate: updatedDate,
+                       folderColor: folderColor, icons: icons)
     }
 }
 
@@ -309,7 +355,9 @@ enum BookmarkWrite: Equatable, Sendable {
     /// bookmark in order.
     case createFolderWithBookmarks(title: String, at: BookmarkDestination, index: Int?,
                                    bookmarks: [BookmarkContent])
-    /// `EditBookmark`, or `RenameBookmark` when only the title changes.
+    /// `EditBookmark`, or `RenameBookmark` when only the title changes; then
+    /// the device-local work `SetRowIcons` for a folder's color and a
+    /// bookmark's icons.
     case edit(id: String, owner: BookmarkOwner, BookmarkEdit)
     /// `MoveBookmarks` of one row inside its owner. `index` counts the
     /// siblings after the row left them (the app's drag coordinates); nil

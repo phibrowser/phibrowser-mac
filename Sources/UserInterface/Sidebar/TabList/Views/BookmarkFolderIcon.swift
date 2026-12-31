@@ -93,12 +93,13 @@ extension ThemedColor {
 }
 
 /// A folder row's icon: a Lottie folder that opens and closes with the
-/// folder, recolored for the theme.
+/// folder, recolored for the theme or the folder's own color.
 final class BookmarkFolderIconView: NSView {
     private var animationView: Lottie.LottieAnimationView?
     private var fallbackView: NSImageView?
     private var renderedKey: String?
     private var renderedAccent: ColorPair?
+    private var renderedColor: BookmarkFolderColor?
     private var icon = BookmarkFolderIcon.standard
     /// Latest requested state; a stroke already playing finishes first.
     private var requestedExpanded = false
@@ -115,9 +116,12 @@ final class BookmarkFolderIconView: NSView {
         snapsToNextState = true
     }
 
-    /// - Parameter usesStaticSnapshotIcon: Holds the icon still at its
-    ///   resting frame so an AppKit snapshot of the row captures it.
+    /// - Parameters:
+    ///   - color: The folder's own color, or nil to follow the theme.
+    ///   - usesStaticSnapshotIcon: Holds the icon still at its
+    ///     resting frame so an AppKit snapshot of the row captures it.
     func render(icon: BookmarkFolderIcon,
+                color: BookmarkFolderColor?,
                 isExpanded: Bool,
                 usesStaticSnapshotIcon: Bool,
                 theme: Theme?,
@@ -128,15 +132,17 @@ final class BookmarkFolderIconView: NSView {
         if key != renderedKey || snapsToNextState {
             renderedKey = key
             renderedAccent = accent
+            renderedColor = color
             snapsToNextState = false
             self.icon = icon
             requestedExpanded = isExpanded
             rebuild(theme: theme, appearance: appearance)
         } else {
-            if accent != renderedAccent {
+            if accent != renderedAccent || color != renderedColor {
                 renderedAccent = accent
+                renderedColor = color
                 if let theme, let animationView {
-                    applyPalette(BookmarkFolderIconPalette(theme: theme, appearance: appearance), to: animationView)
+                    applyPalette(BookmarkFolderIconPalette(color: color, theme: theme, appearance: appearance), to: animationView)
                 }
             }
             if isExpanded != requestedExpanded {
@@ -177,7 +183,7 @@ final class BookmarkFolderIconView: NSView {
                 configuration: LottieConfiguration(renderingEngine: .mainThread)
             )
             if let theme {
-                applyPalette(BookmarkFolderIconPalette(theme: theme, appearance: appearance), to: view)
+                applyPalette(BookmarkFolderIconPalette(color: renderedColor, theme: theme, appearance: appearance), to: view)
             }
             animationView = view
             content = view
@@ -233,7 +239,7 @@ final class BookmarkFolderIconView: NSView {
     }
 }
 
-struct BookmarkFolderIconPicker: View {
+struct BookmarkFolderIconGrid: View {
     let selected: BookmarkFolderIcon
     let onSelect: (BookmarkFolderIcon) -> Void
 
@@ -241,8 +247,6 @@ struct BookmarkFolderIconPicker: View {
     private static let iconSize: CGFloat = 20
     private static let columnSpacing: CGFloat = 16
     private static let rowSpacing: CGFloat = 4
-    private static let gridWidth: CGFloat = 236
-    private static let pickerWidth: CGFloat = 264
 
     private var columns: [GridItem] {
         Array(
@@ -261,9 +265,6 @@ struct BookmarkFolderIconPicker: View {
                 )
             }
         }
-        .frame(width: Self.gridWidth)
-        .padding(.vertical, 12)
-        .frame(width: Self.pickerWidth)
     }
 }
 
@@ -324,13 +325,15 @@ private struct BookmarkFolderIconPickerButton: View {
     }
 }
 
-private struct BookmarkFolderIconPalette {
+struct BookmarkFolderIconPalette {
     let backFill: NSColor
     let frontFill: NSColor
     let stroke: NSColor
 
-    init(theme: Theme, appearance: Appearance) {
-        let accent = theme.color(for: .themeColor, appearance: appearance)
+    /// A folder color gives the same accent as a theme set to that color.
+    init(color: BookmarkFolderColor? = nil, theme: Theme, appearance: Appearance) {
+        let accent = color.map { ThemePalette(presetColor: $0.nsColor).accentColor.color(for: appearance) }
+            ?? theme.color(for: .themeColor, appearance: appearance)
         let hsb = accent.toHSBComponents()
 
         if appearance.isDark {

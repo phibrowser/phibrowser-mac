@@ -12,26 +12,6 @@ extension BrowserState {
     /// Where this window stands for its Pins.
     var pinPlace: PinPlace { PinPlace(profileId: profileId, spaceId: spaceId) }
 
-    /// Gives the Pins that `ticket` creates the custom icons of the tabs they
-    /// came from, by position (`nil` keeps the favicon). The dev line carries
-    /// the icon inside its legacy creation write (`3ecf19f3`, `d9d43aef`); the
-    /// core's creation and conversion commands write no icon, which is
-    /// device-local data that `setPinIcon` sets (core ABI 1.37). So the icon
-    /// follows once the creation is in the lists, as a second write of the
-    /// Pin facade, `.setIcon`, which refuses a Pin the place does not show.
-    func carryPinIcons(_ icons: [String?], to ticket: PinWriteTicket, at place: PinPlace? = nil) {
-        let writes = zip(ticket.ids, icons).compactMap { id, icon in icon.map { (id, $0) } }
-        guard !writes.isEmpty else { return }
-        let place = place ?? pinPlace
-        let store = pinStore
-        Task { @MainActor in
-            guard await ticket.answer().isTaken else { return }
-            for (id, icon) in writes {
-                store.submit(.setIcon(id: id, at: place, icon: icon))
-            }
-        }
-    }
-
     /// Matches a fetched pinned collection against the runtime collection by
     /// row ID, so a record whose row is unchanged keeps its `Tab` and its live
     /// web contents. Rows that a write replaced (a scope application, a

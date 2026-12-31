@@ -198,7 +198,8 @@ final class TabAreaContextMenuHelper: NSObject {
             guard !url.isEmpty else { continue }
             state.bookmarkManager.addBookmark(title: title,
                                               url: url,
-                                              faviconData: tab.liveFaviconData ?? tab.cachedFaviconData)
+                                              faviconData: tab.liveFaviconData ?? tab.cachedFaviconData,
+                                              icon: tab.customIcon)
         }
     }
 

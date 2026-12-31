@@ -55,7 +55,7 @@ final class BrowserStatePinnedSplitCloseTests: XCTestCase {
         rightPinned.isOpenned = true
         // The pin wrote the membership before the records existed, so the
         // write is in flight and its in-memory patch found nothing to patch.
-        state.persistPinnedSplit(dbGuids: [leftDB, rightDB], layout: .vertical)
+        state.persistPinnedSplit(dbGuids: [leftDB, rightDB], layout: .vertical, icon: nil)
         state.pinnedTabs = [leftPinned, rightPinned]
 
         let leftLive = Tab(guid: 100, url: "https://left.example",

@@ -240,6 +240,7 @@ final class SpaceUndoTabIconTests: XCTestCase {
             let record = Tab(guid: 40 + index, url: "https://pane\(index).example", isActive: false, index: index,
                              title: "Pane \(index)", customGuid: "pane\(index)")
             record.customIcon = icon
+            record.pinnedSplitIcon = "emoji:split"
             return record
         }
 
@@ -258,6 +259,7 @@ final class SpaceUndoTabIconTests: XCTestCase {
                           customGuid: partnerGuid)
         state.tabs.append(partner)
         state.consumePendingSplitPartner(for: partner)
+        XCTAssertEqual(partnerPending.splitIcon, "emoji:split")
         XCTAssertEqual(partner.customIcon, "emoji:second")
     }
 
@@ -266,44 +268,46 @@ final class SpaceUndoTabIconTests: XCTestCase {
         core.pinList(profileId: state.profileId, spaceId: state.spaceId).record(id).map(\.icon)
     }
 
-    func testPinningAnOpenBookmarkSavesItsTabIcon() async throws {
+    func testPinningAnOpenBookmarkSavesItsIcon() async throws {
         let id = try await core.addBookmark(url: "https://bookmark.example", title: "Bookmark",
-                                            profileId: state.profileId, spaceId: state.spaceId)
+                                            profileId: state.profileId, spaceId: state.spaceId,
+                                            icons: BookmarkIcons(panes: [icon]))
         try await CoreBackedStore.waitUntil("the bookmark") { state.bookmarkManager.bookmark(withGuid: id) != nil }
         let bookmark = try XCTUnwrap(state.bookmarkManager.bookmark(withGuid: id))
         let live = Tab(guid: 20, url: "https://bookmark.example", isActive: false, index: state.tabs.count,
                        customGuid: id)
-        live.customIcon = icon
         state.tabs.append(live)
         state.syncAllBookmarksOpenedState()
+        XCTAssertEqual(live.customIcon, icon)
 
         let guid = try XCTUnwrap(state.moveBookmarkOut(bookmark, afterPinnedGuid: nil))
 
         try await CoreBackedStore.waitUntil("the Pin's icon") { pinIcon(guid) == .some(icon) }
     }
 
-    func testPinningAnOpenSplitBookmarkSavesEachPaneIcon() async throws {
+    func testPinningAnOpenSplitBookmarkSavesItsIcons() async throws {
         let id = try await core.addBookmark(url: "https://left.example", title: "Split",
                                             profileId: state.profileId, spaceId: state.spaceId,
-                                            secondaryUrl: "https://right.example")
+                                            secondaryUrl: "https://right.example",
+                                            icons: BookmarkIcons(panes: [icon], split: "emoji:split"))
         try await CoreBackedStore.waitUntil("the bookmark") { state.bookmarkManager.bookmark(withGuid: id) != nil }
         let bookmark = try XCTUnwrap(state.bookmarkManager.bookmark(withGuid: id))
         let left = Tab(guid: 30, url: "https://left.example", isActive: false, index: state.tabs.count)
-        left.customIcon = icon
         let right = Tab(guid: 31, url: "https://right.example", isActive: false, index: state.tabs.count + 1)
         state.tabs.append(contentsOf: [left, right])
         state.splits = [SplitGroup(id: "split-30-31", tabIds: [30, 31], layout: .vertical, fractions: [0.5, 0.5])]
         state.splitBookmarkBindings[bookmark.guid] = "split-30-31"
+        state.syncAllBookmarksOpenedState()
 
         let lastGuid = try XCTUnwrap(state.moveBookmarkOut(bookmark, afterPinnedGuid: nil))
 
-        // The left pane's Pin takes the tab's icon; the right pane had none,
-        // so its Pin shows the page's favicon (nil).
+        // The right page has no icon, so its Pin shows the page's favicon (nil).
         try await CoreBackedStore.waitUntil("the panes' icons") {
             let rows = core.pinList(profileId: state.profileId, spaceId: state.spaceId).rows
             let leftRow = rows.first { $0.id != lastGuid && $0.url == "https://left.example" }
             let rightRow = rows.first { $0.id == lastGuid }
             return leftRow?.icon == icon && rightRow != nil && rightRow?.icon == nil
+                && leftRow?.splitIcon == "emoji:split" && rightRow?.splitIcon == "emoji:split"
         }
     }
 }

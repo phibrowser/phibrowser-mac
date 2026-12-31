@@ -309,6 +309,10 @@ class BookmarkBar: NSView {
             // single globe icon and the menu looks like a plain bookmark.
             let secondaryDisplay = Self.displayName(forSecondaryTitle: bookmark.secondaryTitle, url: secondaryUrl)
             item.title = secondaryDisplay.isEmpty ? bookmark.title : "\(bookmark.title) • \(secondaryDisplay)"
+            if let icon = bookmark.splitIcon.flatMap({ SpaceIconView.menuImage(for: $0) }) {
+                item.image = icon
+                return item
+            }
             item.image = NSImage(systemSymbolName: "rectangle.split.2x1", accessibilityDescription: nil)
             loadSplitFavicons(bookmark: bookmark, secondaryUrl: secondaryUrl) { [weak item] image in
                 item?.image = image
@@ -316,6 +320,10 @@ class BookmarkBar: NSView {
             return item
         }
 
+        if let icon = bookmark.icons.pane(0).flatMap({ SpaceIconView.menuImage(for: $0) }) {
+            item.image = icon
+            return item
+        }
         item.image = NSImage(systemSymbolName: "globe", accessibilityDescription: nil)
         let iconSize = self.faviconSize
         BookmarkFaviconLoader.loadPrimaryFavicon(for: bookmark,
@@ -354,8 +362,9 @@ class BookmarkBar: NSView {
             BookmarkFaviconLoader.loadFavicon(profileId: bookmark.profileId,
                                               pageURLString: secondaryUrl) { secondaryResult in
                 DispatchQueue.main.async {
-                    let composed = BookmarkBar.composeSplitFavicon(primary: primaryImage,
-                                                                   secondary: secondaryResult.image,
+                    let icons = bookmark.icons
+                    let composed = BookmarkBar.composeSplitFavicon(primary: IconPickerSelection.image(for: icons.pane(0), size: iconSize) ?? primaryImage,
+                                                                   secondary: IconPickerSelection.image(for: icons.pane(1), size: iconSize) ?? secondaryResult.image,
                                                                    iconSize: iconSize)
                     completion(composed)
                 }

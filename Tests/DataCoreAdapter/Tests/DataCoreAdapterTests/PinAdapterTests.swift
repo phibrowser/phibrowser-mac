@@ -590,6 +590,47 @@ final class PinAdapterTests: XCTestCase {
     }
 }
 
+/// The icons of a split and of its panes (ABI 1.74).
+@MainActor
+final class PinSplitIconAdapterTests: XCTestCase {
+    func testASplitIsCreatedWithItsIcons() async throws {
+        let harness = try await PinHarness()
+        var shown: [String?] = []
+        let following = harness.adapter.pinUpdates(at: harness.place).sink { delivery in
+            shown += delivery.list.rows.map(\.splitIcon)
+        }
+        defer { following.cancel() }
+        let created = await harness.adapter.perform(.create(PinUnitContent(
+            [PinContent(url: "https://l.example/", title: "L", icon: "emoji:1"),
+             PinContent(url: "https://r.example/", title: "R")],
+            layout: "vertical", splitIcon: "emoji:2"), at: harness.place, position: .index(nil)))
+        XCTAssertTrue(created.isTaken, "\(created)")
+        XCTAssertEqual(created.ids.map { harness.list.record($0)?.icon }, ["emoji:1", nil])
+        XCTAssertFalse(shown.isEmpty)
+        XCTAssertTrue(shown.allSatisfy { $0 == "emoji:2" }, "\(shown)")
+        await harness.close()
+    }
+
+    func testASplitIconIsSetByAnyMemberAndGoesWithTheSplit() async throws {
+        let harness = try await PinHarness()
+        let pair = await harness.create(["L", "R"], layout: "vertical")
+        let set = await harness.adapter.perform(.setSplitIcon(id: pair[1], at: harness.place, icon: "emoji:1"))
+        XCTAssertTrue(set.isTaken, "\(set)")
+        XCTAssertEqual(pair.map { harness.list.record($0)?.splitIcon }, ["emoji:1", "emoji:1"])
+        XCTAssertEqual(pair.map { harness.list.record($0)?.icon }, [nil, nil])
+        // A split that is made again states its icon.
+        let again = await harness.adapter.perform(.setSplit(ids: pair, layout: "horizontal", icon: "emoji:2"))
+        XCTAssertTrue(again.isTaken, "\(again)")
+        XCTAssertEqual(pair.map { harness.list.record($0)?.splitIcon }, ["emoji:2", "emoji:2"])
+        _ = await harness.adapter.perform(.clearSplit(ids: pair))
+        XCTAssertEqual(pair.map { harness.list.record($0)?.splitIcon }, [nil, nil])
+        // A Pin alone has none.
+        let alone = await harness.adapter.perform(.setSplitIcon(id: pair[0], at: harness.place, icon: "emoji:1"))
+        XCTAssertFalse(alone.isTaken)
+        await harness.close()
+    }
+}
+
 /// The pure rules of the Pin adapter.
 final class PinAdapterRuleTests: XCTestCase {
     private let owners = DataCorePinOwners(defaultSpace: "default-space")

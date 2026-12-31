@@ -371,10 +371,12 @@ final class CoreBackedStore {
                      secondaryUrl: String? = nil,
                      secondaryTitle: String? = nil,
                      extraPanes: [SplitBookmarkExtraPane] = [],
-                     layout: String? = nil) async throws -> String {
+                     layout: String? = nil,
+                     icons: BookmarkIcons = BookmarkIcons()) async throws -> String {
         let owner = BookmarkOwner(profileId: profileId, spaceId: spaceId)
         let content = BookmarkContent(url: url, title: title, secondaryUrl: secondaryUrl,
-                                      secondaryTitle: secondaryTitle, extraPanes: extraPanes, layout: layout)
+                                      secondaryTitle: secondaryTitle, extraPanes: extraPanes, layout: layout,
+                                      icons: icons)
         let ids = try await bookmark(.createBookmark(content,
                                                      at: BookmarkDestination(owner: owner, parent: Self.parent(parent)),
                                                      index: index), owner: owner)

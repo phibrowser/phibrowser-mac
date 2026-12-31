@@ -157,6 +157,7 @@ class BrowserState {
         let expectedGroupToken: String?
         let index: Int
         let syncChromiumOrder: Bool
+        var icon: String? = nil
 
         func matches(tab: Tab) -> Bool {
             if let expectedGroupToken {
@@ -168,7 +169,8 @@ class BrowserState {
         }
     }
     /// Pending insertion state for tabs created by drag/drop into the normal-tab section.
-    private var pendingNormalTabInsertion: PendingNormalTabInsertion?
+    /// Several bookmarks dropped at once wait together; any other request replaces what waits.
+    private var pendingNormalTabInsertions: [PendingNormalTabInsertion] = []
     /// Unpinning a closed pin opens a new tab; the Undo entry names that tab
     /// once it arrives.
     var pendingClosedPinUnpin: PendingClosedPinUnpin?
@@ -179,6 +181,7 @@ class BrowserState {
         let url: String
         let index: Int
         let existingTabGuids: Set<Int>
+        let icon: String?
     }
     private var pendingGroupedTabInsertions: [PendingGroupedTabInsertion] = []
     private static let pendingGroupedTabInsertionTimeoutSeconds: TimeInterval = 5
@@ -295,6 +298,8 @@ class BrowserState {
     var pendingSplitAdditionalPaneURLsById: [String: [String]] = [:]
     /// splitId → icons of those panes, in the same order; nil shows the favicon.
     var pendingSplitAdditionalPaneIconsById: [String: [String?]] = [:]
+    /// Icon to give a split once Chromium echoes it back, by split id.
+    var pendingSplitIconByCreateId: [String: String] = [:]
 
     /// splitId → the bookmarks bound to a split, its panes and the tab
     /// taking one pane's place, noted just before the pane is replaced. See
@@ -1019,6 +1024,7 @@ class BrowserState {
     
     private func syncPinnedTabMetadata(_ existing: Tab, from localTab: Tab) {
         existing.customIcon = localTab.customIcon
+        existing.pinnedSplitIcon = localTab.pinnedSplitIcon
         existing.pinnedLineageId = localTab.pinnedLineageId
         existing.pinnedCreatedDate = localTab.pinnedCreatedDate
         let persistedURL = localTab.pinnedUrl ?? localTab.url
@@ -2939,6 +2945,7 @@ class BrowserState {
         var splitExtraPanes: [SplitBookmarkExtraPane] = []
         let favicon: Data?
         let layout: SplitLayout?
+        let icons: BookmarkIcons
     }
 
     @MainActor
@@ -2973,7 +2980,8 @@ class BrowserState {
                     bookmarkManager.addBookmark(title: tab.title,
                                                 url: URLProcessor.processUserInput(tabURL),
                                                 to: targetFolder,
-                                                faviconData: tab.liveFaviconData ?? tab.cachedFaviconData)
+                                                faviconData: tab.liveFaviconData ?? tab.cachedFaviconData,
+                                                icon: tab.customIcon)
                     didChange = true
                 case .split(let panes):
                     if let first = panes.first,
@@ -3091,7 +3099,7 @@ class BrowserState {
             bookmarks: drafts.map {
                 BookmarkContent(url: $0.url, title: $0.title, secondaryUrl: $0.secondaryUrl,
                                 secondaryTitle: $0.secondaryTitle, extraPanes: $0.splitExtraPanes,
-                                layout: $0.layout?.rawValue, favicon: $0.favicon)
+                                layout: $0.layout?.rawValue, favicon: $0.favicon, icons: $0.icons)
             }
         ))
         // The selected bookmarks move into the new folder once its creation was taken.
@@ -3123,7 +3131,8 @@ class BrowserState {
                                              secondaryUrl: nil,
                                              secondaryTitle: nil,
                                              favicon: tab.liveFaviconData ?? tab.cachedFaviconData,
-                                             layout: nil)
+                                             layout: nil,
+                                             icons: BookmarkIcons(panes: [tab.customIcon]))
             case .split(let panes):
                 guard let first = panes.first else { return nil }
                 return splitBookmarkCreationDraft(from: first)
@@ -3146,7 +3155,8 @@ class BrowserState {
                                      secondaryTitle: fields.secondaryTitle,
                                      splitExtraPanes: fields.extraPanes,
                                      favicon: panes[0].liveFaviconData ?? panes[0].cachedFaviconData,
-                                     layout: group.layout)
+                                     layout: group.layout,
+                                     icons: BookmarkIcons(panes: panes.map(\.customIcon), split: group.icon))
     }
 
     @MainActor
@@ -5571,6 +5581,7 @@ class BrowserState {
         pinnedTab.isOpenned = true
         pinnedTab.setWebContentsWrapper(wrapper: tab.webContentWrapper)
         pinnedTab.guid = tab.guid
+        tab.customIcon = pinnedTab.customIcon
         pinnedTab.hasPairedChat = tab.hasPairedChat
         pinnedTab.hasStartedChatGeneration = tab.hasStartedChatGeneration
         pinnedTab.isPairedChatGenerating = tab.isPairedChatGenerating
@@ -6102,7 +6113,7 @@ class BrowserState {
         hiddenOpenerTabIds: Set<Int>
     ) {
         guard pendingGroupInsertion?.memberGuids.contains(tab.guid) != true,
-              pendingNormalTabInsertion?.matches(tab: tab) != true,
+              !pendingNormalTabInsertions.contains(where: { $0.matches(tab: tab) }),
               let context,
               let openerTabId = context.openerTabId,
               hiddenOpenerTabIds.contains(openerTabId),
@@ -6967,8 +6978,9 @@ class BrowserState {
         let remaining = dbGuids.filter { $0 != pinnedGuid }
         if remaining.count >= 2 {
             let layout = pinnedSplitLayout(dbGuids: dbGuids)
+            let icon = pinnedSplitIcon(dbGuids: dbGuids)
             clearPinnedSplitInMemory(dbGuids: [pinnedGuid])
-            patchPinnedSplitInMemory(dbGuids: remaining, layout: layout)
+            patchPinnedSplitInMemory(dbGuids: remaining, layout: layout, icon: icon)
         } else {
             clearPinnedSplitInMemory(dbGuids: dbGuids)
         }
@@ -8357,46 +8369,47 @@ class BrowserState {
     }
 
     func scheduleNormalTabInsertion(tabGuid: Int, at index: Int) {
-        pendingNormalTabInsertion = PendingNormalTabInsertion(url: nil,
-                                                              guid: tabGuid,
-                                                              expectedGroupToken: nil,
-                                                              index: index,
-                                                              syncChromiumOrder: true)
+        pendingNormalTabInsertions = [PendingNormalTabInsertion(url: nil,
+                                                                guid: tabGuid,
+                                                                expectedGroupToken: nil,
+                                                                index: index,
+                                                                syncChromiumOrder: true)]
     }
 
     func scheduleNextNormalTabInsertion(at index: Int,
                                         syncChromiumOrder: Bool,
                                         expectedGroupToken: String? = nil) {
-        if pendingNormalTabInsertion != nil {
+        if !pendingNormalTabInsertions.isEmpty {
             AppLogWarn("[NativeTab] overriding pending normal tab insertion windowId=\(windowId)")
         }
-        pendingNormalTabInsertion = PendingNormalTabInsertion(url: "",
-                                                              guid: nil,
-                                                              expectedGroupToken: expectedGroupToken,
-                                                              index: index,
-                                                              syncChromiumOrder: syncChromiumOrder)
+        pendingNormalTabInsertions = [PendingNormalTabInsertion(url: "",
+                                                                guid: nil,
+                                                                expectedGroupToken: expectedGroupToken,
+                                                                index: index,
+                                                                syncChromiumOrder: syncChromiumOrder)]
     }
 
     @discardableResult
     private func consumePendingNormalTabInsertion(for tab: Tab) -> Bool {
-        guard let pending = pendingNormalTabInsertion,
-              pending.matches(tab: tab) else {
+        guard let position = pendingNormalTabInsertions.firstIndex(where: { $0.matches(tab: tab) }) else {
             return false
         }
+        let pending = pendingNormalTabInsertions.remove(at: position)
         insertIntoNormalTabOrder(tabGuid: tab.guid,
                                  at: pending.index,
                                  syncChromiumOrder: pending.syncChromiumOrder)
-        pendingNormalTabInsertion = nil
+        if let icon = pending.icon { tab.customIcon = icon }
         return true
     }
 
-    private func scheduleGroupedTabInsertion(at index: Int, groupToken: String, url: String) {
+    private func scheduleGroupedTabInsertion(at index: Int, groupToken: String, url: String, icon: String?) {
         let pending = PendingGroupedTabInsertion(
             id: UUID(),
             groupToken: groupToken,
             url: url,
             index: index,
-            existingTabGuids: Set(tabs.map(\.guid))
+            existingTabGuids: Set(tabs.map(\.guid)),
+            icon: icon
         )
         pendingGroupedTabInsertions.append(pending)
         DispatchQueue.main.asyncAfter(
@@ -8418,6 +8431,7 @@ class BrowserState {
         })
         guard let pendingIndex else { return false }
         let pending = pendingGroupedTabInsertions.remove(at: pendingIndex)
+        if let icon = pending.icon { tab.customIcon = icon }
         insertIntoNormalTabOrder(
             tabGuid: tab.guid,
             at: pending.index,
@@ -8983,10 +8997,10 @@ class BrowserState {
         // The store answers the new Pin's ID at once; the tab binds it in the
         // same turn. A re-pin of an Undo keeps the Pin's saved address and
         // title (`record`).
-        let content = PinContent(url: record?.url ?? tab.url ?? "", title: record?.title ?? tab.title)
+        let content = PinContent(url: record?.url ?? tab.url ?? "", title: record?.title ?? tab.title,
+                                 icon: tab.customIcon)
         let ticket = pinStore.submit(.create(PinUnitContent([content]), at: pinPlace, position: .after(afterGuid)))
         guard let newGuid = ticket.ids.first else { return nil }
-        carryPinIcons([tab.customIcon], to: ticket)
         MainActor.assumeIsolated { recordPin(of: tab, as: newGuid, after: afterGuid) }
         bindNewPinIdentifier(newGuid, to: tab)
         return newGuid
@@ -9107,11 +9121,11 @@ class BrowserState {
         } else {
             MainActor.assumeIsolated { expectClosedPinUnpin(pinnedTab, normalIndex: normalIndex) }
             // New tabs are appended first, so record the intended insertion index up front.
-            pendingNormalTabInsertion = PendingNormalTabInsertion(url: pinnedTab.url ?? "",
-                                                                  guid: nil,
-                                                                  expectedGroupToken: nil,
-                                                                  index: normalIndex,
-                                                                  syncChromiumOrder: true)
+            pendingNormalTabInsertions = [PendingNormalTabInsertion(url: pinnedTab.url ?? "",
+                                                                    guid: nil,
+                                                                    expectedGroupToken: nil,
+                                                                    index: normalIndex,
+                                                                    syncChromiumOrder: true)]
             let url = pinnedTab.url ?? ""
             let windowId = self.windowId
             performWithBrowser {
@@ -9269,7 +9283,8 @@ class BrowserState {
         }
         // The tab binds the ID the store answers, in the same turn as the submission.
         let ticket = localStore.bookmarkStore.submit(.createBookmark(
-            BookmarkContent(url: url, title: tab.title, favicon: tab.liveFaviconData ?? tab.cachedFaviconData),
+            BookmarkContent(url: url, title: tab.title, favicon: tab.liveFaviconData ?? tab.cachedFaviconData,
+                            icons: BookmarkIcons(panes: [tab.customIcon])),
             at: bookmarkDestination(forParentGuid: parentGuid), index: index))
         guard let newBookmarkGuid = ticket.ids.first else { return false }
         undoGesture(TabMoveActionName.moveToBookmarks) {
@@ -9407,7 +9422,9 @@ class BrowserState {
                                 secondaryTitle: $0.split?.fields.secondaryTitle,
                                 extraPanes: $0.split?.fields.extraPanes ?? [],
                                 layout: $0.split?.group.layout.rawValue,
-                                favicon: $0.tab.liveFaviconData ?? $0.tab.cachedFaviconData)
+                                favicon: $0.tab.liveFaviconData ?? $0.tab.cachedFaviconData,
+                                icons: BookmarkIcons(panes: ($0.split?.panes ?? [$0.tab]).map(\.customIcon),
+                                                     split: $0.split?.group.icon))
             }
         ))
         guard ticket.ids.count == bookmarkDrafts.count + 1 else {
@@ -9650,8 +9667,6 @@ class BrowserState {
             at: pinPlace, position: .after(afterGuid)))
         guard let newPinnedGuid = ticket.ids.first else { return nil }
         let liveTab = realBookmark.isOpened ? tabs.first(where: { $0.guidInLocalDB == bookmark.guid }) : nil
-        // Bookmarks keep no icon of their own; the pin takes the one its open tab shows.
-        carryPinIcons([liveTab?.customIcon], to: ticket)
         undoGesture(TabMoveActionName.moveToPinnedTabs) {
             MainActor.assumeIsolated {
                 recordPinnedAddition(guid: newPinnedGuid, after: afterGuid)
@@ -9720,11 +9735,12 @@ class BrowserState {
                                      syncChromiumOrder: true)
         } else {
             // Create a new Chromium tab and let `newTab()` apply the pending insertion point.
-            pendingNormalTabInsertion = PendingNormalTabInsertion(url: url,
-                                                                  guid: nil,
-                                                                  expectedGroupToken: nil,
-                                                                  index: index,
-                                                                  syncChromiumOrder: true)
+            pendingNormalTabInsertions.append(PendingNormalTabInsertion(url: url,
+                                                                        guid: nil,
+                                                                        expectedGroupToken: nil,
+                                                                        index: index,
+                                                                        syncChromiumOrder: true,
+                                                                        icon: realBookmark.icons.pane(0)))
             let windowId = self.windowId
             performWithBrowser {
                 ChromiumLauncher.sharedInstance().bridge?.createNewTab(withUrl: url,
@@ -9804,7 +9820,8 @@ class BrowserState {
             scheduleGroupedTabInsertion(
                 at: normalTabsIndex,
                 groupToken: tokenHex,
-                url: url
+                url: url,
+                icon: realBookmark.icons.pane(0)
             )
             bridge.createTabInGroup(withWindowId: windowId.int64Value,
                                     tokenHex: tokenHex,
@@ -9879,7 +9896,9 @@ class BrowserState {
         openURLsAsSplit(bookmark.splitPaneURLs,
                         groupToken: tokenHex,
                         insertionIndex: normalTabsIndex,
-                        layout: bookmark.layout ?? .vertical)
+                        layout: bookmark.layout ?? .vertical,
+                        paneIcons: bookmark.splitPanes.indices.map(bookmark.icons.pane),
+                        splitIcon: bookmark.icons.split)
         return true
     }
 
@@ -9922,6 +9941,7 @@ class BrowserState {
                 return false
             }
             let layout = pinnedSplitLayout(dbGuids: dbGuids)
+            let splitIcon = pinnedSplitIcon(dbGuids: dbGuids)
             live.forEach { closeTab($0.guid) }
             clearPinnedSplitInMemory(dbGuids: dbGuids)
             pinStore.submit(.delete(ids: dbGuids, at: pinPlace))
@@ -9929,7 +9949,8 @@ class BrowserState {
                             groupToken: tokenHex,
                             insertionIndex: normalTabsIndex,
                             layout: layout,
-                            paneIcons: records.map(\.customIcon))
+                            paneIcons: records.map(\.customIcon),
+                            splitIcon: splitIcon)
             return true
         }
 
@@ -9953,7 +9974,8 @@ class BrowserState {
             scheduleGroupedTabInsertion(
                 at: normalTabsIndex,
                 groupToken: tokenHex,
-                url: url
+                url: url,
+                icon: pinnedTab.customIcon
             )
             bridge.createTabInGroup(withWindowId: windowId.int64Value,
                                     tokenHex: tokenHex,
@@ -10049,12 +10071,7 @@ class BrowserState {
             PinUnitContent(paneFields.map { PinContent(url: $0.url, title: $0.title) }, layout: layout.rawValue),
             at: pinPlace, position: .after(afterGuid)))
         let dbGuids = ticket.ids
-        patchPinnedSplitInMemory(dbGuids: dbGuids, layout: layout)
-        // Bookmarks keep no icon of their own; each pin takes the one its open pane shows.
-        let livePaneIds = splitBookmarkBindings[bookmarkGuid]
-            .flatMap { splitId in splits.first(where: { $0.id == splitId })?.tabIds } ?? []
-        carryPinIcons(livePaneIds.map { paneId in tabs.first(where: { $0.guid == paneId })?.customIcon },
-                      to: ticket)
+        patchPinnedSplitInMemory(dbGuids: dbGuids, layout: layout, icon: bookmark.icons.split)
 
         // If the bookmark is open as a live split, rebind the live panes to
         // the new pinned guids so the running split carries over as a pinned
@@ -10129,7 +10146,9 @@ class BrowserState {
         // relocates the finished split to it.
         openURLsAsSplit(bookmark.splitPaneURLs,
                         insertionIndex: index,
-                        layout: bookmark.layout ?? .vertical)
+                        layout: bookmark.layout ?? .vertical,
+                        paneIcons: bookmark.splitPanes.indices.map(bookmark.icons.pane),
+                        splitIcon: bookmark.icons.split)
         bookmarkManager.removeBookmark(bookmark, recordingUndo: false)
     }
 

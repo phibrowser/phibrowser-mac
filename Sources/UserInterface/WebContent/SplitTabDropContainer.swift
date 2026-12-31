@@ -938,7 +938,8 @@ final class SplitTabDropContainer: NSView {
                   let url = pinned.url, !url.isEmpty else { return }
             state.openTabAsPaneReplacement(splitId: splitId,
                                            slotIndex: slotIndex,
-                                           url: URLProcessor.processUserInput(url))
+                                           url: URLProcessor.processUserInput(url),
+                                           icon: pinned.customIcon)
         case .bookmark(let bookmarkGuid):
             guard let bookmark = state.bookmarkManager.bookmark(withGuid: bookmarkGuid),
                   !bookmark.isFolder, let url = bookmark.url, !url.isEmpty else { return }
@@ -959,7 +960,8 @@ final class SplitTabDropContainer: NSView {
             // bookmark URL and swap it in once Chromium echoes it back.
             state.openTabAsPaneReplacement(splitId: splitId,
                                            slotIndex: slotIndex,
-                                           url: URLProcessor.processUserInput(url))
+                                           url: URLProcessor.processUserInput(url),
+                                           icon: bookmark.icons.pane(0))
         }
     }
 

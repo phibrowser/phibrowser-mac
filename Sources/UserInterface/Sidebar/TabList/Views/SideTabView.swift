@@ -674,13 +674,15 @@ final class SideTabFaviconView: SideTabPassthroughView {
         }
     }
 
-    /// Shows a page's icon outside any tab: `image` when there is one,
-    /// otherwise the favicon fetched for `pageURL`.
-    func render(image: NSImage?, pageURL: String?, revision: Int) {
+    /// Shows a page's icon outside any tab: its custom icon, else `image`
+    /// when there is one, otherwise the favicon fetched for `pageURL`.
+    func render(image: NSImage?, pageURL: String?, revision: Int, customIcon: String? = nil) {
         outlineLayer.isHidden = true
         recordingBadge?.removeFromSuperview()
         recordingBadge = nil
-        if let image {
+        if let customIcon, IconPickerSelection.fromStorageValue(customIcon) != nil {
+            show(.customIcon(customIcon, size: imageSize), image: nil)
+        } else if let image {
             show(.image(ObjectIdentifier(image)), image: image)
         } else {
             show(.remote(url: pageURL, revision: revision), image: nil)
@@ -1063,6 +1065,11 @@ struct TabSplitDropPlaceholder: View {
 }
 
 extension IconPickerSelection {
+    /// Nil when there is no icon or this version does not know it.
+    static func image(for storageValue: String?, size: CGFloat) -> NSImage? {
+        storageValue.flatMap { fromStorageValue($0) }?.image(size: size)
+    }
+
     /// The icon for AppKit views; an emoji is drawn into a `size` square.
     func image(size: CGFloat) -> NSImage? {
         switch self {

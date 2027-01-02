@@ -28,7 +28,10 @@ process to claim. The client verifies the helper's signing identity and checks
 the launched peer before sending the session. The challenge exchange is a
 liveness/protocol-version check, not an independent authentication mechanism.
 
-Requests use length-prefixed JSON and request IDs. Helper launch and restore
+Requests use length-prefixed JSON and request IDs. The transport completes short
+reads and writes of both the four-byte length and the payload. It retries
+interrupted system calls at the current offset. EOF, timeout and broken pipes
+fail the transfer without resending the frame. Helper launch and restore
 must complete before ordinary requests can use the connection. The helper is a
 separate executable; spawning another copy must not itself grant access to the
 app's persisted session. The app owns the Keychain record and sends a restore

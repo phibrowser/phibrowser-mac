@@ -772,6 +772,14 @@ final class BitwardenHelperClient: @unchecked Sendable {
             }
             let appEnd = fds[0]
             let helperEnd = fds[1]
+            // A helper that exits mid-request must fail the write, not signal the app.
+            var noSigPipe: Int32 = 1
+            guard setsockopt(appEnd, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe,
+                             socklen_t(MemoryLayout<Int32>.size)) == 0 else {
+                close(appEnd)
+                close(helperEnd)
+                throw ClientError.connectionFailed
+            }
             // Keep our end out of any other children the app spawns.
             _ = fcntl(appEnd, F_SETFD, FD_CLOEXEC)
 
@@ -1056,31 +1064,48 @@ final class BitwardenHelperClient: @unchecked Sendable {
         }
 
         private func writeFrame(_ object: [String: Any]) throws {
-            let json = try JSONSerialization.data(withJSONObject: object)
-            var length = UInt32(json.count).bigEndian
-            let wrote = withUnsafeBytes(of: &length) { Darwin.write(fd, $0.baseAddress!, 4) }
-            guard wrote == 4 else { throw ClientError.ioFailed }
-            var total = 0
-            while total < json.count {
-                let n = json.withUnsafeBytes { Darwin.write(fd, $0.baseAddress! + total, json.count - total) }
-                guard n > 0 else { throw ClientError.ioFailed }
-                total += n
-            }
+            try FrameIO.write(object) { Darwin.write(fd, $0, $1) }
         }
 
         private func readFrame() throws -> [String: Any] {
+            try FrameIO.read { Darwin.read(fd, $0, $1) }
+        }
+    }
+
+    /// The helper uses a stream socket. A short transfer can split either
+    /// the length prefix or the JSON payload across multiple system calls.
+    enum FrameIO {
+        private static func transfer(count: Int, operation: (Int, Int) -> Int) throws {
+            var offset = 0
+            while offset < count {
+                let n = operation(offset, count - offset)
+                if n == -1 && errno == EINTR { continue }
+                guard n > 0 else { throw ClientError.ioFailed }
+                offset += n
+            }
+        }
+
+        static func write(_ object: [String: Any], using send: (UnsafeRawPointer, Int) -> Int) throws {
+            let json = try JSONSerialization.data(withJSONObject: object)
+            var length = UInt32(json.count).bigEndian
+            try withUnsafeBytes(of: &length) { bytes in
+                try transfer(count: bytes.count) { send(bytes.baseAddress! + $0, $1) }
+            }
+            try json.withUnsafeBytes { bytes in
+                try transfer(count: bytes.count) { send(bytes.baseAddress! + $0, $1) }
+            }
+        }
+
+        static func read(using receive: (UnsafeMutableRawPointer, Int) -> Int) throws -> [String: Any] {
             var lengthBE: UInt32 = 0
-            let read = withUnsafeMutableBytes(of: &lengthBE) { Darwin.read(fd, $0.baseAddress!, 4) }
-            guard read == 4 else { throw ClientError.ioFailed }
+            try withUnsafeMutableBytes(of: &lengthBE) { bytes in
+                try transfer(count: bytes.count) { receive(bytes.baseAddress! + $0, $1) }
+            }
             let length = Int(UInt32(bigEndian: lengthBE))
             guard length > 0, length < 4 * 1024 * 1024 else { throw ClientError.frameTooLarge }
-
             var data = Data(count: length)
-            var total = 0
-            while total < length {
-                let n = data.withUnsafeMutableBytes { Darwin.read(fd, $0.baseAddress! + total, length - total) }
-                guard n > 0 else { throw ClientError.ioFailed }
-                total += n
+            try data.withUnsafeMutableBytes { bytes in
+                try transfer(count: bytes.count) { receive(bytes.baseAddress! + $0, $1) }
             }
             guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
                 throw ClientError.invalidResponse

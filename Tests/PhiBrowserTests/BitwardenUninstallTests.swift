@@ -217,3 +217,55 @@ final class BitwardenRestoreTests: XCTestCase {
         }, persist: { _ in XCTFail() }, pause: { XCTFail() }))
     }
 }
+
+final class BitwardenFrameTests: XCTestCase {
+    typealias Frame = BitwardenHelperClient.FrameIO
+    typealias Failure = BitwardenHelperClient.ClientError
+
+    func testFragmentedFramesResumeAtTheSameOffsetAfterInterrupts() throws {
+        var wire = Data()
+        var interrupts = Set([0, 2, 4, 7])
+        try Frame.write(["status": "locked"]) { bytes, count in
+            if interrupts.remove(wire.count) != nil {
+                errno = EINTR
+                return -1
+            }
+            wire.append(bytes.assumingMemoryBound(to: UInt8.self), count: 1)
+            return 1
+        }
+        XCTAssertEqual(Array(wire.prefix(4)), [0, 0, 0, UInt8(wire.count - 4)])
+        var offset = 0
+        interrupts = [1, 3, 5]
+        let reply = try Frame.read { bytes, count in
+            if interrupts.remove(offset) != nil {
+                errno = EINTR
+                return -1
+            }
+            guard offset < wire.count else { return 0 }
+            bytes.storeBytes(of: wire[offset], as: UInt8.self)
+            offset += 1
+            return 1
+        }
+        XCTAssertEqual(offset, wire.count)
+        XCTAssertEqual(reply["status"] as? String, "locked")
+    }
+
+    func testTruncatedFramesAndTimeoutsFailWithoutRetry() throws {
+        for prefix: [UInt8] in [[0, 0], [0, 0, 0, 2, 123]] {
+            var remaining = prefix.makeIterator()
+            XCTAssertThrowsError(try Frame.read { bytes, _ in
+                guard let byte = remaining.next() else { return 0 }
+                bytes.storeBytes(of: byte, as: UInt8.self)
+                return 1
+            }) { XCTAssertEqual($0 as? Failure, .ioFailed) }
+        }
+        XCTAssertThrowsError(try Frame.read { _, _ in
+            errno = EAGAIN
+            return -1
+        }) { XCTAssertEqual($0 as? Failure, .ioFailed) }
+        XCTAssertThrowsError(try Frame.write([:]) { _, _ in
+            errno = EPIPE
+            return -1
+        }) { XCTAssertEqual($0 as? Failure, .ioFailed) }
+    }
+}

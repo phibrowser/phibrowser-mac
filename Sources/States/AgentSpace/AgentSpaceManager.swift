@@ -688,11 +688,37 @@ final class AgentSpaceManager: ObservableObject {
                 completion(nil, nil)
                 return
             }
-            rebindPersistentSpace(taskId: taskId, spaceId: survivor.spaceId,
-                                  profileId: survivor.profileId, origin: origin,
-                                  agentName: agentName,
-                                  driverPrincipalId: driverPrincipalId,
-                                  completion: completion)
+            // Restore may bring this Space back in a later window. Wait for the
+            // whole replay before deciding whether to adopt, refuse or spawn.
+            let manager = SpaceManager.shared
+            let profileId = survivor.profileId
+            manager.runAfterWindowlessRestore(entry: "persistent agent Space") { [weak self] in
+                guard let self else { completion(nil, nil); return }
+                let route = Self.persistentRebindRoute(
+                    survivor: survivor, taskId: taskId, profileId: profileId,
+                    spaces: manager.spaces,
+                    claimed: self.spaceIdByTaskId[taskId] != nil || self.tasksBySpaceId[survivor.spaceId] != nil,
+                    profileAllowed: PhiPreferences.AgentSpaces.isProfileAgentSpaceAllowed(profileId),
+                    hasSlot: manager.keySlot != nil || !manager.slots.isEmpty,
+                    restoreEnabled: SessionRestorePreference.isEnabled)
+                switch route {
+                case .refuse:
+                    completion(nil, nil)
+                    return
+                case .reopen:
+                    // With restore off the Dock path creates a slot synchronously.
+                    guard manager.reopenOnPersistedSpaceIfWindowless() else {
+                        completion(nil, nil)
+                        return
+                    }
+                case .rebind:
+                    break
+                }
+                self.rebindPersistentSpace(taskId: taskId, spaceId: survivor.spaceId,
+                                           profileId: profileId, origin: origin,
+                                           agentName: agentName, driverPrincipalId: driverPrincipalId,
+                                           completion: completion)
+            }
             return
         }
         // The cached profile list is empty when ProfileManager's init ran
@@ -845,6 +871,27 @@ final class AgentSpaceManager: ObservableObject {
             guard let self else { completion(nil); return }
             self.awaitFirstSlot(deadline: deadline, completion: completion)
         }
+    }
+
+    enum PersistentRebindRoute: Equatable {
+        case rebind, reopen, refuse
+    }
+
+    /// Called after the restore gate. A Space can change profile in place, so
+    /// compare the original request with the current row in the same store.
+    static func persistentRebindRoute(
+        survivor: Space, taskId: String, profileId: String, spaces: [Space],
+        claimed: Bool, profileAllowed: Bool, hasSlot: Bool, restoreEnabled: Bool
+    ) -> PersistentRebindRoute {
+        guard !claimed, profileAllowed,
+              let current = spaces.first(where: { $0.spaceId == survivor.spaceId }),
+              current.storeIdentifier == survivor.storeIdentifier,
+              current.name == taskId, current.profileId == profileId,
+              isPersistentAgentSpaceModel(iconName: current.iconName, colorHex: current.colorHex)
+        else { return .refuse }
+        if hasSlot { return .rebind }
+        // A timed-out replay must not kick off another restore.
+        return restoreEnabled ? .refuse : .reopen
     }
 
     /// Re-binds a persistent task to its surviving Space. Reuses a live

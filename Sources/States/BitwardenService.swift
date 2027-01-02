@@ -398,6 +398,19 @@ enum BitwardenRestore {
         case unlocked, locked, temporaryNetwork, temporarySync, verification, rejected, untaggedFailure, unknown
     }
 
+    // Fixed labels only. Diagnostic metadata must never authorize a retry,
+    // invalidate credentials, or pass free-form server text to the log.
+    enum FailureStage: String {
+        case prelogin, identityResponse, identityApi, identityRefusal, identityDecode, sessionSetup, login, sync
+    }
+
+    static func failureStage(_ frame: [String: Any]) -> FailureStage? {
+        guard classify(frame) == .untaggedFailure,
+              let error = frame["error"] as? [String: Any],
+              let stage = error["stage"] as? String else { return nil }
+        return FailureStage(rawValue: stage)
+    }
+
     static func classify(_ frame: [String: Any]) -> Outcome {
         if frame["ok"] as? Bool == true {
             let result = frame["result"] as? [String: Any]
@@ -1011,6 +1024,9 @@ final class BitwardenHelperClient: @unchecked Sendable {
                     continue
                 }
                 let outcome = BitwardenRestore.classify(frame)
+                if let stage = BitwardenRestore.failureStage(frame) {
+                    AppLogInfo("[BitwardenHelperClient] restore stage: \(stage.rawValue)")
+                }
                 AppLogInfo("[BitwardenHelperClient] restore reply: \(outcome.rawValue)")
                 return outcome
             }

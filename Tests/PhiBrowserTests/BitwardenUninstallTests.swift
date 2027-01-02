@@ -201,6 +201,16 @@ final class BitwardenRestoreTests: XCTestCase {
         }
     }
 
+    func testRestoreStageCannotChangeRecoveryOrLogArbitraryValues() {
+        let known: [String: Any] = ["ok": false, "error": ["message": "x", "stage": "identityResponse"]]
+        XCTAssertEqual(BitwardenRestore.failureStage(known), .identityResponse)
+        XCTAssertEqual(BitwardenRestore.classify(known), .untaggedFailure)
+        let unknown: [String: Any] = ["ok": false, "error": ["message": "x", "stage": "credentialsRejected"]]
+        XCTAssertNil(BitwardenRestore.failureStage(unknown))
+        XCTAssertEqual(BitwardenRestore.classify(unknown), .untaggedFailure)
+        XCTAssertNil(BitwardenRestore.failureStage(["ok": true, "error": ["stage": "sync"]]))
+    }
+
     func testOnlyRecognizedProtocolValuesDriveRecovery() {
         XCTAssertEqual(BitwardenRestore.classify(["ok": true, "result": ["status": "unlocked"]]), .unlocked)
         XCTAssertEqual(BitwardenRestore.classify(["ok": true]), .unknown)

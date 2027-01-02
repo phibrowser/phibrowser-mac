@@ -74,7 +74,10 @@ cannot trigger this downgrade. Unlock retains the account and server selection.
 A pending restriction in preferences contains no account data or secrets and
 prevents replay if a Keychain downgrade or deletion fails.
 
-Logs contain fixed outcome labels and Keychain diagnostics. Never log restore
+Logs contain fixed outcome labels and Keychain diagnostics. On an untagged
+SDK failure, a newer helper can also supply an optional stage label identifying
+prelogin, identity, session setup or sync. Only known stage labels are logged.
+Stages cannot change the recovery decision. Never log restore
 frames or server messages. Logout and uninstall have explicit cleanup paths.
 The uninstall process fences later writes before deleting and verifying the Keychain item.
 

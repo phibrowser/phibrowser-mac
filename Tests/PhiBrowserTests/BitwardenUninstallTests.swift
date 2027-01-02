@@ -190,7 +190,7 @@ final class BitwardenRestoreTests: XCTestCase {
     }
 
     func testUnknownOrSyncFailureDoesNotReplayLogin() throws {
-        for outcome in [BitwardenRestore.Outcome.temporarySync, .unknown] {
+        for outcome in [BitwardenRestore.Outcome.temporarySync, .untaggedFailure, .unknown] {
             var calls = 0
             let result = try BitwardenRestore.run(params: params, request: { _ in
                 calls += 1
@@ -201,12 +201,58 @@ final class BitwardenRestoreTests: XCTestCase {
         }
     }
 
+    func testRestoreStageCannotChangeRecoveryOrLogArbitraryValues() {
+        let known: [String: Any] = ["ok": false, "error": ["message": "x", "stage": "identityResponse"]]
+        XCTAssertEqual(BitwardenRestore.failureStage(known), .identityResponse)
+        XCTAssertEqual(BitwardenRestore.classify(known), .untaggedFailure)
+        let unknown: [String: Any] = ["ok": false, "error": ["message": "x", "stage": "credentialsRejected"]]
+        XCTAssertNil(BitwardenRestore.failureStage(unknown))
+        XCTAssertEqual(BitwardenRestore.classify(unknown), .untaggedFailure)
+        XCTAssertNil(BitwardenRestore.failureStage(["ok": true, "error": ["stage": "sync"]]))
+    }
+
     func testOnlyRecognizedProtocolValuesDriveRecovery() {
         XCTAssertEqual(BitwardenRestore.classify(["ok": true, "result": ["status": "unlocked"]]), .unlocked)
         XCTAssertEqual(BitwardenRestore.classify(["ok": true]), .unknown)
-        XCTAssertEqual(BitwardenRestore.classify(["ok": false, "error": ["message": "twoFactorRequired"]]), .unknown)
+        XCTAssertEqual(BitwardenRestore.classify(["ok": false, "error": ["message": "twoFactorRequired"]]), .untaggedFailure)
         for code in ["twoFactorRequired", "newDeviceVerificationRequired", "invalidNewDeviceOtp"] {
             XCTAssertEqual(BitwardenRestore.classify(["ok": false, "error": ["code": code]]), .verification)
+        }
+    }
+
+    func testManualRetryCanRecoverUntaggedFailureWithoutReplacingSession() throws {
+        for last in [BitwardenRestore.Outcome.locked, .unknown, .unlocked, .untaggedFailure] {
+            var calls = 0
+            let result = try BitwardenRestore.run(params: params, manualRetry: true, request: { input in
+                calls += 1
+                if calls == 1 {
+                    XCTAssertNotNil(input["masterPassword"])
+                    return BitwardenRestore.classify(["ok": false, "error": ["message": "invalid_grant"]])
+                }
+                XCTAssertNil(input["masterPassword"])
+                XCTAssertNil(input["twoFactorToken"])
+                XCTAssertEqual(input["email"] as? String, "account@example.invalid")
+                XCTAssertEqual((input["server"] as? [String: String])?["apiUrl"], "https://example.invalid")
+                return last
+            }, persist: { _ in XCTFail() }, pause: { XCTFail() })
+            XCTAssertEqual(calls, 2)
+            XCTAssertEqual(result, last == .locked ? .locked : .unknown)
+        }
+    }
+
+    func testRetryDoesNotTreatMalformedOrFutureRepliesAsLoginErrors() throws {
+        for frame: [String: Any] in [
+            ["ok": false, "error": ["code": "future", "message": "retry"]],
+            ["ok": false, "error": [:] as [String: String]],
+            ["ok": true, "result": ["status": "unexpected"]],
+        ] {
+            var calls = 0
+            let result = try BitwardenRestore.run(params: params, manualRetry: true, request: { _ in
+                calls += 1
+                return BitwardenRestore.classify(frame)
+            }, persist: { _ in XCTFail() }, pause: { XCTFail() })
+            XCTAssertEqual(calls, 1)
+            XCTAssertEqual(result, .unknown)
         }
     }
 

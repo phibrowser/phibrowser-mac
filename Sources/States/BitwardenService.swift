@@ -187,7 +187,7 @@ final class BitwardenService: ObservableObject, CredentialProvider {
 
     func recoverSession(forget: Bool) async {
         do {
-            try await client.resetForRecovery { [sessionPersistenceGate] in
+            try await client.resetForRecovery(retry: !forget) { [sessionPersistenceGate] in
                 if forget {
                     try sessionPersistenceGate.performExclusive { try BitwardenSessionStore.forget() }
                 }
@@ -395,7 +395,20 @@ enum BitwardenHelperErrorCode: String {
 /// Runs synchronously on the helper's private launch queue, before its reader.
 enum BitwardenRestore {
     enum Outcome: String {
-        case unlocked, locked, temporaryNetwork, temporarySync, verification, rejected, unknown
+        case unlocked, locked, temporaryNetwork, temporarySync, verification, rejected, untaggedFailure, unknown
+    }
+
+    // Fixed labels only. Diagnostic metadata must never authorize a retry,
+    // invalidate credentials, or pass free-form server text to the log.
+    enum FailureStage: String {
+        case prelogin, identityResponse, identityApi, identityRefusal, identityDecode, sessionSetup, login, sync
+    }
+
+    static func failureStage(_ frame: [String: Any]) -> FailureStage? {
+        guard classify(frame) == .untaggedFailure,
+              let error = frame["error"] as? [String: Any],
+              let stage = error["stage"] as? String else { return nil }
+        return FailureStage(rawValue: stage)
     }
 
     static func classify(_ frame: [String: Any]) -> Outcome {
@@ -408,8 +421,11 @@ enum BitwardenRestore {
             }
         }
         guard frame["ok"] as? Bool == false,
-              let error = frame["error"] as? [String: Any],
-              let code = error["code"] as? String else { return .unknown }
+              let error = frame["error"] as? [String: Any] else { return .unknown }
+        // The helper omits code for generic SDK errors. Recognize the envelope
+        // only. Never interpret or log server text, or act on a future code.
+        if error["code"] == nil, error["message"] is String { return .untaggedFailure }
+        guard let code = error["code"] as? String else { return .unknown }
         switch code {
         case "credentialsRejected": return .rejected
         case "temporaryNetwork": return .temporaryNetwork
@@ -422,6 +438,7 @@ enum BitwardenRestore {
 
     static func run(
         params: [String: Any],
+        manualRetry: Bool = false,
         request: ([String: Any]) throws -> Outcome,
         persist: ([String: Any]) -> Void,
         pause: () -> Void
@@ -432,7 +449,11 @@ enum BitwardenRestore {
             pause()
             outcome = try request(params)
         }
-        guard outcome == .verification || outcome == .rejected else { return outcome }
+        // On explicit Retry only, let the user unlock the same account after
+        // an untagged failure. A restore without either secret is local to the
+        // helper. It makes no login attempt and must not retire the saved grant.
+        let offerUnlock = manualRetry && outcome == .untaggedFailure
+        guard offerUnlock || outcome == .verification || outcome == .rejected else { return outcome }
         var locked = params
         locked.removeValue(forKey: "masterPassword")
         locked.removeValue(forKey: "twoFactorToken")
@@ -548,8 +569,9 @@ final class BitwardenHelperClient: @unchecked Sendable {
         }
     }
 
-    /// Tear down the old reader before deleting, without launching or authenticating.
-    func resetForRecovery(_ operation: @escaping () throws -> Void) async throws {
+    /// Serialize manual Retry with the next spawn so a concurrent status
+    /// poll cannot take its place. Forget never launches a helper.
+    func resetForRecovery(retry: Bool, _ operation: @escaping () throws -> Void) async throws {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             queue.async { [self] in
                 guard !isShutDown else {
@@ -558,7 +580,10 @@ final class BitwardenHelperClient: @unchecked Sendable {
                 }
                 connection?.teardown()
                 connection = nil
-                continuation.resume(with: Result { try operation() })
+                continuation.resume(with: Result {
+                    try operation()
+                    if retry { _ = try ensureConnection(manualRetry: true) }
+                })
             }
         }
     }
@@ -708,7 +733,7 @@ final class BitwardenHelperClient: @unchecked Sendable {
     /// the kernel guarantees each end talks only to the other. What the socket
     /// cannot guarantee is *which code* was spawned — that is the identity
     /// gate below (see `pinnedHelperRequirement`).
-    private func ensureConnection() throws -> Connection {
+    private func ensureConnection(manualRetry: Bool = false) throws -> Connection {
         guard !isShutDown else { throw ClientError.shuttingDown }
         if let connection, connection.isAlive { return connection }
         connection?.teardown()
@@ -730,6 +755,7 @@ final class BitwardenHelperClient: @unchecked Sendable {
             clientVersion: clientVersion,
             protocolVersion: protocolVersion,
             restoreParams: restoreParams,
+            manualRetry: manualRetry,
             persistHandler: persistEventHandler
         )
         connection = fresh
@@ -764,6 +790,7 @@ final class BitwardenHelperClient: @unchecked Sendable {
             clientVersion: String,
             protocolVersion: Int,
             restoreParams: [String: Any]?,
+            manualRetry: Bool,
             persistHandler: (([String: Any]?) -> Void)?
         ) throws -> Connection {
             var fds: [Int32] = [0, 0]
@@ -821,7 +848,7 @@ final class BitwardenHelperClient: @unchecked Sendable {
             // the raw fd, so the vault is up before any caller request is sent.
             if let restoreParams {
                 do {
-                    try connection.performInlineRestore(params: restoreParams)
+                    try connection.performInlineRestore(params: restoreParams, manualRetry: manualRetry)
                 } catch {
                     // A late reply must never race a new session on this socket.
                     AppLogWarn("[BitwardenHelperClient] restore transport failed")
@@ -964,11 +991,12 @@ final class BitwardenHelperClient: @unchecked Sendable {
             }
         }
 
-        private func performInlineRestore(params: [String: Any]) throws {
+        private func performInlineRestore(params: [String: Any], manualRetry: Bool) throws {
             setReceiveTimeout(seconds: 60)
             defer { setReceiveTimeout(seconds: 0) }
             let outcome = try BitwardenRestore.run(
                 params: params,
+                manualRetry: manualRetry,
                 request: requestRestore,
                 persist: { self.persistHandler?($0) },
                 pause: { Thread.sleep(forTimeInterval: 1) }
@@ -996,6 +1024,9 @@ final class BitwardenHelperClient: @unchecked Sendable {
                     continue
                 }
                 let outcome = BitwardenRestore.classify(frame)
+                if let stage = BitwardenRestore.failureStage(frame) {
+                    AppLogInfo("[BitwardenHelperClient] restore stage: \(stage.rawValue)")
+                }
                 AppLogInfo("[BitwardenHelperClient] restore reply: \(outcome.rawValue)")
                 return outcome
             }
